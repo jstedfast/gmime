@@ -406,7 +406,8 @@ void
 g_mime_text_part_set_text (GMimeTextPart *mime_part, const char *text)
 {
 	GMimeContentType *content_type;
-	GMimeStream *filtered, *stream;
+	GMimeStreamFilter *filtered;
+	GMimeStream *stream;
 	GMimeContentEncoding encoding;
 	GMimeContent *content;
 	GMimeFilter *filter;
@@ -438,10 +439,10 @@ g_mime_text_part_set_text (GMimeTextPart *mime_part, const char *text)
 		g_object_unref (stream);
 		
 		filter = g_mime_filter_charset_new ("utf-8", charset);
-		g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, filter);
+		g_mime_stream_filter_add (filtered, filter);
 		g_object_unref (filter);
 		
-		stream = filtered;
+		stream = GMIME_STREAM (filtered);
 	}
 	
 	content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_UNSPECIFIED);
@@ -1122,7 +1123,8 @@ char *
 g_mime_text_part_get_text (GMimeTextPart *mime_part)
 {
 	GMimeContentType *content_type;
-	GMimeStream *filtered, *stream;
+	GMimeStreamFilter *filtered;
+	GMimeStream *stream;
 	GMimeContent *content;
 	GMimeFilter *filter;
 	const char *charset;
@@ -1139,11 +1141,11 @@ g_mime_text_part_get_text (GMimeTextPart *mime_part)
 	if ((charset = g_mime_content_type_get_parameter (content_type, "charset")) != NULL &&
 	    (filter = g_mime_filter_charset_new (_g_mime_charset_get_text_converter (charset), "utf-8")) != NULL) {
 		filtered = g_mime_stream_filter_new (stream);
-		g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, filter);
+		g_mime_stream_filter_add (filtered, filter);
 		g_object_unref (filter);
 		
-		g_mime_content_decode_to_stream (content, filtered);
-		g_mime_stream_flush (filtered);
+		g_mime_content_decode_to_stream (content, GMIME_STREAM (filtered));
+		g_mime_stream_flush (GMIME_STREAM (filtered));
 		g_object_unref (filtered);
 	} else {
 		g_mime_content_decode_to_stream (content, stream);

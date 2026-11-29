@@ -737,7 +737,7 @@ test_header_list_writing_errors (void)
 	GMimeHeader *header;
 	GMimeMessage *message;
 	GMimePart *part;
-	GMimeStream *filtered;
+	GMimeStreamFilter *filtered;
 	GMimeFilter *filter;
 	char *text;
 	guint limit;
@@ -788,15 +788,15 @@ test_header_list_writing_errors (void)
 			failure->zero_write = zero;
 			filtered = g_mime_stream_filter_new (GMIME_STREAM (failure));
 			filter = g_mime_filter_basic_new (GMIME_CONTENT_ENCODING_BASE64, TRUE);
-			g_mime_stream_filter_add (GMIME_STREAM_FILTER (filtered), filter);
+			g_mime_stream_filter_add (filtered, filter);
 			g_object_unref (filter);
-			check (g_mime_stream_write (filtered, "a", 1) == 1,
+			check (g_mime_stream_write (GMIME_STREAM (filtered), "a", 1) == 1,
 			       "filter buffers an incomplete base64 input block");
 			errno = 0;
 			if (limit == 5)
-				check (g_mime_stream_flush (filtered) == 0, "filter completion output handles short writes");
+				check (g_mime_stream_flush (GMIME_STREAM (filtered)) == 0, "filter completion output handles short writes");
 			else
-				check (g_mime_stream_flush (filtered) == -1 && errno == (zero ? EIO : ENOSPC),
+				check (g_mime_stream_flush (GMIME_STREAM (filtered)) == -1 && errno == (zero ? EIO : ENOSPC),
 				       "filter completion output propagates failures and zero writes");
 			array = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 			check (array->len == limit && (limit == 0 || !memcmp (array->data, "YQ==\n", limit)),
@@ -12996,15 +12996,15 @@ static char *
 encode_delivery_status (const char *text, GMimeContentEncoding encoding)
 {
 	GMimeStream *output = g_mime_stream_mem_new ();
-	GMimeStream *filtered = g_mime_stream_filter_new (output);
+	GMimeStreamFilter *filtered = g_mime_stream_filter_new (output);
 	GMimeFilter *filter = g_mime_filter_basic_new (encoding, TRUE);
 	GByteArray *bytes;
 	char *result;
 
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (filtered), filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
-	g_assert_cmpint (g_mime_stream_write (filtered, text, strlen (text)), ==, strlen (text));
-	g_assert_cmpint (g_mime_stream_flush (filtered), ==, 0);
+	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), text, strlen (text)), ==, strlen (text));
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered)), ==, 0);
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 	result = g_strndup ((const char *) bytes->data, bytes->len);
 	if (encoding == GMIME_CONTENT_ENCODING_UUENCODE) {
@@ -13831,8 +13831,8 @@ static void
 test_filtered_stream_collection (void)
 {
 	GMimeStream *memory = g_mime_stream_mem_new ();
-	GMimeStream *stream = g_mime_stream_filter_new (memory);
-	GMimeStreamFilter *filtered = GMIME_STREAM_FILTER (stream);
+	GMimeStreamFilter *filtered = g_mime_stream_filter_new (memory);
+	GMimeStream *stream = GMIME_STREAM (filtered);
 	TestCompletionFilter *first = g_object_new (test_completion_filter_get_type (), NULL);
 	TestCompletionFilter *second = g_object_new (test_completion_filter_get_type (), NULL);
 	TestCompletionFilter *third = g_object_new (test_completion_filter_get_type (), NULL);
@@ -13917,8 +13917,8 @@ static void
 test_filtered_stream_collection_ownership (void)
 {
 	GMimeStream *memory = g_mime_stream_mem_new ();
-	GMimeStream *stream = g_mime_stream_filter_new (memory);
-	GMimeStreamFilter *filtered = GMIME_STREAM_FILTER (stream);
+	GMimeStreamFilter *filtered = g_mime_stream_filter_new (memory);
+	GMimeStream *stream = GMIME_STREAM (filtered);
 	GMimeFilter *filter = g_mime_filter_pass_through_new ();
 	gpointer weak_filter = filter, weak_source = memory;
 	int first, second;
@@ -13945,10 +13945,10 @@ test_filtered_stream_collection_ownership (void)
 	memory = g_mime_stream_mem_new ();
 	weak_source = memory;
 	g_object_add_weak_pointer (G_OBJECT (memory), &weak_source);
-	stream = g_mime_stream_filter_new (memory);
+	filtered = g_mime_stream_filter_new (memory);
 	g_object_unref (memory);
-	memory = g_object_ref (g_mime_stream_filter_get_source (GMIME_STREAM_FILTER (stream)));
-	g_object_unref (stream);
+	memory = g_object_ref (g_mime_stream_filter_get_source (filtered));
+	g_object_unref (filtered);
 	g_assert_true (weak_source == memory);
 	g_assert_cmpint (g_mime_stream_write (memory, "x", 1), ==, 1);
 	g_object_unref (memory);
@@ -13979,8 +13979,8 @@ test_filtered_stream_collection_finalization (void)
 
 	for (by_id = 0; by_id < 2; by_id++) {
 		GMimeStream *memory = g_mime_stream_mem_new ();
-		GMimeStream *stream = g_mime_stream_filter_new (memory);
-		GMimeStreamFilter *filtered = GMIME_STREAM_FILTER (stream);
+		GMimeStreamFilter *filtered = g_mime_stream_filter_new (memory);
+		GMimeStream *stream = GMIME_STREAM (filtered);
 		GMimeFilter *remaining = g_mime_filter_pass_through_new ();
 		GMimeFilter *filter = g_mime_filter_pass_through_new ();
 		FilterRemovalNotify notify = { filtered, remaining, 0 };
@@ -14008,8 +14008,8 @@ static void
 test_filtered_stream_collection_arguments (void)
 {
 	GMimeStream *memory = g_mime_stream_mem_new ();
-	GMimeStream *stream = g_mime_stream_filter_new (memory);
-	GMimeStreamFilter *filtered = GMIME_STREAM_FILTER (stream);
+	GMimeStreamFilter *filtered = g_mime_stream_filter_new (memory);
+	GMimeStream *stream = GMIME_STREAM (filtered);
 	GMimeFilter *filter = g_mime_filter_pass_through_new ();
 
 	g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*GMIME_IS_STREAM_FILTER*");
@@ -14051,7 +14051,8 @@ test_filtered_stream_collection_arguments (void)
 static void
 test_filtered_stream_completion (void)
 {
-	GMimeStream *stream, *memory;
+	GMimeStreamFilter *stream;
+	GMimeStream *memory;
 	TestCompletionFilter *first, *second;
 	TestStreamFailure *source;
 	GByteArray *bytes;
@@ -14071,39 +14072,39 @@ test_filtered_stream_completion (void)
 					source->zero_write = zero;
 					g_mime_stream_construct (GMIME_STREAM (source), 0, -1);
 					stream = g_mime_stream_filter_new (GMIME_STREAM (source));
-					g_mime_stream_filter_set_owner (GMIME_STREAM_FILTER (stream), owner);
+					g_mime_stream_filter_set_owner (stream, owner);
 					first = g_object_new (test_completion_filter_get_type (), NULL);
 					second = g_object_new (test_completion_filter_get_type (), NULL);
 					first->marker = 'A';
 					second->marker = 'B';
-					g_mime_stream_filter_add (GMIME_STREAM_FILTER (stream), GMIME_FILTER (first));
-					g_mime_stream_filter_add (GMIME_STREAM_FILTER (stream), GMIME_FILTER (second));
-					g_assert_cmpint (g_mime_stream_write (stream, "abc", 3), ==, 3);
+					g_mime_stream_filter_add (stream, GMIME_FILTER (first));
+					g_mime_stream_filter_add (stream, GMIME_FILTER (second));
+					g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "abc", 3), ==, 3);
 					errno = 0;
-					g_assert_cmpint (g_mime_stream_flush (stream), ==, -1);
+					g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, -1);
 					g_assert_cmpint (errno, ==, zero ? EIO : ENOSPC);
 					g_assert_cmpmem (bytes->data, bytes->len, "abcA", 3 + partial);
 					g_assert_cmpuint (first->complete_calls, ==, 1);
 					g_assert_cmpuint (second->complete_calls, ==, 1);
 					errno = 0;
-					g_assert_cmpint (g_mime_stream_close (stream), ==, -1);
+					g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (stream)), ==, -1);
 					g_assert_cmpint (errno, ==, zero ? EIO : ENOSPC);
 					g_assert_cmpuint (source->close_calls, ==, 0);
 					g_assert_cmpuint (first->complete_calls, ==, 1);
 					/* A failed retry must not accept the next input or
 					 * overwrite completion bytes still in a filter. */
-					g_assert_cmpint (g_mime_stream_write (stream, "z", 1), ==, -1);
+					g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "z", 1), ==, -1);
 					g_assert_cmpmem (bytes->data, bytes->len, "abcA", 3 + partial);
 					source->fail_after = G_MAXSIZE;
 					if (retry == 2) {
-						g_assert_cmpint (g_mime_stream_write (stream, "z", 1), ==, 1);
+						g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "z", 1), ==, 1);
 						g_assert_cmpmem (bytes->data, bytes->len, "abcABz", 6);
 					}
 					if (retry != 1) {
-						g_assert_cmpint (g_mime_stream_flush (stream), ==, 0);
-						g_assert_cmpint (g_mime_stream_flush (stream), ==, 0);
+						g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, 0);
+						g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, 0);
 					}
-					g_assert_cmpint (g_mime_stream_close (stream), ==, 0);
+					g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (stream)), ==, 0);
 					g_assert_cmpmem (bytes->data, bytes->len, retry == 2 ? "abcABzAB" : "abcAB", retry == 2 ? 8 : 5);
 					g_assert_cmpuint (first->complete_calls, ==, retry == 2 ? 2 : 1);
 					g_assert_cmpuint (second->complete_calls, ==, first->complete_calls);
@@ -14124,7 +14125,7 @@ test_filtered_stream_completion (void)
 static void
 test_filtered_stream_lifecycle (void)
 {
-	GMimeStream *stream;
+	GMimeStreamFilter *stream;
 	TestCompletionFilter *filter;
 	TestStreamFailure *source;
 	GByteArray *bytes;
@@ -14136,15 +14137,15 @@ test_filtered_stream_lifecycle (void)
 	g_mime_stream_construct (GMIME_STREAM (source), 0, -1);
 	stream = g_mime_stream_filter_new (GMIME_STREAM (source));
 	filter = g_object_new (test_completion_filter_get_type (), NULL);
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (stream), GMIME_FILTER (filter));
-	g_assert_cmpint (g_mime_stream_flush (stream), ==, 0);
+	g_mime_stream_filter_add (stream, GMIME_FILTER (filter));
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, 0);
 	g_assert_cmpuint (filter->complete_calls, ==, 1);
-	g_assert_cmpint (g_mime_stream_flush (stream), ==, 0);
-	g_assert_cmpint (g_mime_stream_write (stream, "", 0), ==, 0);
-	g_assert_cmpint (g_mime_stream_flush (stream), ==, 0);
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, 0);
+	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "", 0), ==, 0);
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, 0);
 	g_assert_cmpuint (filter->complete_calls, ==, 1);
-	g_assert_cmpint (g_mime_stream_write (stream, "\000\377", 2), ==, 2);
-	g_assert_cmpint (g_mime_stream_close (stream), ==, 0);
+	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "\000\377", 2), ==, 2);
+	g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (stream)), ==, 0);
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (source->parent_instance.source));
 	g_assert_cmpmem (bytes->data, bytes->len, "!\000\377!", 4);
 	g_assert_cmpuint (filter->complete_calls, ==, 2);
@@ -14155,15 +14156,15 @@ test_filtered_stream_lifecycle (void)
 	g_assert_cmpuint (source->write_calls, ==, writes);
 
 	stream = g_mime_stream_filter_new (GMIME_STREAM (source));
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (stream), GMIME_FILTER (filter));
-	g_mime_stream_filter_set_owner (GMIME_STREAM_FILTER (stream), TRUE);
+	g_mime_stream_filter_add (stream, GMIME_FILTER (filter));
+	g_mime_stream_filter_set_owner (stream, TRUE);
 	source->fail_close = TRUE;
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_close (stream), ==, -1);
+	g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (stream)), ==, -1);
 	g_assert_cmpint (errno, ==, EBADF);
 	g_assert_cmpuint (filter->complete_calls, ==, 3);
 	source->fail_close = FALSE;
-	g_assert_cmpint (g_mime_stream_close (stream), ==, 0);
+	g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (stream)), ==, 0);
 	g_assert_cmpuint (filter->complete_calls, ==, 3);
 	g_assert_cmpuint (source->close_calls, ==, 2);
 	g_object_unref (stream);
@@ -14177,7 +14178,7 @@ test_filtered_stream_lifecycle (void)
 	g_mime_stream_construct (GMIME_STREAM (source), 0, -1);
 	stream = g_mime_stream_filter_new (GMIME_STREAM (source));
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_write (stream, "abc", 3), ==, -1);
+	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "abc", 3), ==, -1);
 	g_assert_cmpint (errno, ==, ENOSPC);
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (source->parent_instance.source));
 	g_assert_cmpmem (bytes->data, bytes->len, "a", 1);
@@ -14191,22 +14192,22 @@ test_filtered_stream_lifecycle (void)
 	g_mime_stream_construct (GMIME_STREAM (source), 0, -1);
 	stream = g_mime_stream_filter_new (GMIME_STREAM (source));
 	filter = g_object_new (test_completion_filter_get_type (), NULL);
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (stream), GMIME_FILTER (filter));
-	g_assert_cmpint (g_mime_stream_flush (stream), ==, -1);
+	g_mime_stream_filter_add (stream, GMIME_FILTER (filter));
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, -1);
 	source->fail_reset_on = 1;
-	g_assert_cmpint (g_mime_stream_reset (stream), ==, -1);
-	g_assert_cmpint (g_mime_stream_flush (stream), ==, -1);
+	g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (stream)), ==, -1);
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, -1);
 	g_assert_cmpuint (filter->complete_calls, ==, 1);
 	g_assert_cmpuint (filter->reset_calls, ==, 0);
 	source->fail_after = G_MAXSIZE;
-	g_assert_cmpint (g_mime_stream_reset (stream), ==, 0);
+	g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (stream)), ==, 0);
 	g_assert_cmpuint (filter->reset_calls, ==, 1);
-	g_assert_cmpint (g_mime_stream_flush (stream), ==, 0);
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, 0);
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (source->parent_instance.source));
 	g_assert_cmpmem (bytes->data, bytes->len, "!", 1);
 	g_assert_cmpuint (filter->complete_calls, ==, 2);
-	g_assert_cmpint (g_mime_stream_write (stream, "x", 1), ==, 1);
-	g_mime_stream_filter_set_owner (GMIME_STREAM_FILTER (stream), TRUE);
+	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "x", 1), ==, 1);
+	g_mime_stream_filter_set_owner (stream, TRUE);
 	g_object_unref (stream);
 	g_assert_cmpuint (filter->complete_calls, ==, 2);
 	g_assert_cmpuint (source->close_calls, ==, 0);
@@ -14220,11 +14221,11 @@ test_filtered_stream_lifecycle (void)
 		source->parent_instance.source = g_mime_stream_mem_new ();
 		g_mime_stream_construct (GMIME_STREAM (source), 0, -1);
 		stream = g_mime_stream_filter_new (GMIME_STREAM (source));
-		g_mime_stream_filter_set_owner (GMIME_STREAM_FILTER (stream), TRUE);
+		g_mime_stream_filter_set_owner (stream, TRUE);
 		filter = g_object_new (test_completion_filter_get_type (), NULL);
-		g_mime_stream_filter_add (GMIME_STREAM_FILTER (stream), GMIME_FILTER (filter));
+		g_mime_stream_filter_add (stream, GMIME_FILTER (filter));
 		if (pending)
-			g_assert_cmpint (g_mime_stream_flush (stream), ==, -1);
+			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, -1);
 		writes = source->write_calls;
 		g_object_unref (stream);
 		g_assert_cmpuint (filter->complete_calls, ==, pending);
@@ -14242,7 +14243,7 @@ test_filtered_stream_reads (void)
 	static const char expected[] = "ab\r!";
 	TestCompletionFilter *tail;
 	TestStreamFailure *source;
-	GMimeStream *stream;
+	GMimeStreamFilter *stream;
 	GMimeFilter *dos;
 	char buffer[sizeof (expected)];
 	guint calls, mode, i;
@@ -14257,51 +14258,51 @@ test_filtered_stream_reads (void)
 		stream = g_mime_stream_filter_new (GMIME_STREAM (source));
 		dos = g_mime_filter_dos2unix_new (FALSE);
 		tail = g_object_new (test_completion_filter_get_type (), NULL);
-		g_mime_stream_filter_add (GMIME_STREAM_FILTER (stream), dos);
-		g_mime_stream_filter_add (GMIME_STREAM_FILTER (stream), GMIME_FILTER (tail));
+		g_mime_stream_filter_add (stream, dos);
+		g_mime_stream_filter_add (stream, GMIME_FILTER (tail));
 		g_object_unref (dos);
-		g_assert_cmpint (g_mime_stream_read (stream, buffer, 0), ==, 0);
+		g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer, 0), ==, 0);
 		g_assert_cmpuint (source->read_calls, ==, 0);
 		if (mode == 3) {
-			g_assert_cmpint (g_mime_stream_read (stream, buffer, 1), ==, 0);
-			g_assert_false (g_mime_stream_eos (stream));
+			g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer, 1), ==, 0);
+			g_assert_false (g_mime_stream_eos (GMIME_STREAM (stream)));
 			g_assert_cmpuint (tail->complete_calls, ==, 0);
 		}
 		for (i = 0; i < 4; i++) {
 			if (mode == 2 && i == 1) {
 				errno = 0;
-				g_assert_cmpint (g_mime_stream_read (stream, buffer + i, 1), ==, -1);
+				g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer + i, 1), ==, -1);
 				g_assert_cmpint (errno, ==, EIO);
 				g_assert_cmpuint (tail->complete_calls, ==, 0);
-				g_assert_false (g_mime_stream_eos (stream));
+				g_assert_false (g_mime_stream_eos (GMIME_STREAM (stream)));
 				source->fail_after = G_MAXSIZE;
 			}
-			g_assert_cmpint (g_mime_stream_read (stream, buffer + i, 1), ==, 1);
-			g_assert_cmpint (g_mime_stream_eos (stream), ==, i == 3);
+			g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer + i, 1), ==, 1);
+			g_assert_cmpint (g_mime_stream_eos (GMIME_STREAM (stream)), ==, i == 3);
 		}
 		g_assert_cmpmem (buffer, 4, expected, 4);
 		g_assert_cmpuint (tail->complete_calls, ==, 1);
 		calls = source->read_calls;
 		source->fail_after = source->bytes_read;
-		g_assert_cmpint (g_mime_stream_read (stream, buffer, sizeof (buffer)), ==, 0);
-		g_assert_cmpint (g_mime_stream_read (stream, buffer, sizeof (buffer)), ==, 0);
+		g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer, sizeof (buffer)), ==, 0);
+		g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer, sizeof (buffer)), ==, 0);
 		g_assert_cmpuint (source->read_calls, ==, calls);
-		g_assert_cmpint (g_mime_stream_flush (stream), ==, 0);
+		g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, 0);
 		g_assert_cmpuint (tail->complete_calls, ==, 1);
 
 		source->fail_reset_on = 1;
 		errno = 0;
-		g_assert_cmpint (g_mime_stream_reset (stream), ==, -1);
+		g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (stream)), ==, -1);
 		g_assert_cmpint (errno, ==, ESPIPE);
 		g_assert_cmpuint (tail->reset_calls, ==, 0);
-		g_assert_cmpint (g_mime_stream_read (stream, buffer, 1), ==, 0);
+		g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer, 1), ==, 0);
 		g_assert_cmpuint (source->read_calls, ==, calls);
 		source->fail_after = G_MAXSIZE;
-		g_assert_cmpint (g_mime_stream_reset (stream), ==, 0);
-		g_assert_false (g_mime_stream_eos (stream));
+		g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (stream)), ==, 0);
+		g_assert_false (g_mime_stream_eos (GMIME_STREAM (stream)));
 		g_assert_cmpuint (tail->reset_calls, ==, 1);
 		for (i = 0; i < 4; i++)
-			g_assert_cmpint (g_mime_stream_read (stream, buffer + i, 1), ==, 1);
+			g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer + i, 1), ==, 1);
 		g_assert_cmpmem (buffer, 4, expected, 4);
 		g_assert_cmpuint (tail->complete_calls, ==, 2);
 		g_object_unref (stream);

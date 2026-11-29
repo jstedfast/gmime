@@ -286,6 +286,11 @@ have changed.
 
 ### Stream ownership and explicit close
 
+`g_mime_stream_cat_new()` and `g_mime_stream_filter_new()` return
+`GMimeStreamCat *` and `GMimeStreamFilter *`, respectively. Pass these
+directly to `g_mime_stream_cat_add_source()` or `g_mime_stream_filter_add()`;
+use `GMIME_STREAM()` when passing them to generic stream APIs.
+
 Streams retain reference-counted lifetime rules.
 `g_mime_stream_close()` does not unref the wrapper, and an extra
 reference does not prevent another caller from explicitly closing a shared

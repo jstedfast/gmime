@@ -3975,7 +3975,7 @@ ssize_t
 _g_mime_header_list_write_to_stream (GMimeHeaderList *headers, GMimeFormatOptions *options, GMimeStream *stream)
 {
 	ssize_t total = -1;
-	GMimeStream *filtered;
+	GMimeStreamFilter *filtered;
 	GMimeHeader *header;
 	GMimeFilter *filter;
 	int errsv;
@@ -3986,7 +3986,7 @@ _g_mime_header_list_write_to_stream (GMimeHeaderList *headers, GMimeFormatOption
 	
 	filtered = g_mime_stream_filter_new (stream);
 	filter = g_mime_format_options_create_newline_filter (options, FALSE);
-	g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 	
 	for (i = 0; i < headers->array->len; i++) {
@@ -3995,12 +3995,12 @@ _g_mime_header_list_write_to_stream (GMimeHeaderList *headers, GMimeFormatOption
 		if (_g_mime_format_options_is_hidden_entity_header (options, header->name))
 			continue;
 
-		if (g_mime_header_write_to_stream (header, options, filtered) == -1)
+		if (g_mime_header_write_to_stream (header, options, GMIME_STREAM (filtered)) == -1)
 			goto done;
 	}
 	
-	if (g_mime_stream_flush (filtered) == 0)
-		total = _g_mime_stream_filter_get_written ((GMimeStreamFilter *) filtered);
+	if (g_mime_stream_flush (GMIME_STREAM (filtered)) == 0)
+		total = _g_mime_stream_filter_get_written (filtered);
 
 done:
 	errsv = errno;

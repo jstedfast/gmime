@@ -729,7 +729,8 @@ g_mime_entity_load_with_content_type (GMimeParserOptions *options, GMimeContentT
 				    GMimeStream *content, GError **error)
 {
 	GMimeFormatOptions *format;
-	GMimeStream *chained, *stream;
+	GMimeStreamCat *chained;
+	GMimeStream *stream;
 	GMimeParser *parser;
 	GMimeEntity *entity;
 	char *encoded, *header;
@@ -756,11 +757,11 @@ g_mime_entity_load_with_content_type (GMimeParserOptions *options, GMimeContentT
 	}
 
 	chained = g_mime_stream_cat_new ();
-	g_mime_stream_cat_add_source ((GMimeStreamCat *) chained, stream);
-	g_mime_stream_cat_add_source ((GMimeStreamCat *) chained, content);
+	g_mime_stream_cat_add_source (chained, stream);
+	g_mime_stream_cat_add_source (chained, content);
 	g_object_unref (stream);
 
-	parser = g_mime_parser_new_with_stream_and_storage (chained, GMIME_FORMAT_MESSAGE,
+	parser = g_mime_parser_new_with_stream_and_storage (GMIME_STREAM (chained), GMIME_FORMAT_MESSAGE,
 							 GMIME_CONTENT_STORAGE_MEMORY, error);
 	entity = parser ? g_mime_parser_construct_part (parser, options, error) : NULL;
 	errsv = errno;

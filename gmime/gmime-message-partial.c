@@ -321,7 +321,8 @@ g_mime_message_partial_join (GMimeParserOptions *options, GMimeMessage *message,
 			    GMimeMessagePartial **partials, size_t num, GError **error)
 {
 	GMimeMessagePartial *partial, **parts;
-	GMimeStream *cat, *stream;
+	GMimeStreamCat *cat;
+	GMimeStream *stream;
 	GMimeContent *wrapper;
 	GMimeMessage *joined;
 	int total, number, errsv;
@@ -413,13 +414,13 @@ g_mime_message_partial_join (GMimeParserOptions *options, GMimeMessage *message,
 			goto exception;
 		}
 
-		g_mime_stream_cat_add_source ((GMimeStreamCat *) cat, stream);
+		g_mime_stream_cat_add_source (cat, stream);
 		g_object_unref (stream);
 	}
 
 	g_free (parts);
 	
-	joined = g_mime_message_load (options, cat, error);
+	joined = g_mime_message_load (options, GMIME_STREAM (cat), error);
 	g_object_unref (cat);
 
 	if (joined)

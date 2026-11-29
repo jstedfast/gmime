@@ -896,7 +896,7 @@ _g_mime_message_write_headers (GMimeEntity *entity, GMimeFormatOptions *options,
 	GMimeMessage *message = (GMimeMessage *) entity;
 	GMimeEntityPrivate *entity_priv = _g_mime_entity_get_private (entity);
 	GMimeMessagePrivate *priv = _g_mime_message_get_private (message);
-	GMimeStream *filtered;
+	GMimeStreamFilter *filtered;
 	GMimeFilter *filter;
 	GPtrArray *headers;
 	ssize_t total = -1;
@@ -909,19 +909,19 @@ _g_mime_message_write_headers (GMimeEntity *entity, GMimeFormatOptions *options,
 	headers = _g_mime_message_merge_headers (message);
 	filtered = g_mime_stream_filter_new (stream);
 	filter = g_mime_format_options_create_newline_filter (options, FALSE);
-	g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
 	for (i = 0; i < headers->len; i++) {
 		GMimeHeader *header = headers->pdata[i];
 
 		if (!g_mime_format_options_is_hidden_header (options, header->name) &&
-		    g_mime_header_write_to_stream (header, options, filtered) == -1)
+		    g_mime_header_write_to_stream (header, options, GMIME_STREAM (filtered)) == -1)
 			goto done;
 	}
 
-	if (g_mime_stream_flush (filtered) != -1)
-		total = _g_mime_stream_filter_get_written ((GMimeStreamFilter *) filtered);
+	if (g_mime_stream_flush (GMIME_STREAM (filtered)) != -1)
+		total = _g_mime_stream_filter_get_written (filtered);
 
 done:
 

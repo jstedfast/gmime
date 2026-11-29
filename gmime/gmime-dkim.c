@@ -615,7 +615,7 @@ body_digest (GMimeMessage *message, gboolean relaxed, gboolean limited, guint64 
 {
 	GMimeFormatOptions *options = g_mime_format_options_new ();
 	GMimeStream *body = _g_mime_dkim_body_stream_new (relaxed, remaining);
-	GMimeStream *filtered = g_mime_stream_filter_new (body);
+	GMimeStreamFilter *filtered = g_mime_stream_filter_new (body);
 	gboolean valid = FALSE;
 	GMimeFilter *filter;
 
@@ -623,11 +623,11 @@ body_digest (GMimeMessage *message, gboolean relaxed, gboolean limited, guint64 
 	 * before canonicalization, including across MIME writer calls. */
 	g_mime_format_options_set_newline_format (options, GMIME_NEWLINE_FORMAT_DOS);
 	filter = g_mime_format_options_create_newline_filter (options, FALSE);
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (filtered), filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
-	if (g_mime_entity_write_content_to_stream (GMIME_ENTITY (message), options, filtered) == -1 ||
-	    g_mime_stream_flush (filtered) == -1) {
+	if (g_mime_entity_write_content_to_stream (GMIME_ENTITY (message), options, GMIME_STREAM (filtered)) == -1 ||
+	    g_mime_stream_flush (GMIME_STREAM (filtered)) == -1) {
 		int errsv = errno;
 		g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errsv), "Cannot hash MIME content: %s", g_strerror (errsv));
 	} else {

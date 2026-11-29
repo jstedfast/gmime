@@ -76,7 +76,8 @@ static int
 uuencode (const char *progname, int argc, char **argv)
 {
 	GMimeContentEncoding encoding = GMIME_CONTENT_ENCODING_UUENCODE;
-	GMimeStream *istream, *ostream, *fstream;
+	GMimeStreamFilter *fstream;
+	GMimeStream *istream, *ostream;
 	const char *filename, *name;
 	GOptionContext *context;
 	GMimeFilter *filter;
@@ -147,10 +148,10 @@ uuencode (const char *progname, int argc, char **argv)
 	
 	/* attach an encode filter */
 	filter = g_mime_filter_basic_new (encoding, TRUE);
-	g_mime_stream_filter_add ((GMimeStreamFilter *) fstream, filter);
+	g_mime_stream_filter_add (fstream, filter);
 	g_object_unref (filter);
 	
-	if (g_mime_stream_write_to_stream (istream, fstream) == -1) {
+	if (g_mime_stream_write_to_stream (istream, GMIME_STREAM (fstream)) == -1) {
 		fprintf (stderr, "%s: %s\n", progname, g_strerror (errno));
 		g_object_unref (fstream);
 		g_object_unref (istream);
@@ -158,7 +159,7 @@ uuencode (const char *progname, int argc, char **argv)
 		return -1;
 	}
 	
-	g_mime_stream_flush (fstream);
+	g_mime_stream_flush (GMIME_STREAM (fstream));
 	g_object_unref (fstream);
 	g_object_unref (istream);
 	

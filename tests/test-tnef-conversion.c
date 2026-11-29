@@ -956,7 +956,7 @@ describe_entity (GString *description, GMimeEntity *entity, guint depth, const c
 	} else {
 		GMimeContent *content = g_mime_part_get_content (GMIME_PART (entity));
 		GMimeStream *memory = g_mime_stream_mem_new ();
-		GMimeStream *output = g_mime_stream_filter_new (memory);
+		GMimeStreamFilter *output = g_mime_stream_filter_new (memory);
 		GByteArray *bytes;
 		GString *normalized = NULL;
 		char *digest;
@@ -990,13 +990,13 @@ describe_entity (GString *description, GMimeEntity *entity, guint depth, const c
 
 		if (GMIME_IS_TEXT_PART (entity)) {
 			GMimeFilter *filter = g_mime_filter_unix2dos_new (FALSE);
-			g_mime_stream_filter_add (GMIME_STREAM_FILTER (output), filter);
+			g_mime_stream_filter_add (output, filter);
 			g_object_unref (filter);
 		}
 
 		g_assert_nonnull (content);
-		g_assert_cmpint (g_mime_content_write_to_stream (content, output), >=, 0);
-		g_assert_cmpint (g_mime_stream_flush (output), ==, 0);
+		g_assert_cmpint (g_mime_content_write_to_stream (content, GMIME_STREAM (output)), >=, 0);
+		g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (output)), ==, 0);
 		bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (memory));
 		if (g_mime_content_type_is_type (g_mime_entity_get_content_type (entity), "text", "calendar")) {
 			normalized = normalize_calendar (bytes);

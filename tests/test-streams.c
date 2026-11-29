@@ -1100,7 +1100,9 @@ test_null_measure_integration (void)
 	GMimeStreamNullPrivate *stream_null_priv2;
 	GMimeStreamNullPrivate *priv;
 	const char input[] = "a\nb\0cdefghijklmnopqrstuvwxyz0123456789";
-	GMimeStream *outputs[2], *filtered, *cat, *tail;
+	GMimeStreamFilter *filtered;
+	GMimeStreamCat *cat;
+	GMimeStream *outputs[2], *tail;
 	GMimeFilter *filter;
 	GByteArray *bytes;
 	guint i, newlines = 0;
@@ -1113,11 +1115,11 @@ test_null_measure_integration (void)
 	for (i = 0; i < G_N_ELEMENTS (outputs); i++) {
 		filtered = g_mime_stream_filter_new (outputs[i]);
 		filter = g_mime_filter_basic_new (GMIME_CONTENT_ENCODING_BASE64, TRUE);
-		g_mime_stream_filter_add (GMIME_STREAM_FILTER (filtered), filter);
+		g_mime_stream_filter_add (filtered, filter);
 		g_object_unref (filter);
-		g_assert_cmpint (g_mime_stream_write (filtered, input, sizeof (input) - 1), ==, sizeof (input) - 1);
+		g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), input, sizeof (input) - 1), ==, sizeof (input) - 1);
 		/* Include encoder completion output in the measured size. */
-		g_assert_cmpint (g_mime_stream_flush (filtered), ==, 0);
+		g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered)), ==, 0);
 		g_object_unref (filtered);
 	}
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (outputs[1]));
@@ -1136,9 +1138,9 @@ test_null_measure_integration (void)
 	g_assert_cmpint (g_mime_stream_null_set_length (GMIME_STREAM_NULL (outputs[0]), 2), ==, 0);
 	tail = g_mime_stream_null_new ();
 	cat = g_mime_stream_cat_new ();
-	g_mime_stream_cat_add_source (GMIME_STREAM_CAT (cat), outputs[0]);
-	g_mime_stream_cat_add_source (GMIME_STREAM_CAT (cat), tail);
-	g_assert_cmpint (g_mime_stream_write (cat, "abcde", 5), ==, 5);
+	g_mime_stream_cat_add_source (cat, outputs[0]);
+	g_mime_stream_cat_add_source (cat, tail);
+	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (cat), "abcde", 5), ==, 5);
 	g_assert_cmpint (g_mime_stream_length (outputs[0]), ==, 2);
 	g_assert_cmpint (g_mime_stream_length (tail), ==, 3);
 	stream_null_priv2 = _g_mime_stream_null_get_private (GMIME_STREAM_NULL (outputs[0]));
@@ -1147,11 +1149,11 @@ test_null_measure_integration (void)
 	priv = _g_mime_stream_null_get_private (GMIME_STREAM_NULL (tail));
 
 	g_assert_cmpuint (priv->written, ==, 3);
-	g_assert_cmpint (g_mime_stream_flush (cat), ==, 0);
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (cat)), ==, 0);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, -1);
+	g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (cat), buf, sizeof (buf)), ==, -1);
 	g_assert_cmpint (errno, ==, EBADF);
-	g_assert_cmpint (g_mime_stream_tell (cat), ==, 5);
+	g_assert_cmpint (g_mime_stream_tell (GMIME_STREAM (cat)), ==, 5);
 	g_object_unref (cat);
 	g_object_unref (tail);
 	g_object_unref (outputs[0]);

@@ -42,7 +42,7 @@ struct _GMimeStreamFilterClass {
 };
 
 
-GMimeStream *g_mime_stream_filter_new (GMimeStream *stream);
+GMimeStreamFilter *g_mime_stream_filter_new (GMimeStream *stream);
 
 GMimeStream *g_mime_stream_filter_get_source (GMimeStreamFilter *stream);
 

@@ -618,7 +618,7 @@ write_bytes (GMimeStream *stream, const char *bytes, gsize length)
 static gboolean
 anonymize_invalid_field (GMimeFormatOptions *options, GMimeStream *stream, GBytes *raw)
 {
-	GMimeStream *filtered = g_mime_stream_filter_new (stream);
+	GMimeStreamFilter *filtered = g_mime_stream_filter_new (stream);
 	GMimeFilter *filter;
 	const char *bytes;
 	gboolean success;
@@ -626,19 +626,19 @@ anonymize_invalid_field (GMimeFormatOptions *options, GMimeStream *stream, GByte
 	int errsv;
 
 	filter = g_mime_filter_anonymize_new ();
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (filtered), filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
 	filter = g_mime_format_options_create_newline_filter (options, FALSE);
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (filtered), filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
 	bytes = g_bytes_get_data (raw, &length);
-	success = write_bytes (filtered, bytes, length);
+	success = write_bytes (GMIME_STREAM (filtered), bytes, length);
 
 	if (success) {
 		errno = 0;
-		success = g_mime_stream_flush (filtered) == 0;
+		success = g_mime_stream_flush (GMIME_STREAM (filtered)) == 0;
 	}
 
 	if (success) {
@@ -694,7 +694,7 @@ anonymize_headers (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options,
 		   GPtrArray *headers, GMimeStream *stream, GError **error)
 {
 	gboolean success = FALSE, written;
-	GMimeStream *filtered;
+	GMimeStreamFilter *filtered;
 	GMimeFilter *filter;
 	GMimeHeader *header;
 	const char *bytes;
@@ -705,7 +705,7 @@ anonymize_headers (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options,
 
 	filtered = g_mime_stream_filter_new (stream);
 	filter = g_mime_format_options_create_newline_filter (options, FALSE);
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (filtered), filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
 	for (i = 0; i < headers->len; i++) {
@@ -724,11 +724,11 @@ anonymize_headers (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options,
 			goto done;
 
 		bytes = g_bytes_get_data (header->raw_name, &length);
-		written = write_bytes (filtered, bytes, length) && write_bytes (filtered, ":", 1);
+		written = write_bytes (GMIME_STREAM (filtered), bytes, length) && write_bytes (GMIME_STREAM (filtered), ":", 1);
 
 		if (written) {
 			bytes = g_bytes_get_data (value, &length);
-			written = write_bytes (filtered, bytes, length);
+			written = write_bytes (GMIME_STREAM (filtered), bytes, length);
 		}
 
 		errsv = errno;
@@ -740,7 +740,7 @@ anonymize_headers (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options,
 	}
 
 	errno = 0;
-	success = g_mime_stream_flush (filtered) == 0;
+	success = g_mime_stream_flush (GMIME_STREAM (filtered)) == 0;
 
 	if (success) {
 		/* Unlike MimeKit's FilteredStream, native filter completion does not flush its source. */
@@ -788,7 +788,7 @@ write_raw (GMimeStream *stream, GBytes *bytes)
 static gboolean
 anonymize_bytes (GMimeFormatOptions *options, GMimeStream *stream, GBytes *bytes, gboolean ensure)
 {
-	GMimeStream *filtered;
+	GMimeStreamFilter *filtered;
 	GMimeFilter *filter;
 	gboolean success;
 	int errsv;
@@ -798,18 +798,18 @@ anonymize_bytes (GMimeFormatOptions *options, GMimeStream *stream, GBytes *bytes
 
 	filtered = g_mime_stream_filter_new (stream);
 	filter = g_mime_filter_anonymize_new ();
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (filtered), filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
 	filter = g_mime_format_options_create_newline_filter (options, ensure);
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (filtered), filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
-	success = write_raw (filtered, bytes);
+	success = write_raw (GMIME_STREAM (filtered), bytes);
 
 	if (success) {
 		errno = 0;
-		success = g_mime_stream_flush (filtered) == 0;
+		success = g_mime_stream_flush (GMIME_STREAM (filtered)) == 0;
 	}
 
 	if (success) {
@@ -970,19 +970,19 @@ anonymizer_frame_clear (gpointer data)
 static gboolean
 anonymize_part (GMimePart *part, GMimeFormatOptions *options, GMimeStream *stream, gboolean ensure)
 {
-	GMimeStream *filtered = g_mime_stream_filter_new (stream);
+	GMimeStreamFilter *filtered = g_mime_stream_filter_new (stream);
 	GMimeFilter *filter = g_mime_filter_anonymize_new ();
 	gboolean success;
 	int errsv;
 
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (filtered), filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
 	errno = 0;
-	success = _g_mime_part_write_content (part, options, filtered, ensure) >= 0;
+	success = _g_mime_part_write_content (part, options, GMIME_STREAM (filtered), ensure) >= 0;
 
 	if (success)
-		success = g_mime_stream_flush (filtered) == 0;
+		success = g_mime_stream_flush (GMIME_STREAM (filtered)) == 0;
 
 	if (success)
 		success = g_mime_stream_flush (stream) == 0;

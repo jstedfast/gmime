@@ -203,7 +203,8 @@ GMimeMultipartSigned *
 g_mime_multipart_signed_sign (gpgme_ctx_t ctx, GMimeEntity *entity,
 			      gpgme_sign_result_t *result, GError **err)
 {
-	GMimeStream *stream, *filtered, *sigstream;
+	GMimeStreamFilter *filtered;
+	GMimeStream *stream, *sigstream;
 	gpgme_sign_result_t signed_result = NULL;
 	GMimeContentType *content_type;
 	GMimeMultipartSigned *mps;
@@ -233,18 +234,18 @@ g_mime_multipart_signed_sign (gpgme_ctx_t ctx, GMimeEntity *entity,
 	
 	/* Note: see rfc3156, section 3 - second note */
 	filter = g_mime_filter_from_new (GMIME_FILTER_FROM_MODE_ARMOR);
-	g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 	
 	/* Note: see rfc3156, section 5.4 (this is the main difference between rfc2015 and rfc3156) */
 	filter = g_mime_filter_strip_new ();
-	g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 	
 	/* write the entity out to the stream */
 	errno = 0;
-	if (g_mime_entity_write_to_stream (entity, NULL, filtered) < 0 ||
-	    g_mime_stream_flush (filtered) < 0 || g_mime_stream_reset (stream) < 0) {
+	if (g_mime_entity_write_to_stream (entity, NULL, GMIME_STREAM (filtered)) < 0 ||
+	    g_mime_stream_flush (GMIME_STREAM (filtered)) < 0 || g_mime_stream_reset (stream) < 0) {
 		_g_mime_gpgme_io_error (err);
 		g_object_unref (filtered);
 		g_object_unref (stream);
@@ -258,7 +259,7 @@ g_mime_multipart_signed_sign (gpgme_ctx_t ctx, GMimeEntity *entity,
 	 * we don't want it to be in DOS format. */
 	filtered = g_mime_stream_filter_new (stream);
 	filter = g_mime_filter_unix2dos_new (FALSE);
-	g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 	
 	/* construct the signature stream */
@@ -273,7 +274,7 @@ g_mime_multipart_signed_sign (gpgme_ctx_t ctx, GMimeEntity *entity,
 	gpgme_set_textmode (ctx, FALSE);
 	
 	/* sign the content stream */
-	success = g_mime_gpgme_sign (ctx, GPGME_SIG_MODE_DETACH, filtered, sigstream, &signed_result, err);
+	success = g_mime_gpgme_sign (ctx, GPGME_SIG_MODE_DETACH, GMIME_STREAM (filtered), sigstream, &signed_result, err);
 
 	/* restore the original context settings */
 	gpgme_set_textmode (ctx, textmode);

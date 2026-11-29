@@ -57,7 +57,7 @@ read_all_bytes (const char *path, gboolean is_text)
 	g_mime_stream_mem_set_owner ((GMimeStreamMem *) mem, FALSE);
 	
 	if (is_text) {
-		filtered = g_mime_stream_filter_new (mem);
+		filtered = GMIME_STREAM (g_mime_stream_filter_new (mem));
 		filter = g_mime_filter_dos2unix_new (FALSE);
 		g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, filter);
 		g_object_unref (filter);

@@ -89,24 +89,24 @@ writer_string (GMimeWriter *writer, const char *text)
 static gboolean
 writer_bytes (GMimeWriter *writer, GMimeFormatOptions *options, GBytes *bytes, gboolean ensure)
 {
-	GMimeStream *filtered = g_mime_stream_filter_new (writer->stream);
+	GMimeStreamFilter *filtered = g_mime_stream_filter_new (writer->stream);
 	GMimeFilter *filter = g_mime_format_options_create_newline_filter (options, ensure);
 	gconstpointer data;
 	gsize length;
 	ssize_t written;
 	int errsv;
 
-	g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
 	data = g_bytes_get_data (bytes, &length);
-	written = _g_mime_stream_write_all (filtered, data, length);
+	written = _g_mime_stream_write_all (GMIME_STREAM (filtered), data, length);
 
-	if (written >= 0 && g_mime_stream_flush (filtered) < 0)
+	if (written >= 0 && g_mime_stream_flush (GMIME_STREAM (filtered)) < 0)
 		written = -1;
 
 	if (written >= 0)
-		written = _g_mime_stream_filter_get_written ((GMimeStreamFilter *) filtered);
+		written = _g_mime_stream_filter_get_written (filtered);
 
 	errsv = errno;
 	g_object_unref (filtered);

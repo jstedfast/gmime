@@ -848,7 +848,8 @@ g_mime_application_pkcs7_mime_decompress (GMimeApplicationPkcs7Mime *pkcs7_mime,
 {
 	static const unsigned char zero = 0;
 	GMimeApplicationPkcs7MimePrivate *priv;
-	GMimeStream *filtered, *compressed, *stream;
+	GMimeStreamFilter *filtered;
+	GMimeStream *compressed, *stream;
 	gboolean at_end, finished = FALSE, valid;
 	CmsReader reader = { 0 };
 	GMimeEntity *decompressed = NULL;
@@ -914,10 +915,10 @@ g_mime_application_pkcs7_mime_decompress (GMimeApplicationPkcs7Mime *pkcs7_mime,
 	stream = g_mime_stream_mem_new ();
 	filtered = g_mime_stream_filter_new (stream);
 	filter = g_mime_filter_dos2unix_new (FALSE);
-	g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
-	valid = compressed_data_inflate (&reader, &zstream, filtered, max_size, &total, &finished);
+	valid = compressed_data_inflate (&reader, &zstream, GMIME_STREAM (filtered), max_size, &total, &finished);
 	inflateEnd (&zstream);
 
 	if (valid && !finished)
@@ -929,7 +930,7 @@ g_mime_application_pkcs7_mime_decompress (GMimeApplicationPkcs7Mime *pkcs7_mime,
 	if (valid) {
 		errno = 0;
 
-		if (g_mime_stream_flush (filtered) == -1)
+		if (g_mime_stream_flush (GMIME_STREAM (filtered)) == -1)
 			valid = cms_io_error (err);
 	}
 
@@ -970,7 +971,8 @@ g_mime_application_pkcs7_mime_decompress (GMimeApplicationPkcs7Mime *pkcs7_mime,
 GMimeEntity *
 g_mime_application_pkcs7_mime_unwrap (GMimeApplicationPkcs7Mime *pkcs7_mime, GError **err)
 {
-	GMimeStream *input, *stream = NULL, *filtered = NULL;
+	GMimeStreamFilter *filtered = NULL;
+	GMimeStream *input, *stream = NULL;
 	GMimeApplicationPkcs7MimePrivate *priv;
 	gboolean at_end, indefinite;
 	unsigned char tag, version;
@@ -1040,10 +1042,10 @@ g_mime_application_pkcs7_mime_unwrap (GMimeApplicationPkcs7Mime *pkcs7_mime, GEr
 	stream = g_mime_stream_mem_new ();
 	filtered = g_mime_stream_filter_new (stream);
 	filter = g_mime_filter_dos2unix_new (FALSE);
-	g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
-	if (!cms_copy_octets (&reader, filtered) ||
+	if (!cms_copy_octets (&reader, GMIME_STREAM (filtered)) ||
 	    !cms_end (&reader) ||
 	    !cms_end (&reader) ||
 	    !cms_header (&reader, &tag, &length, &indefinite))
@@ -1071,7 +1073,7 @@ g_mime_application_pkcs7_mime_unwrap (GMimeApplicationPkcs7Mime *pkcs7_mime, GEr
 		goto done;
 
 	errno = 0;
-	if (g_mime_stream_flush (filtered) == -1 || g_mime_stream_reset (stream) == -1) {
+	if (g_mime_stream_flush (GMIME_STREAM (filtered)) == -1 || g_mime_stream_reset (stream) == -1) {
 		cms_io_error (err);
 		goto done;
 	}

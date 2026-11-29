@@ -9,16 +9,16 @@ static GByteArray *
 filter_bytes (GMimeFilter *filter, const guint8 *data, gsize length, gsize chunk)
 {
 	GMimeStream *output = g_mime_stream_mem_new ();
-	GMimeStream *stream = g_mime_stream_filter_new (output);
+	GMimeStreamFilter *stream = g_mime_stream_filter_new (output);
 	GByteArray *result;
 
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (stream), filter);
+	g_mime_stream_filter_add (stream, filter);
 	for (gsize offset = 0; offset < length; ) {
 		gsize size = MIN (chunk, length - offset);
-		g_assert_cmpint (g_mime_stream_write (stream, (const char *) data + offset, size), ==, size);
+		g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), (const char *) data + offset, size), ==, size);
 		offset += size;
 	}
-	g_assert_cmpint (g_mime_stream_flush (stream), ==, 0);
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, 0);
 	result = g_byte_array_ref (g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output)));
 	g_object_unref (stream);
 	g_object_unref (output);

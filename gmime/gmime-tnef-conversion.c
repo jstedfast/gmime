@@ -898,7 +898,8 @@ prepare_rtf (Conversion *ctx, GError **error)
 {
 	GMimeTnefMessageBody *body = g_mime_tnef_message_get_rtf_body (ctx->tnef);
 	GMimeRtfCompressionMode mode;
-	GMimeStream *raw, *filtered;
+	GMimeStreamFilter *filtered;
+	GMimeStream *raw;
 	GMimeFilter *filter;
 
 	if (!body)
@@ -909,9 +910,9 @@ prepare_rtf (Conversion *ctx, GError **error)
 	g_object_unref (raw);
 
 	filter = g_mime_filter_rtf_compressed_new ();
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (filtered), filter);
+	g_mime_stream_filter_add (filtered, filter);
 
-	ctx->rtf = copy_stream (filtered, error);
+	ctx->rtf = copy_stream (GMIME_STREAM (filtered), error);
 	mode = g_mime_filter_rtf_compressed_get_compression_mode (GMIME_FILTER_RTF_COMPRESSED (filter));
 
 	if (!ctx->rtf) {
@@ -1349,14 +1350,14 @@ static gboolean
 count_slots (GMimeStream *rtf, GMimeRtfToHtml *html, int *count, GError **error)
 {
 	GMimeFilter *latin1 = g_mime_filter_charset_new ("iso-8859-1", "utf-8");
-	GMimeStream *decoded;
+	GMimeStreamFilter *decoded;
 	gboolean ok;
 
 	g_mime_stream_reset (rtf);
 	decoded = g_mime_stream_filter_new (rtf);
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (decoded), latin1);
+	g_mime_stream_filter_add (decoded, latin1);
 
-	ok = _g_mime_rtf_to_html_count_object_placeholders (html, decoded, count, error);
+	ok = _g_mime_rtf_to_html_count_object_placeholders (html, GMIME_STREAM (decoded), count, error);
 	g_object_unref (latin1);
 	g_object_unref (decoded);
 

@@ -139,7 +139,8 @@ static void
 test_filter_substream_bounds (void)
 {
 	const gint64 bounds[][2] = { { 4, 10 }, { 5, -1 }, { 14, 14 } };
-	GMimeStream *source, *parent, *child;
+	GMimeStreamFilter *parent;
+	GMimeStream *source, *child;
 	GMimeFilter *filter;
 	gint64 start, end, expected_end;
 	guint i, j;
@@ -150,16 +151,16 @@ test_filter_substream_bounds (void)
 		g_mime_stream_set_bounds (source, 2, 14);
 		g_assert_cmpint (g_mime_stream_seek (source, 7, GMIME_STREAM_SEEK_SET), ==, 7);
 		parent = g_mime_stream_filter_new (source);
-		g_mime_stream_set_position (parent, 9);
+		g_mime_stream_set_position (GMIME_STREAM (parent), 9);
 
 		if (i) {
 			filter = g_mime_filter_dos2unix_new (FALSE);
-			g_mime_stream_filter_add (GMIME_STREAM_FILTER (parent), filter);
+			g_mime_stream_filter_add (parent, filter);
 			g_object_unref (filter);
 		}
 
 		for (j = 0; j < G_N_ELEMENTS (bounds); j++) {
-			child = g_mime_stream_substream (parent, bounds[j][0], bounds[j][1]);
+			child = g_mime_stream_substream (GMIME_STREAM (parent), bounds[j][0], bounds[j][1]);
 			g_assert_nonnull (child);
 			g_assert_true (GMIME_IS_STREAM_FILTER (child));
 			expected_end = bounds[j][1] == -1 ? 14 : bounds[j][1];
@@ -168,11 +169,11 @@ test_filter_substream_bounds (void)
 			g_assert_cmpint (end, ==, expected_end);
 			g_assert_cmpint (g_mime_stream_get_position (child), ==, bounds[j][0]);
 			g_assert_cmpint (g_mime_stream_length (child), ==, expected_end - bounds[j][0]);
-			g_mime_stream_get_bounds (parent, &start, &end);
+			g_mime_stream_get_bounds (GMIME_STREAM (parent), &start, &end);
 			g_assert_cmpint (start, ==, 2);
 			g_assert_cmpint (end, ==, 14);
-			g_assert_cmpint (g_mime_stream_get_position (parent), ==, 9);
-			g_assert_cmpint (g_mime_stream_length (parent), ==, 12);
+			g_assert_cmpint (g_mime_stream_get_position (GMIME_STREAM (parent)), ==, 9);
+			g_assert_cmpint (g_mime_stream_length (GMIME_STREAM (parent)), ==, 12);
 			g_assert_cmpint (g_mime_stream_tell (source), ==, 7);
 			g_object_unref (child);
 		}

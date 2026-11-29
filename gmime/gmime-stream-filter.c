@@ -475,7 +475,7 @@ stream_substream (GMimeStream *stream, gint64 start, gint64 end)
  *
  * Returns: a new filter stream with @stream as its source.
  **/
-GMimeStream *
+GMimeStreamFilter *
 g_mime_stream_filter_new (GMimeStream *stream)
 {
 	GMimeStreamFilterPrivate *filter_priv;
@@ -492,11 +492,11 @@ g_mime_stream_filter_new (GMimeStream *stream)
 
 	stream_priv = _g_mime_stream_get_private (stream);
 
-	g_mime_stream_construct ((GMimeStream *) filter,
+	g_mime_stream_construct (GMIME_STREAM (filter),
 				 stream_priv->bound_start,
 				 stream_priv->bound_end);
 
-	return (GMimeStream *) filter;
+	return filter;
 }
 
 

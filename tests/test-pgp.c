@@ -490,24 +490,25 @@ import_key (gpgme_ctx_t ctx, const char *path)
 static void
 pump_data_through_filter (GMimeFilter *filter, const char *path, GMimeStream *ostream)
 {
-	GMimeStream *onebyte, *filtered, *stream;
+	GMimeStreamFilter *filtered;
+	GMimeStream *onebyte, *stream;
 	GMimeFilter *unix2dos, *dos2unix;
 	
 	filtered = g_mime_stream_filter_new (ostream);
 	
 	/* convert to DOS format before piping through the OpenPGP filter to maximize testing area */
 	unix2dos = g_mime_filter_unix2dos_new (FALSE);
-	g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, unix2dos);
+	g_mime_stream_filter_add (filtered, unix2dos);
 	g_object_unref (unix2dos);
 	
-	g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, filter);
+	g_mime_stream_filter_add (filtered, filter);
 	
 	/* convert back to UNIX format after filtering */
 	dos2unix = g_mime_filter_dos2unix_new (FALSE);
-	g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, dos2unix);
+	g_mime_stream_filter_add (filtered, dos2unix);
 	g_object_unref (dos2unix);
 	
-	onebyte = test_stream_onebyte_new (filtered);
+	onebyte = test_stream_onebyte_new (GMIME_STREAM (filtered));
 	g_object_unref (filtered);
 	
 	stream = g_mime_stream_fs_open (path, O_RDONLY, 0644, NULL);
@@ -530,7 +531,8 @@ test_openpgp_filter (GMimeFilterOpenPGP *filter, const char *path, GMimeOpenPGPD
 {
 	GMimeStreamMemPrivate *expected_priv;
 	GMimeStreamMemPrivate *ostream_priv;
-	GMimeStream *filtered, *stream, *expected, *ostream;
+	GMimeStreamFilter *filtered;
+	GMimeStream *stream, *expected, *ostream;
 	GMimeFilter *dos2unix;
 	GMimeOpenPGPData type;
 	Exception *ex = NULL;
@@ -574,11 +576,11 @@ test_openpgp_filter (GMimeFilterOpenPGP *filter, const char *path, GMimeOpenPGPD
 	expected = g_mime_stream_mem_new ();
 	filtered = g_mime_stream_filter_new (expected);
 	dos2unix = g_mime_filter_dos2unix_new (FALSE);
-	g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, dos2unix);
+	g_mime_stream_filter_add (filtered, dos2unix);
 	g_object_unref (dos2unix);
 	
-	g_mime_stream_write_to_stream (stream, filtered);
-	g_mime_stream_flush (filtered);
+	g_mime_stream_write_to_stream (stream, GMIME_STREAM (filtered));
+	g_mime_stream_flush (GMIME_STREAM (filtered));
 	g_object_unref (filtered);
 	g_object_unref (stream);
 	

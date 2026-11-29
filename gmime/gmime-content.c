@@ -318,7 +318,7 @@ static GMimeStream *
 create_decoder_stream (GMimeContent *content, GMimeStream *stream)
 {
 	GMimeContentPrivate *priv;
-	GMimeStream *filtered_stream;
+	GMimeStreamFilter *filtered_stream;
 	GMimeFilter *filter;
 
 	filtered_stream = g_mime_stream_filter_new (stream);
@@ -330,14 +330,14 @@ create_decoder_stream (GMimeContent *content, GMimeStream *stream)
 	case GMIME_CONTENT_ENCODING_QUOTEDPRINTABLE:
 	case GMIME_CONTENT_ENCODING_UUENCODE:
 		filter = g_mime_filter_basic_new (priv->encoding, FALSE);
-		g_mime_stream_filter_add (GMIME_STREAM_FILTER (filtered_stream), filter);
+		g_mime_stream_filter_add (filtered_stream, filter);
 		g_object_unref (filter);
 		break;
 	default:
 		break;
 	}
 
-	return filtered_stream;
+	return GMIME_STREAM (filtered_stream);
 }
 
 /**

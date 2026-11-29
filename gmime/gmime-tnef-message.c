@@ -476,7 +476,8 @@ g_mime_tnef_message_body_open_read (GMimeTnefMessageBody *body)
 GMimeStream *
 g_mime_tnef_message_body_open_decoded_read (GMimeTnefMessageBody *body)
 {
-	GMimeStream *raw, *decoded;
+	GMimeStreamFilter *decoded;
+	GMimeStream *raw;
 	GMimeFilter *filter;
 
 	g_return_val_if_fail (GMIME_IS_TNEF_MESSAGE_BODY (body), NULL);
@@ -488,11 +489,11 @@ g_mime_tnef_message_body_open_decoded_read (GMimeTnefMessageBody *body)
 
 	decoded = g_mime_stream_filter_new (raw);
 	filter = g_mime_filter_rtf_compressed_new ();
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (decoded), filter);
+	g_mime_stream_filter_add (decoded, filter);
 	g_object_unref (filter);
 	g_object_unref (raw);
 
-	return decoded;
+	return GMIME_STREAM (decoded);
 }
 
 /**

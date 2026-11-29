@@ -601,17 +601,17 @@ _g_mime_gpgme_parse (GMimeStream *stream, GError **error)
 {
 	GMimeFilter *filter = g_mime_filter_dos2unix_new (FALSE);
 	GMimeStream *normalized = g_mime_stream_mem_new ();
-	GMimeStream *filtered;
+	GMimeStreamFilter *filtered;
 	GMimeEntity *entity = NULL;
 
 	filtered = g_mime_stream_filter_new (normalized);
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (filtered), filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
 	errno = 0;
 	if (g_mime_stream_reset (stream) < 0 ||
-	    g_mime_stream_write_to_stream (stream, filtered) < 0 ||
-	    g_mime_stream_flush (filtered) < 0 || g_mime_stream_reset (normalized) < 0) {
+	    g_mime_stream_write_to_stream (stream, GMIME_STREAM (filtered)) < 0 ||
+	    g_mime_stream_flush (GMIME_STREAM (filtered)) < 0 || g_mime_stream_reset (normalized) < 0) {
 		_g_mime_gpgme_io_error (error);
 	} else {
 		entity = g_mime_entity_load (NULL, normalized, error);

@@ -151,7 +151,8 @@ parse_status_groups (GMimeStream *stream, GError **error)
 	GMimeParser *parser = g_mime_parser_new_with_stream (stream);
 	GMimeHeaderList *group;
 	GMimeHeader *header;
-	GMimeStream *raw, *filtered;
+	GMimeStreamFilter *filtered;
+	GMimeStream *raw;
 	GMimeFilter *filter;
 	GError *local_error = NULL;
 
@@ -182,11 +183,11 @@ parse_status_groups (GMimeStream *stream, GError **error)
 
 		filtered = g_mime_stream_filter_new (raw);
 		filter = g_mime_filter_basic_new (encoding, FALSE);
-		g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, filter);
+		g_mime_stream_filter_add (filtered, filter);
 		g_object_unref (filter);
 		g_object_unref (raw);
 
-		g_mime_parser_init_with_stream (parser, filtered);
+		g_mime_parser_init_with_stream (parser, GMIME_STREAM (filtered));
 		g_object_unref (filtered);
 
 		/* Only the original remainder is decoded; transfer-encoding fields inside

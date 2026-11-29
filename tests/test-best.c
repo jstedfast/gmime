@@ -31,7 +31,8 @@
 
 int main (int argc, char **argv)
 {
-	GMimeStream *istream, *stream, *null;
+	GMimeStreamFilter *istream;
+	GMimeStream *stream, *null;
 	GMimeFilterBest *best;
 	int fd;
 	
@@ -46,12 +47,12 @@ int main (int argc, char **argv)
 	best = (GMimeFilterBest *) g_mime_filter_best_new (GMIME_FILTER_BEST_CHARSET |
 							   GMIME_FILTER_BEST_ENCODING);
 	
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (istream), GMIME_FILTER (best));
+	g_mime_stream_filter_add (istream, GMIME_FILTER (best));
 	g_object_unref (best);
 	
 	null = g_mime_stream_null_new ();
 	
-	g_mime_stream_write_to_stream (istream, null);
+	g_mime_stream_write_to_stream (GMIME_STREAM (istream), null);
 	
 	printf ("summary for %s:\n", argv[1]);
 	printf ("\tbest charset: %s\n", g_mime_filter_best_charset (best));

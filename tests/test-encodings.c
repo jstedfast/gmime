@@ -492,7 +492,7 @@ read_all_bytes (const char *path, gboolean is_text)
 	g_mime_stream_mem_set_owner ((GMimeStreamMem *) mem, FALSE);
 	
 	if (is_text) {
-		filtered = g_mime_stream_filter_new (mem);
+		filtered = GMIME_STREAM (g_mime_stream_filter_new (mem));
 		filter = g_mime_filter_dos2unix_new (FALSE);
 		g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, filter);
 		g_object_unref (filter);
@@ -513,7 +513,8 @@ static void
 test_encoder (GMimeContentEncoding encoding, GByteArray *photo, GByteArray *expected, size_t size)
 {
 	const char *name = g_mime_content_encoding_to_string (encoding);
-	GMimeStream *istream, *ostream, *filtered;
+	GMimeStreamFilter *filtered;
+	GMimeStream *istream, *ostream;
 	char *buf = g_alloca (size);
 	ssize_t nread, nwritten, n;
 	GMimeFilter *filter;
@@ -537,19 +538,19 @@ test_encoder (GMimeContentEncoding encoding, GByteArray *photo, GByteArray *expe
 	/* create the filtered stream that will do all of the encoding for us */
 	filtered = g_mime_stream_filter_new (ostream);
 	filter = g_mime_filter_basic_new (encoding, TRUE);
-	g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 	
 	while ((nread = g_mime_stream_read (istream, buf, size)) > 0) {
 		nwritten = 0;
 		
 		do {
-			if ((n = g_mime_stream_write (filtered, buf + nwritten, nread - nwritten)) > 0)
+			if ((n = g_mime_stream_write (GMIME_STREAM (filtered), buf + nwritten, nread - nwritten)) > 0)
 				nwritten += n;
 		} while (nwritten < nread);
 	}
 	
-	g_mime_stream_flush (filtered);
+	g_mime_stream_flush (GMIME_STREAM (filtered));
 	g_object_unref (filtered);
 	g_object_unref (istream);
 	
@@ -590,7 +591,8 @@ static void
 test_decoder (GMimeContentEncoding encoding, GByteArray *encoded, GByteArray *expected, size_t size)
 {
 	const char *name = g_mime_content_encoding_to_string (encoding);
-	GMimeStream *istream, *ostream, *filtered;
+	GMimeStreamFilter *filtered;
+	GMimeStream *istream, *ostream;
 	char *buf = g_alloca (size);
 	ssize_t nread, nwritten, n;
 	GMimeFilter *filter;
@@ -611,19 +613,19 @@ test_decoder (GMimeContentEncoding encoding, GByteArray *encoded, GByteArray *ex
 	/* create the filtered stream that will do all of the decoding for us */
 	filtered = g_mime_stream_filter_new (ostream);
 	filter = g_mime_filter_basic_new (encoding, FALSE);
-	g_mime_stream_filter_add ((GMimeStreamFilter *) filtered, filter);
+	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 	
 	while ((nread = g_mime_stream_read (istream, buf, size)) > 0) {
 		nwritten = 0;
 		
 		do {
-			if ((n = g_mime_stream_write (filtered, buf + nwritten, nread - nwritten)) > 0)
+			if ((n = g_mime_stream_write (GMIME_STREAM (filtered), buf + nwritten, nread - nwritten)) > 0)
 				nwritten += n;
 		} while (nwritten < nread);
 	}
 	
-	g_mime_stream_flush (filtered);
+	g_mime_stream_flush (GMIME_STREAM (filtered));
 	g_object_unref (filtered);
 	g_object_unref (istream);
 	g_object_unref (ostream);

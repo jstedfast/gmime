@@ -289,7 +289,7 @@ static void
 test_block_integration (void)
 {
 	GMimeStream *stream = g_mime_stream_block_new (), *destination;
-	GMimeStream *filtered = g_mime_stream_filter_new (stream);
+	GMimeStreamFilter *filtered = g_mime_stream_filter_new (stream);
 	GMimeFilter *filter = g_mime_filter_basic_new (GMIME_CONTENT_ENCODING_BASE64, TRUE);
 	GMimeContent *content;
 	char data[8193];
@@ -299,9 +299,9 @@ test_block_integration (void)
 	testsuite_check ("Block storage supports filtered output and MIME content");
 	for (i = 0; i < sizeof (data); i++)
 		data[i] = (char) (i * 71);
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (filtered), filter);
-	g_assert_cmpint (g_mime_stream_write (filtered, data, sizeof (data)), ==, sizeof (data));
-	g_assert_cmpint (g_mime_stream_flush (filtered), ==, 0);
+	g_mime_stream_filter_add (filtered, filter);
+	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), data, sizeof (data)), ==, sizeof (data));
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered)), ==, 0);
 	content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_BASE64);
 	destination = g_mime_stream_block_new ();
 	g_assert_cmpint (g_mime_content_decode_to_stream (content, destination), ==, sizeof (data));

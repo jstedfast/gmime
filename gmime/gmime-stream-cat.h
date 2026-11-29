@@ -42,7 +42,7 @@ struct _GMimeStreamCatClass {
 };
 
 
-GMimeStream *g_mime_stream_cat_new (void);
+GMimeStreamCat *g_mime_stream_cat_new (void);
 
 int g_mime_stream_cat_add_source (GMimeStreamCat *cat, GMimeStream *source);
 

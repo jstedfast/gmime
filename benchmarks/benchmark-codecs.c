@@ -127,7 +127,7 @@ filter_transform (FilterData *test, GBytes **result)
 {
 	gboolean memory = result || test->kind == MBOX_FROM || test->kind == ARMORED_FROM;
 	GMimeStream *output = memory ? g_mime_stream_mem_new () : g_mime_stream_null_new ();
-	GMimeStream *filtered = g_mime_stream_filter_new (output);
+	GMimeStreamFilter *filtered = g_mime_stream_filter_new (output);
 	GMimeStream *input = g_mime_stream_mem_new_with_byte_array (test->array);
 	GMimeFilter *filter = new_filter (test);
 	char buffer[4096];
@@ -135,14 +135,14 @@ filter_transform (FilterData *test, GBytes **result)
 	ssize_t n;
 
 	g_mime_stream_mem_set_owner (GMIME_STREAM_MEM (input), FALSE);
-	g_mime_stream_filter_add (GMIME_STREAM_FILTER (filtered), filter);
+	g_mime_stream_filter_add (filtered, filter);
 
 	while ((n = g_mime_stream_read (input, buffer, test->chunk)) > 0) {
-		if (g_mime_stream_write (filtered, buffer, n) != n)
+		if (g_mime_stream_write (GMIME_STREAM (filtered), buffer, n) != n)
 			g_error ("Filtered stream write failed: %s", g_strerror (errno));
 	}
 
-	if (n < 0 || g_mime_stream_flush (filtered) != 0)
+	if (n < 0 || g_mime_stream_flush (GMIME_STREAM (filtered)) != 0)
 		g_error ("Filtered stream read/flush failed: %s", g_strerror (errno));
 
 	if (memory) {

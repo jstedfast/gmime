@@ -291,7 +291,7 @@ test_wrappers (void)
 		}
 
 		source = g_mime_stream_mem_new ();
-		wrapper = g_mime_stream_cat_new ();
+		wrapper = GMIME_STREAM (g_mime_stream_cat_new ());
 		g_assert_cmpint (g_mime_stream_cat_add_source (GMIME_STREAM_CAT (wrapper), source), ==, 0);
 		g_assert_cmpint (g_mime_stream_cat_add_source (GMIME_STREAM_CAT (wrapper), source), ==, 0);
 		if (!finalize) {
@@ -304,7 +304,7 @@ test_wrappers (void)
 
 		for (owner = 0; owner < 2; owner++) {
 			source = g_mime_stream_mem_new ();
-			wrapper = g_mime_stream_filter_new (source);
+			wrapper = GMIME_STREAM (g_mime_stream_filter_new (source));
 			g_mime_stream_filter_set_owner (GMIME_STREAM_FILTER (wrapper), owner);
 			g_assert_cmpint (g_mime_stream_write (wrapper, "abc", 3), ==, 3);
 			if (!finalize) {
