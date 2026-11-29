@@ -57,7 +57,6 @@ static gboolean mailbox_equal (GMimeInternetAddress *ia, GMimeInternetAddress *o
 static GObjectClass *mailbox_parent_class = NULL;
 
 
-
 G_DEFINE_TYPE_WITH_PRIVATE (GMimeMailboxAddress, g_mime_mailbox_address, GMIME_TYPE_INTERNET_ADDRESS)
 
 GMimeMailboxAddressPrivate *
@@ -153,7 +152,6 @@ mailbox_clone (GMimeInternetAddress *ia)
 
 	clone = (GMimeInternetAddress *) _g_mime_mailbox_address_new (ia_priv->name, mailbox_priv->addrspec, mailbox_priv->at, route);
 	clone_priv = _g_mime_internet_address_get_private (clone);
-
 	clone_priv->charset = g_strdup (ia_priv->charset);
 	g_object_unref (route);
 
@@ -179,8 +177,10 @@ mailbox_equal (GMimeInternetAddress *ia, GMimeInternetAddress *other)
 static gboolean
 parse_mailbox_addr (const char *addr, char **parsed, int *at, GError **error)
 {
+	GMimeRfcComplianceMode compliance = g_mime_parser_options_get_address_compliance_mode (NULL);
 	gsize length = strlen (addr);
-	const char *inptr = addr, *end = addr + length;
+	const char *end = addr + length;
+	const char *inptr = addr;
 
 	*parsed = NULL;
 	*at = -1;
@@ -191,7 +191,7 @@ parse_mailbox_addr (const char *addr, char **parsed, int *at, GError **error)
 	}
 
 	if (length <= G_MAXINT && g_utf8_validate (addr, length, NULL) &&
-	    _g_mime_internet_address_parse_addrspec (&inptr, end, "", g_mime_parser_options_get_address_compliance_mode (NULL), parsed, at) &&
+	    _g_mime_internet_address_parse_addrspec (&inptr, end, "", compliance, parsed, at) &&
 	    skip_cfws (&inptr, end) && inptr == end)
 		return TRUE;
 
