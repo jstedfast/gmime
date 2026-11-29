@@ -45,7 +45,9 @@
  * warnings. Diagnostic settings never change how input is parsed.
  **/
 
-struct _GMimeParserPrivate {
+struct _GMimeParser {
+	GObject parent_instance;
+
 	GMimeReader *reader;
 	GMimeFormat format;
 	gboolean persist_stream;
@@ -61,8 +63,7 @@ g_mime_parser_finalize (GObject *object)
 {
 	GMimeParser *parser = (GMimeParser *) object;
 
-	g_clear_object (&parser->priv->reader);
-	g_free (parser->priv);
+	g_clear_object (&parser->reader);
 	G_OBJECT_CLASS (g_mime_parser_parent_class)->finalize (object);
 }
 
@@ -75,11 +76,10 @@ g_mime_parser_class_init (GMimeParserClass *klass)
 static void
 g_mime_parser_init (GMimeParser *parser)
 {
-	parser->priv = g_new0 (struct _GMimeParserPrivate, 1);
-	parser->priv->format = GMIME_FORMAT_MESSAGE;
-	parser->priv->persist_stream = TRUE;
-	parser->priv->reader = _g_mime_parser_reader_new (NULL, NULL, TRUE);
-	_g_mime_parser_reader_set_header_callback (parser->priv->reader, parser_header_read, NULL);
+	parser->format = GMIME_FORMAT_MESSAGE;
+	parser->persist_stream = TRUE;
+	parser->reader = _g_mime_parser_reader_new (NULL, NULL, TRUE);
+	_g_mime_parser_reader_set_header_callback (parser->reader, parser_header_read, NULL);
 }
 
 static gboolean
@@ -107,7 +107,7 @@ parser_propagate_error (GMimeParser *parser, GError *failure, GError **error)
 	if (!failure)
 		return;
 
-	if (_g_mime_reader_header_limit_exceeded (parser->priv->reader))
+	if (_g_mime_reader_header_limit_exceeded (parser->reader))
 		failure->code = GMIME_ERROR_HEADER_TOO_LONG;
 
 	g_propagate_error (error, failure);
@@ -232,10 +232,10 @@ g_mime_parser_init_with_stream (GMimeParser *parser, GMimeStream *stream)
 {
 	g_return_if_fail (GMIME_IS_PARSER (parser));
 	g_return_if_fail (GMIME_IS_STREAM (stream));
-	g_return_if_fail (!parser->priv->reading);
+	g_return_if_fail (!parser->reading);
 
-	_g_mime_parser_reader_set_stream (parser->priv->reader, stream, parser->priv->format);
-	_g_mime_parser_reader_set_persist (parser->priv->reader, parser->priv->persist_stream);
+	_g_mime_parser_reader_set_stream (parser->reader, stream, parser->format);
+	_g_mime_parser_reader_set_persist (parser->reader, parser->persist_stream);
 }
 
 /**
@@ -272,13 +272,13 @@ g_mime_parser_init_with_stream_and_storage (GMimeParser *parser, GMimeStream *st
 	g_return_val_if_fail (format >= GMIME_FORMAT_MESSAGE && format <= GMIME_FORMAT_MMDF, FALSE);
 	g_return_val_if_fail (storage == GMIME_CONTENT_STORAGE_MEMORY || storage == GMIME_CONTENT_STORAGE_SOURCE, FALSE);
 	g_return_val_if_fail (error == NULL || *error == NULL, FALSE);
-	g_return_val_if_fail (!parser->priv->reading, FALSE);
+	g_return_val_if_fail (!parser->reading, FALSE);
 
 	if (storage == GMIME_CONTENT_STORAGE_SOURCE && !parser_check_source (stream, error))
 		return FALSE;
 
-	parser->priv->format = format;
-	parser->priv->persist_stream = storage == GMIME_CONTENT_STORAGE_SOURCE;
+	parser->format = format;
+	parser->persist_stream = storage == GMIME_CONTENT_STORAGE_SOURCE;
 	g_mime_parser_init_with_stream (parser, stream);
 
 	return TRUE;
@@ -295,7 +295,7 @@ g_mime_parser_get_format (GMimeParser *parser)
 {
 	g_return_val_if_fail (GMIME_IS_PARSER (parser), GMIME_FORMAT_MESSAGE);
 
-	return parser->priv->format;
+	return parser->format;
 }
 
 /**
@@ -311,10 +311,10 @@ g_mime_parser_set_format (GMimeParser *parser, GMimeFormat format)
 {
 	g_return_if_fail (GMIME_IS_PARSER (parser));
 	g_return_if_fail (format >= GMIME_FORMAT_MESSAGE && format <= GMIME_FORMAT_MMDF);
-	g_return_if_fail (!parser->priv->reading);
+	g_return_if_fail (!parser->reading);
 
-	parser->priv->format = format;
-	_g_mime_reader_set_format (parser->priv->reader, format);
+	parser->format = format;
+	_g_mime_reader_set_format (parser->reader, format);
 }
 
 /**
@@ -333,7 +333,7 @@ g_mime_parser_get_compliance_options (GMimeParser *parser)
 {
 	g_return_val_if_fail (GMIME_IS_PARSER (parser), NULL);
 
-	return g_mime_reader_get_compliance_options (parser->priv->reader);
+	return g_mime_reader_get_compliance_options (parser->reader);
 }
 
 /**
@@ -352,7 +352,7 @@ g_mime_parser_set_compliance_options (GMimeParser *parser, GMimeComplianceOption
 {
 	g_return_if_fail (GMIME_IS_PARSER (parser));
 
-	g_mime_reader_set_compliance_options (parser->priv->reader, options);
+	g_mime_reader_set_compliance_options (parser->reader, options);
 }
 
 /**
@@ -384,7 +384,7 @@ g_mime_parser_set_compliance_logger (GMimeParser *parser, GMimeComplianceIssueFu
 {
 	g_return_if_fail (GMIME_IS_PARSER (parser));
 
-	g_mime_reader_set_compliance_logger (parser->priv->reader, report, user_data, destroy);
+	g_mime_reader_set_compliance_logger (parser->reader, report, user_data, destroy);
 }
 
 /**
@@ -412,14 +412,14 @@ g_mime_parser_construct_headers (GMimeParser *parser, GMimeParserOptions *option
 	GError *failure = NULL;
 
 	g_return_val_if_fail (GMIME_IS_PARSER (parser), NULL);
-	g_return_val_if_fail (_g_mime_reader_get_stream (parser->priv->reader) != NULL, NULL);
-	g_return_val_if_fail (!parser->priv->reading, NULL);
+	g_return_val_if_fail (_g_mime_reader_get_stream (parser->reader) != NULL, NULL);
+	g_return_val_if_fail (!parser->reading, NULL);
 	g_return_val_if_fail (error == NULL || *error == NULL, NULL);
 
 	g_object_ref (parser);
-	parser->priv->reading = TRUE;
-	g_mime_reader_set_options (parser->priv->reader, options);
-	headers = _g_mime_parser_reader_construct_headers (parser->priv->reader, TRUE, &failure);
+	parser->reading = TRUE;
+	g_mime_reader_set_options (parser->reader, options);
+	headers = _g_mime_parser_reader_construct_headers (parser->reader, TRUE, &failure);
 	parser_propagate_error (parser, failure, error);
 
 	if (headers) {
@@ -436,7 +436,7 @@ g_mime_parser_construct_headers (GMimeParser *parser, GMimeParserOptions *option
 		}
 	}
 
-	parser->priv->reading = FALSE;
+	parser->reading = FALSE;
 	g_object_unref (parser);
 	return headers;
 }
@@ -465,16 +465,16 @@ g_mime_parser_construct_part (GMimeParser *parser, GMimeParserOptions *options, 
 	GError *failure = NULL;
 
 	g_return_val_if_fail (GMIME_IS_PARSER (parser), NULL);
-	g_return_val_if_fail (_g_mime_reader_get_stream (parser->priv->reader) != NULL, NULL);
-	g_return_val_if_fail (!parser->priv->reading, NULL);
+	g_return_val_if_fail (_g_mime_reader_get_stream (parser->reader) != NULL, NULL);
+	g_return_val_if_fail (!parser->reading, NULL);
 	g_return_val_if_fail (error == NULL || *error == NULL, NULL);
 
 	g_object_ref (parser);
-	parser->priv->reading = TRUE;
-	g_mime_reader_set_options (parser->priv->reader, options);
-	entity = _g_mime_parser_reader_construct_part (parser->priv->reader, &failure);
+	parser->reading = TRUE;
+	g_mime_reader_set_options (parser->reader, options);
+	entity = _g_mime_parser_reader_construct_part (parser->reader, &failure);
 	parser_propagate_error (parser, failure, error);
-	parser->priv->reading = FALSE;
+	parser->reading = FALSE;
 	g_object_unref (parser);
 
 	return entity;
@@ -505,16 +505,16 @@ g_mime_parser_construct_message (GMimeParser *parser, GMimeParserOptions *option
 	GError *failure = NULL;
 
 	g_return_val_if_fail (GMIME_IS_PARSER (parser), NULL);
-	g_return_val_if_fail (_g_mime_reader_get_stream (parser->priv->reader) != NULL, NULL);
-	g_return_val_if_fail (!parser->priv->reading, NULL);
+	g_return_val_if_fail (_g_mime_reader_get_stream (parser->reader) != NULL, NULL);
+	g_return_val_if_fail (!parser->reading, NULL);
 	g_return_val_if_fail (error == NULL || *error == NULL, NULL);
 
 	g_object_ref (parser);
-	parser->priv->reading = TRUE;
-	g_mime_reader_set_options (parser->priv->reader, options);
-	message = _g_mime_parser_reader_construct_message (parser->priv->reader, &failure);
+	parser->reading = TRUE;
+	g_mime_reader_set_options (parser->reader, options);
+	message = _g_mime_parser_reader_construct_message (parser->reader, &failure);
 	parser_propagate_error (parser, failure, error);
-	parser->priv->reading = FALSE;
+	parser->reading = FALSE;
 	g_object_unref (parser);
 
 	return message;
@@ -593,17 +593,17 @@ _g_mime_parser_read_to_eos (GMimeParser *parser, GError **error)
 	GMimeStream *stream;
 
 	g_return_val_if_fail (GMIME_IS_PARSER (parser), NULL);
-	g_return_val_if_fail (parser->priv->reader != NULL, NULL);
-	g_return_val_if_fail (!parser->priv->reading, NULL);
+	g_return_val_if_fail (parser->reader != NULL, NULL);
+	g_return_val_if_fail (!parser->reading, NULL);
 	g_return_val_if_fail (error == NULL || *error == NULL, NULL);
 
 	g_object_ref (parser);
-	parser->priv->reading = TRUE;
+	parser->reading = TRUE;
 
 	/* The Office365 status-group recovery must drain buffered bytes too;
 	 * a decoded, nonseekable source cannot be rewound to the logical offset. */
-	stream = _g_mime_reader_read_to_eos (parser->priv->reader, error);
-	parser->priv->reading = FALSE;
+	stream = _g_mime_reader_read_to_eos (parser->reader, error);
+	parser->reading = FALSE;
 	g_object_unref (parser);
 
 	return stream;
@@ -623,7 +623,7 @@ g_mime_parser_tell (GMimeParser *parser)
 {
 	g_return_val_if_fail (GMIME_IS_PARSER (parser), -1);
 
-	return _g_mime_reader_get_stream (parser->priv->reader) ? g_mime_reader_tell (parser->priv->reader) : -1;
+	return _g_mime_reader_get_stream (parser->reader) ? g_mime_reader_tell (parser->reader) : -1;
 }
 
 /**
@@ -637,7 +637,7 @@ g_mime_parser_eos (GMimeParser *parser)
 {
 	g_return_val_if_fail (GMIME_IS_PARSER (parser), TRUE);
 
-	return !_g_mime_reader_get_stream (parser->priv->reader) || _g_mime_reader_input_eos (parser->priv->reader);
+	return !_g_mime_reader_get_stream (parser->reader) || _g_mime_reader_input_eos (parser->reader);
 }
 
 /**
@@ -658,8 +658,8 @@ g_mime_parser_get_mbox_marker (GMimeParser *parser)
 
 	g_return_val_if_fail (GMIME_IS_PARSER (parser), NULL);
 
-	if (!parser->priv->reader || parser->priv->format != GMIME_FORMAT_MBOX ||
-	    !(marker = _g_mime_parser_reader_get_mbox_marker (parser->priv->reader)))
+	if (!parser->reader || parser->format != GMIME_FORMAT_MBOX ||
+	    !(marker = _g_mime_parser_reader_get_mbox_marker (parser->reader)))
 		return NULL;
 
 	data = g_bytes_get_data (marker, &length);
@@ -679,10 +679,10 @@ g_mime_parser_get_mbox_marker_offset (GMimeParser *parser)
 {
 	g_return_val_if_fail (GMIME_IS_PARSER (parser), -1);
 
-	if (!parser->priv->reader || parser->priv->format != GMIME_FORMAT_MBOX)
+	if (!parser->reader || parser->format != GMIME_FORMAT_MBOX)
 		return -1;
 
-	return _g_mime_parser_reader_get_mbox_marker_offset (parser->priv->reader);
+	return _g_mime_parser_reader_get_mbox_marker_offset (parser->reader);
 }
 
 /**
@@ -697,7 +697,7 @@ g_mime_parser_get_headers_begin (GMimeParser *parser)
 {
 	g_return_val_if_fail (GMIME_IS_PARSER (parser), -1);
 
-	return parser->priv->reader ? _g_mime_parser_reader_get_headers_begin (parser->priv->reader) : -1;
+	return parser->reader ? _g_mime_parser_reader_get_headers_begin (parser->reader) : -1;
 }
 
 /**
@@ -712,5 +712,5 @@ g_mime_parser_get_headers_end (GMimeParser *parser)
 {
 	g_return_val_if_fail (GMIME_IS_PARSER (parser), -1);
 
-	return parser->priv->reader ? _g_mime_parser_reader_get_headers_end (parser->priv->reader) : -1;
+	return parser->reader ? _g_mime_parser_reader_get_headers_end (parser->reader) : -1;
 }

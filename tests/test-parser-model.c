@@ -4029,10 +4029,10 @@ parser_log_issue (const GMimeComplianceIssue *issue, gpointer user_data)
 		g_mime_parser_set_compliance_logger (logger->parser, logger->next ? parser_log_issue : NULL,
 			logger->next, logger->next ? parser_logger_destroyed : NULL);
 		g_assert_cmpuint (logger->destroyed, ==, 0);
-		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*!parser->priv->reading*");
+		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*!parser->reading*");
 		g_assert_null (g_mime_parser_construct_message (logger->parser, NULL, NULL));
 		g_test_assert_expected_messages ();
-		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*!parser->priv->reading*");
+		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*!parser->reading*");
 		g_assert_false (g_mime_parser_init_with_stream_and_storage (logger->parser, (GMimeStream *) replacement,
 			GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_SOURCE, NULL));
 		g_test_assert_expected_messages ();

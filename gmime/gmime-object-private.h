@@ -656,12 +656,6 @@ struct _GMimeParamList {
 	gpointer changed;
 };
 
-struct _GMimeParser {
-	GObject parent_instance;
-
-	struct _GMimeParserPrivate *priv;
-};
-
 typedef struct {
 	GMimeContentEncoding encoding;
 	GMimeOpenPGPData openpgp;
