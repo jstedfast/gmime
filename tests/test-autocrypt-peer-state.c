@@ -71,6 +71,8 @@ test_direct (void)
 	g_autoptr (GMimeAutocryptPeerState) rejected = apply_message (tied, PEER, 40, DIRECT_A, FALSE);
 
 	g_assert_cmpstr (g_mime_autocrypt_peer_state_get_address (empty), ==, "alice@example.org");
+	g_assert_null (g_mime_autocrypt_peer_state_new ("alice@example\343\200\202"));
+	g_assert_null (g_mime_autocrypt_peer_state_new ("alice@example."));
 	g_assert_null (g_mime_autocrypt_peer_state_get_last_seen (empty));
 	g_assert_null (g_mime_autocrypt_peer_state_get_last_seen (other));
 	g_assert_null (g_mime_autocrypt_peer_state_get_last_seen (ignored));

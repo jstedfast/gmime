@@ -2783,18 +2783,6 @@ g_mime_autocrypt_observation_init (GMimeAutocryptObservation *obs)
 	obs->status = GMIME_AUTOCRYPT_OBSERVATION_IGNORED;
 }
 
-char *
-_g_mime_autocrypt_canonicalize_mailbox (GMimeMailboxAddress *mailbox)
-{
-	char *encoded = g_mime_mailbox_address_get_address (mailbox, TRUE);
-	char *canonical = NULL;
-
-	if (encoded && strchr (encoded, '@') && g_utf8_validate (encoded, -1, NULL))
-		canonical = g_utf8_strdown (encoded, -1);
-	g_free (encoded);
-	return canonical;
-}
-
 /**
  * g_mime_message_observe_autocrypt:
  * @message: message to examine

@@ -284,7 +284,12 @@ test_bounded_codec (void)
 		GBytes *raw;
 		gsize len;
 
-		ah = g_mime_autocrypt_header_parse (SPAN (" ADDR\r\n\t= \"a;b\"@example.org; _note=\"one\\\";two\"; "
+		ah = g_mime_autocrypt_header_parse (SPAN (" addr=alice@example\343\200\202; keydata=YQ==\r\n"), kind, &error);
+		g_assert_null (ah);
+		g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
+		g_clear_error (&error);
+
+		ah = g_mime_autocrypt_header_parse (SPAN (" ADDR\r\n\t= \"a;b\"@example\343\200\202org; _note=\"one\\\";two\"; "
 							  "PREFER-ENCRYPT=mutual;\n KEYDATA=Y\r\n\tQ==\r\n"),
 						    kind, &error);
 
@@ -307,7 +312,7 @@ test_bounded_codec (void)
 		again = g_mime_autocrypt_header_parse (p, len, kind, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (again);
-		g_assert_cmpstr (g_mime_autocrypt_header_get_address_as_string (again), ==, "\"a;b\"@example.org");
+		g_assert_cmpstr (g_mime_autocrypt_header_get_address_as_string (again), ==, "\"a;b\"@example\343\200\202org");
 		g_assert_true (g_bytes_equal (g_mime_autocrypt_header_get_keydata (ah), g_mime_autocrypt_header_get_keydata (again)));
 
 		g_object_unref (again);

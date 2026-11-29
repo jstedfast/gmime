@@ -29,6 +29,7 @@
 #include "gmime-autocrypt.h"
 #include "gmime-error.h"
 #include "gmime-internal.h"
+#include "gmime-internet-address-private.h"
 
 #include "gmime-object-private.h"
 #include "gmime-parse-utils.h"
@@ -53,6 +54,52 @@ static void g_mime_autocrypt_header_finalize (GObject *object);
 
 static GObjectClass *parent_class = NULL;
 
+static gboolean
+is_exact_addrspec (const char *addr)
+{
+	const char *inptr = addr, *end = addr + strlen (addr);
+	gboolean exact;
+	char *parsed;
+	int at;
+
+	if (!_g_mime_internet_address_parse_addrspec (&inptr, end, "", GMIME_RFC_COMPLIANCE_STRICT, &parsed, &at))
+		return FALSE;
+
+	exact = at > 0 && inptr == end && !strcmp (parsed, addr);
+	g_free (parsed);
+
+	return exact;
+}
+
+static char *
+encode_autocrypt_address (GMimeMailboxAddress *mailbox)
+{
+	const char *addr = g_mime_mailbox_address_get_addrspec (mailbox);
+	char *encoded;
+
+	if (!addr || !g_utf8_validate (addr, -1, NULL) || !is_exact_addrspec (addr))
+		return NULL;
+
+	encoded = g_mime_mailbox_address_get_address (mailbox, TRUE);
+
+	/* IDN mapping can introduce syntax, such as a trailing dot, that
+	 * parsing the encoded address would silently remove. */
+	if (strcmp (addr, encoded) && !is_exact_addrspec (encoded))
+		g_clear_pointer (&encoded, g_free);
+
+	return encoded;
+}
+
+char *
+_g_mime_autocrypt_canonicalize_mailbox (GMimeMailboxAddress *mailbox)
+{
+	char *encoded = encode_autocrypt_address (mailbox);
+	char *canonical = encoded ? g_utf8_strdown (encoded, -1) : NULL;
+
+	g_free (encoded);
+
+	return canonical;
+}
 
 G_DEFINE_FINAL_TYPE (GMimeAutocryptHeader, g_mime_autocrypt_header, G_TYPE_OBJECT)
 
@@ -295,11 +342,6 @@ g_mime_autocrypt_header_parse (const char *raw_value, gsize length, GMimeAutocry
 		if (!strcmp (name, "addr")) {
 			if (!g_mime_autocrypt_header_set_address_from_string (ah, value, error))
 				goto fail;
-
-			if (_g_mime_mailbox_address_get_private (ah->address)->at < 0) {
-				problem = "Autocrypt addr must include a local part and domain";
-				goto invalid;
-			}
 		} else if (!strcmp (name, "keydata")) {
 			if (next) {
 				problem = "Autocrypt keydata must be the final attribute";
@@ -453,11 +495,21 @@ gboolean
 g_mime_autocrypt_header_set_address_from_string (GMimeAutocryptHeader *ah, const char *address, GError **error)
 {
 	GMimeInternetAddress *mailbox;
+	char *encoded;
 
 	g_return_val_if_fail (GMIME_IS_AUTOCRYPT_HEADER (ah), FALSE);
 
 	if (!(mailbox = g_mime_mailbox_address_new (NULL, address, error)))
 		return FALSE;
+
+	if (strcmp (address, g_mime_mailbox_address_get_addrspec (GMIME_MAILBOX_ADDRESS (mailbox))) ||
+	    !(encoded = encode_autocrypt_address (GMIME_MAILBOX_ADDRESS (mailbox)))) {
+		g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR, "Invalid Autocrypt addr-spec");
+		g_object_unref (mailbox);
+		return FALSE;
+	}
+
+	g_free (encoded);
 
 	if (ah->address)
 		g_object_unref (ah->address);
@@ -654,17 +706,19 @@ g_mime_autocrypt_header_get_effective_date (GMimeAutocryptHeader *ah)
 gboolean
 g_mime_autocrypt_header_is_complete (GMimeAutocryptHeader *ah)
 {
-	GMimeMailboxAddressPrivate *priv;
+	char *encoded;
 
 	g_return_val_if_fail (GMIME_IS_AUTOCRYPT_HEADER (ah), FALSE);
 
-	if (!ah->address)
+	if (!ah->address || !ah->keydata || !g_bytes_get_size (ah->keydata))
 		return FALSE;
 
-	priv = _g_mime_mailbox_address_get_private (ah->address);
+	if (!(encoded = encode_autocrypt_address (ah->address)))
+		return FALSE;
 
-	return (priv->addrspec && ah->keydata &&
-		g_bytes_get_size (ah->keydata) && g_bytes_get_data (ah->keydata, NULL));
+	g_free (encoded);
+
+	return TRUE;
 }
 
 

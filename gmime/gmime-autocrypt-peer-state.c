@@ -104,6 +104,7 @@ g_mime_autocrypt_peer_state_new_from_fields (const char *address, GDateTime *las
 					    GDateTime *gossip_timestamp, GBytes *gossip_key)
 {
 	GMimeInternetAddress *mailbox;
+	const char *addrspec;
 	char *canonical;
 
 	if (!address || (public_key == NULL) != (autocrypt_timestamp == NULL) ||
@@ -117,7 +118,8 @@ g_mime_autocrypt_peer_state_new_from_fields (const char *address, GDateTime *las
 	if (!(mailbox = g_mime_mailbox_address_new (NULL, address, NULL)))
 		return NULL;
 
-	canonical = _g_mime_autocrypt_canonicalize_mailbox (GMIME_MAILBOX_ADDRESS (mailbox));
+	addrspec = g_mime_mailbox_address_get_addrspec (GMIME_MAILBOX_ADDRESS (mailbox));
+	canonical = !strcmp (address, addrspec) ? _g_mime_autocrypt_canonicalize_mailbox (GMIME_MAILBOX_ADDRESS (mailbox)) : NULL;
 	g_object_unref (mailbox);
 
 	if (!canonical)
