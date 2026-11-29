@@ -53,11 +53,7 @@ typedef enum {
  * A filter for calculating the best encoding and/or charset to encode
  * the data passed through it.
  **/
-G_DECLARE_DERIVABLE_TYPE (GMimeFilterBest, g_mime_filter_best, GMIME, FILTER_BEST, GMimeFilter)
-
-struct _GMimeFilterBestClass {
-	GMimeFilterClass parent_class;
-};
+G_DECLARE_FINAL_TYPE (GMimeFilterBest, g_mime_filter_best, GMIME, FILTER_BEST, GMimeFilter)
 
 
 GMimeFilter *g_mime_filter_best_new (GMimeFilterBestFlags flags);

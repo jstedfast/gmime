@@ -34,11 +34,7 @@ G_BEGIN_DECLS
  *
  * A filter for calculating the checksum of a stream.
  **/
-G_DECLARE_DERIVABLE_TYPE (GMimeFilterChecksum, g_mime_filter_checksum, GMIME, FILTER_CHECKSUM, GMimeFilter)
-
-struct _GMimeFilterChecksumClass {
-	GMimeFilterClass parent_class;
-};
+G_DECLARE_FINAL_TYPE (GMimeFilterChecksum, g_mime_filter_checksum, GMIME, FILTER_CHECKSUM, GMimeFilter)
 
 
 GMimeFilter *g_mime_filter_checksum_new (GChecksumType type);

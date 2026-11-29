@@ -36,11 +36,7 @@ G_BEGIN_DECLS
  * iso-8859-X is really that charset or if it is really a
  * Windows-CP125x charset.
  **/
-G_DECLARE_DERIVABLE_TYPE (GMimeFilterWindows, g_mime_filter_windows, GMIME, FILTER_WINDOWS, GMimeFilter)
-
-struct _GMimeFilterWindowsClass {
-	GMimeFilterClass parent_class;
-};
+G_DECLARE_FINAL_TYPE (GMimeFilterWindows, g_mime_filter_windows, GMIME, FILTER_WINDOWS, GMimeFilter)
 
 
 GMimeFilter *g_mime_filter_windows_new (const char *claimed_charset);

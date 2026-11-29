@@ -51,15 +51,13 @@ static void filter_reset (GMimeFilter *filter);
 static GMimeFilterClass *parent_class = NULL;
 
 
+struct _GMimeFilterChecksum {
+	GMimeFilter parent_instance;
 
-G_DEFINE_TYPE_WITH_PRIVATE (GMimeFilterChecksum, g_mime_filter_checksum, GMIME_TYPE_FILTER)
+	GChecksum *checksum;
+};
 
-GMimeFilterChecksumPrivate *
-_g_mime_filter_checksum_get_private (GMimeFilterChecksum *object)
-{
-	return g_mime_filter_checksum_get_instance_private (object);
-}
-
+G_DEFINE_FINAL_TYPE (GMimeFilterChecksum, g_mime_filter_checksum, GMIME_TYPE_FILTER)
 
 static void
 g_mime_filter_checksum_class_init (GMimeFilterChecksumClass *klass)
@@ -80,18 +78,16 @@ g_mime_filter_checksum_class_init (GMimeFilterChecksumClass *klass)
 static void
 g_mime_filter_checksum_init (GMimeFilterChecksum *filter)
 {
-	GMimeFilterChecksumPrivate *priv = _g_mime_filter_checksum_get_private (filter);
-
-	priv->checksum = NULL;
+	filter->checksum = NULL;
 }
 
 static void
 g_mime_filter_checksum_finalize (GObject *object)
 {
-	GMimeFilterChecksumPrivate *priv = _g_mime_filter_checksum_get_private ((GMimeFilterChecksum *) object);
+	GMimeFilterChecksum *self = (GMimeFilterChecksum *) object;
 
-	if (priv->checksum)
-		g_checksum_free (priv->checksum);
+	if (self->checksum)
+		g_checksum_free (self->checksum);
 	
 	G_OBJECT_CLASS (parent_class)->finalize (object);
 }
@@ -100,15 +96,12 @@ g_mime_filter_checksum_finalize (GObject *object)
 static GMimeFilter *
 filter_copy (GMimeFilter *filter)
 {
-	GMimeFilterChecksumPrivate *priv = _g_mime_filter_checksum_get_private ((GMimeFilterChecksum *) filter);
-	GMimeFilterChecksumPrivate *copy_priv;
-	GChecksum *checksum = priv->checksum;
+	GMimeFilterChecksum *self = (GMimeFilterChecksum *) filter;
+	GChecksum *checksum = self->checksum;
 	GMimeFilterChecksum *copy;
 	
 	copy = g_object_new (GMIME_TYPE_FILTER_CHECKSUM, NULL);
-	copy_priv = _g_mime_filter_checksum_get_private (copy);
-
-	copy_priv->checksum = checksum ? g_checksum_copy (checksum) : NULL;
+	copy->checksum = checksum ? g_checksum_copy (checksum) : NULL;
 	
 	return (GMimeFilter *) copy;
 }
@@ -118,8 +111,8 @@ static void
 filter_filter (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 	       char **out, size_t *outlen, size_t *outprespace)
 {
-	GMimeFilterChecksumPrivate *priv = _g_mime_filter_checksum_get_private ((GMimeFilterChecksum *) filter);
-	GChecksum *checksum = priv->checksum;
+	GMimeFilterChecksum *self = (GMimeFilterChecksum *) filter;
+	GChecksum *checksum = self->checksum;
 	
 	g_checksum_update (checksum, (unsigned char *) in, len);
 	
@@ -138,8 +131,8 @@ filter_complete (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 static void
 filter_reset (GMimeFilter *filter)
 {
-	GMimeFilterChecksumPrivate *priv = _g_mime_filter_checksum_get_private (((GMimeFilterChecksum *) filter));
-	GChecksum *checksum = priv->checksum;
+	GMimeFilterChecksum *self = (GMimeFilterChecksum *) filter;
+	GChecksum *checksum = self->checksum;
 	
 	g_checksum_reset (checksum);
 }
@@ -156,13 +149,10 @@ filter_reset (GMimeFilter *filter)
 GMimeFilter *
 g_mime_filter_checksum_new (GChecksumType type)
 {
-	GMimeFilterChecksumPrivate *priv;
 	GMimeFilterChecksum *checksum;
 	
 	checksum = g_object_new (GMIME_TYPE_FILTER_CHECKSUM, NULL);
-	priv = _g_mime_filter_checksum_get_private (checksum);
-
-	priv->checksum = g_checksum_new (type);
+	checksum->checksum = g_checksum_new (type);
 	
 	return (GMimeFilter *) checksum;
 }
@@ -181,13 +171,9 @@ g_mime_filter_checksum_new (GChecksumType type)
 size_t
 g_mime_filter_checksum_get_digest (GMimeFilterChecksum *checksum, unsigned char *digest, size_t len)
 {
-	GMimeFilterChecksumPrivate *priv;
-
 	g_return_val_if_fail (GMIME_IS_FILTER_CHECKSUM (checksum), 0);
-	
-	priv = _g_mime_filter_checksum_get_private (checksum);
 
-	g_checksum_get_digest (priv->checksum, digest, &len);
+	g_checksum_get_digest (checksum->checksum, digest, &len);
 	
 	return len;
 }
@@ -204,11 +190,7 @@ g_mime_filter_checksum_get_digest (GMimeFilterChecksum *checksum, unsigned char 
 gchar *
 g_mime_filter_checksum_get_string (GMimeFilterChecksum *checksum)
 {
-	GMimeFilterChecksumPrivate *priv;
-
 	g_return_val_if_fail (GMIME_IS_FILTER_CHECKSUM (checksum), NULL);
 
-	priv = _g_mime_filter_checksum_get_private (checksum);
-
-	return g_strdup (g_checksum_get_string (priv->checksum));
+	return g_strdup (g_checksum_get_string (checksum->checksum));
 }

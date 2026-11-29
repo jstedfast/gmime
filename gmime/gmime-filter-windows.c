@@ -25,11 +25,9 @@
 
 #include "gmime-filter-windows.h"
 #include "gmime-charset.h"
+#include "gmime-object-private.h"
 
 #define d(x)
-
-
-#include "gmime-object-private.h"
 
 /**
  * SECTION: gmime-filter-windows
@@ -57,15 +55,14 @@ static void filter_reset (GMimeFilter *filter);
 static GMimeFilterClass *parent_class = NULL;
 
 
+struct _GMimeFilterWindows {
+	GMimeFilter parent_instance;
 
-G_DEFINE_TYPE_WITH_PRIVATE (GMimeFilterWindows, g_mime_filter_windows, GMIME_TYPE_FILTER)
+	gboolean is_windows;
+	char *claimed_charset;
+};
 
-GMimeFilterWindowsPrivate *
-_g_mime_filter_windows_get_private (GMimeFilterWindows *object)
-{
-	return g_mime_filter_windows_get_instance_private (object);
-}
-
+G_DEFINE_FINAL_TYPE (GMimeFilterWindows, g_mime_filter_windows, GMIME_TYPE_FILTER)
 
 static void
 g_mime_filter_windows_class_init (GMimeFilterWindowsClass *klass)
@@ -86,19 +83,16 @@ g_mime_filter_windows_class_init (GMimeFilterWindowsClass *klass)
 static void
 g_mime_filter_windows_init (GMimeFilterWindows *filter)
 {
-	GMimeFilterWindowsPrivate *priv = _g_mime_filter_windows_get_private (filter);
-
-	priv->claimed_charset = NULL;
-	priv->is_windows = FALSE;
+	filter->claimed_charset = NULL;
+	filter->is_windows = FALSE;
 }
 
 static void
 g_mime_filter_windows_finalize (GObject *object)
 {
 	GMimeFilterWindows *filter = (GMimeFilterWindows *) object;
-	GMimeFilterWindowsPrivate *priv = _g_mime_filter_windows_get_private (filter);
 
-	g_free (priv->claimed_charset);
+	g_free (filter->claimed_charset);
 	
 	G_OBJECT_CLASS (parent_class)->finalize (object);
 }
@@ -108,9 +102,8 @@ static GMimeFilter *
 filter_copy (GMimeFilter *filter)
 {
 	GMimeFilterWindows *windows = (GMimeFilterWindows *) filter;
-	GMimeFilterWindowsPrivate *priv = _g_mime_filter_windows_get_private (windows);
 
-	return g_mime_filter_windows_new (priv->claimed_charset);
+	return g_mime_filter_windows_new (windows->claimed_charset);
 }
 
 static void
@@ -118,11 +111,10 @@ filter_filter (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 	       char **out, size_t *outlen, size_t *outprespace)
 {
 	GMimeFilterWindows *windows = (GMimeFilterWindows *) filter;
-	GMimeFilterWindowsPrivate *priv = _g_mime_filter_windows_get_private (windows);
 	register unsigned char *inptr;
 	unsigned char *inend;
 
-	if (!priv->is_windows) {
+	if (!windows->is_windows) {
 		inptr = (unsigned char *) in;
 		inend = inptr + len;
 		
@@ -133,7 +125,7 @@ filter_filter (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 				d(g_warning ("Encountered text encoded in a Windows charset trying "
 					     "to pass itself off as being encoded in %s",
 					     windows->claimed_charset));
-				priv->is_windows = TRUE;
+				windows->is_windows = TRUE;
 				break;
 			}
 		}
@@ -155,9 +147,8 @@ static void
 filter_reset (GMimeFilter *filter)
 {
 	GMimeFilterWindows *windows = (GMimeFilterWindows *) filter;
-	GMimeFilterWindowsPrivate *priv = _g_mime_filter_windows_get_private (windows);
 
-	priv->is_windows = FALSE;
+	windows->is_windows = FALSE;
 }
 
 
@@ -174,15 +165,12 @@ filter_reset (GMimeFilter *filter)
 GMimeFilter *
 g_mime_filter_windows_new (const char *claimed_charset)
 {
-	GMimeFilterWindowsPrivate *priv;
 	GMimeFilterWindows *filter;
 
 	g_return_val_if_fail (claimed_charset != NULL, NULL);
 	
 	filter = g_object_new (GMIME_TYPE_FILTER_WINDOWS, NULL);
-	priv = _g_mime_filter_windows_get_private (filter);
-
-	priv->claimed_charset = g_strdup (claimed_charset);
+	filter->claimed_charset = g_strdup (claimed_charset);
 	
 	return (GMimeFilter *) filter;
 }
@@ -201,13 +189,9 @@ g_mime_filter_windows_new (const char *claimed_charset)
 gboolean
 g_mime_filter_windows_is_windows_charset (GMimeFilterWindows *filter)
 {
-	GMimeFilterWindowsPrivate *priv;
-
 	g_return_val_if_fail (GMIME_IS_FILTER_WINDOWS (filter), FALSE);
-	
-	priv = _g_mime_filter_windows_get_private (filter);
 
-	return priv->is_windows;
+	return filter->is_windows;
 }
 
 
@@ -224,14 +208,10 @@ g_mime_filter_windows_is_windows_charset (GMimeFilterWindows *filter)
 const char *
 g_mime_filter_windows_real_charset (GMimeFilterWindows *filter)
 {
-	GMimeFilterWindowsPrivate *priv;
-
 	g_return_val_if_fail (GMIME_IS_FILTER_WINDOWS (filter), NULL);
-	
-	priv = _g_mime_filter_windows_get_private (filter);
 
-	if (priv->is_windows)
-		return g_mime_charset_iso_to_windows (priv->claimed_charset);
+	if (filter->is_windows)
+		return g_mime_charset_iso_to_windows (filter->claimed_charset);
 	else
-		return priv->claimed_charset;
+		return filter->claimed_charset;
 }

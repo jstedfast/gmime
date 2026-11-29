@@ -33,11 +33,7 @@ G_BEGIN_DECLS
  *
  * A filter that replaces non-whitespace bytes with lowercase ASCII 'x'.
  **/
-G_DECLARE_DERIVABLE_TYPE (GMimeFilterAnonymize, g_mime_filter_anonymize, GMIME, FILTER_ANONYMIZE, GMimeFilter)
-
-struct _GMimeFilterAnonymizeClass {
-	GMimeFilterClass parent_class;
-};
+G_DECLARE_FINAL_TYPE (GMimeFilterAnonymize, g_mime_filter_anonymize, GMIME, FILTER_ANONYMIZE, GMimeFilter)
 
 
 GMimeFilter *g_mime_filter_anonymize_new (void);

@@ -116,7 +116,9 @@ typedef union {
 	} zip;
 } gzip_state_t;
 
-struct _GMimeFilterGZipPrivate {
+struct _GMimeFilterGZip {
+	GMimeFilter parent_instance;
+
 	GMimeFilterGZipMode mode;
 	int level;
 
@@ -147,15 +149,7 @@ static void filter_reset (GMimeFilter *filter);
 static GMimeFilterClass *parent_class = NULL;
 
 
-
-G_DEFINE_TYPE_WITH_PRIVATE (GMimeFilterGZip, g_mime_filter_gzip, GMIME_TYPE_FILTER)
-
-GMimeFilterGZipPrivate *
-_g_mime_filter_gzip_get_private (GMimeFilterGZip *object)
-{
-	return g_mime_filter_gzip_get_instance_private (object);
-}
-
+G_DEFINE_FINAL_TYPE (GMimeFilterGZip, g_mime_filter_gzip, GMIME_TYPE_FILTER)
 
 static void
 g_mime_filter_gzip_class_init (GMimeFilterGZipClass *klass)
@@ -176,25 +170,23 @@ g_mime_filter_gzip_class_init (GMimeFilterGZipClass *klass)
 static void
 g_mime_filter_gzip_init (GMimeFilterGZip *filter)
 {
-	GMimeFilterGZipPrivate *priv = _g_mime_filter_gzip_get_private (filter);
-
-	priv->stream = g_new0 (z_stream, 1);
-	priv->crc32 = crc32 (0, Z_NULL, 0);
+	filter->stream = g_new0 (z_stream, 1);
+	filter->crc32 = crc32 (0, Z_NULL, 0);
 }
 
 static void
 g_mime_filter_gzip_finalize (GObject *object)
 {
-	GMimeFilterGZipPrivate *priv = _g_mime_filter_gzip_get_private ((GMimeFilterGZip *) object);
+	GMimeFilterGZip *gzip = (GMimeFilterGZip *) object;
 	
-	if (priv->mode == GMIME_FILTER_GZIP_MODE_ZIP)
-		deflateEnd (priv->stream);
+	if (gzip->mode == GMIME_FILTER_GZIP_MODE_ZIP)
+		deflateEnd (gzip->stream);
 	else
-		inflateEnd (priv->stream);
+		inflateEnd (gzip->stream);
 	
-	g_free (priv->filename);
-	g_free (priv->comment);
-	g_free (priv->stream);
+	g_free (gzip->filename);
+	g_free (gzip->comment);
+	g_free (gzip->stream);
 	
 	G_OBJECT_CLASS (parent_class)->finalize (object);
 }
@@ -203,9 +195,9 @@ g_mime_filter_gzip_finalize (GObject *object)
 static GMimeFilter *
 filter_copy (GMimeFilter *filter)
 {
-	GMimeFilterGZipPrivate *priv = _g_mime_filter_gzip_get_private ((GMimeFilterGZip *) filter);
+	GMimeFilterGZip *gzip = (GMimeFilterGZip *) filter;
 
-	return g_mime_filter_gzip_new (priv->mode, priv->level);
+	return g_mime_filter_gzip_new (gzip->mode, gzip->level);
 }
 
 static inline size_t
@@ -218,7 +210,7 @@ static void
 gzip_filter (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 	     char **out, size_t *outlen, size_t *outprespace, gboolean flush)
 {
-	GMimeFilterGZipPrivate *gzip = _g_mime_filter_gzip_get_private ((GMimeFilterGZip *) filter);
+	GMimeFilterGZip *gzip = (GMimeFilterGZip *) filter;
 	GMimeFilterPrivate *priv = _g_mime_filter_get_private (filter);
 	size_t atleast, olen;
 	int retval;
@@ -366,7 +358,7 @@ static void
 gunzip_filter (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 	       char **out, size_t *outlen, size_t *outprespace, gboolean flush)
 {
-	GMimeFilterGZipPrivate *gzip = _g_mime_filter_gzip_get_private ((GMimeFilterGZip *) filter);
+	GMimeFilterGZip *gzip = (GMimeFilterGZip *) filter;
 	GMimeFilterPrivate *priv = _g_mime_filter_get_private (filter);
 	const char *inend = in + len;
 	const char *inptr = in;
@@ -530,9 +522,9 @@ static void
 filter_filter (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 	       char **out, size_t *outlen, size_t *outprespace)
 {
-	GMimeFilterGZipPrivate *priv = _g_mime_filter_gzip_get_private ((GMimeFilterGZip *) filter);
+	GMimeFilterGZip *gzip = (GMimeFilterGZip *) filter;
 
-	if (priv->mode == GMIME_FILTER_GZIP_MODE_ZIP)
+	if (gzip->mode == GMIME_FILTER_GZIP_MODE_ZIP)
 		gzip_filter (filter, in, len, prespace, out, outlen, outprespace, FALSE);
 	else
 		gunzip_filter (filter, in, len, prespace, out, outlen, outprespace, FALSE);
@@ -542,9 +534,9 @@ static void
 filter_complete (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 		 char **out, size_t *outlen, size_t *outprespace)
 {
-	GMimeFilterGZipPrivate *priv = _g_mime_filter_gzip_get_private ((GMimeFilterGZip *) filter);
+	GMimeFilterGZip *gzip = (GMimeFilterGZip *) filter;
 
-	if (priv->mode == GMIME_FILTER_GZIP_MODE_ZIP)
+	if (gzip->mode == GMIME_FILTER_GZIP_MODE_ZIP)
 		gzip_filter (filter, in, len, prespace, out, outlen, outprespace, TRUE);
 	else
 		gunzip_filter (filter, in, len, prespace, out, outlen, outprespace, TRUE);
@@ -553,22 +545,22 @@ filter_complete (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 static void
 filter_reset (GMimeFilter *filter)
 {
-	GMimeFilterGZipPrivate *priv = _g_mime_filter_gzip_get_private ((GMimeFilterGZip *) filter);
+	GMimeFilterGZip *gzip = (GMimeFilterGZip *) filter;
 	
-	memset (&priv->state, 0, sizeof (priv->state));
+	memset (&gzip->state, 0, sizeof (gzip->state));
 	
-	if (priv->mode == GMIME_FILTER_GZIP_MODE_ZIP) {
-		deflateReset (priv->stream);
+	if (gzip->mode == GMIME_FILTER_GZIP_MODE_ZIP) {
+		deflateReset (gzip->stream);
 	} else {
-		inflateReset (priv->stream);
-		g_free (priv->filename);
-		g_free (priv->comment);
-		priv->filename = NULL;
-		priv->comment = NULL;
+		inflateReset (gzip->stream);
+		g_free (gzip->filename);
+		g_free (gzip->comment);
+		gzip->filename = NULL;
+		gzip->comment = NULL;
 	}
 	
-	priv->crc32 = crc32 (0, Z_NULL, 0);
-	priv->isize = 0;
+	gzip->crc32 = crc32 (0, Z_NULL, 0);
+	gzip->isize = 0;
 }
 
 
@@ -584,20 +576,17 @@ filter_reset (GMimeFilter *filter)
 GMimeFilter *
 g_mime_filter_gzip_new (GMimeFilterGZipMode mode, int level)
 {
-	GMimeFilterGZipPrivate *priv;
 	GMimeFilterGZip *gzip;
 	int retval;
 	
 	gzip = g_object_new (GMIME_TYPE_FILTER_GZIP, NULL);
-	priv = _g_mime_filter_gzip_get_private (gzip);
-
-	priv->mode = mode;
-	priv->level = level;
+	gzip->mode = mode;
+	gzip->level = level;
 	
 	if (mode == GMIME_FILTER_GZIP_MODE_ZIP)
-		retval = deflateInit2 (priv->stream, level, Z_DEFLATED, -MAX_WBITS, MAX_MEM_LEVEL, Z_DEFAULT_STRATEGY);
+		retval = deflateInit2 (gzip->stream, level, Z_DEFLATED, -MAX_WBITS, MAX_MEM_LEVEL, Z_DEFAULT_STRATEGY);
 	else
-		retval = inflateInit2 (priv->stream, -MAX_WBITS);
+		retval = inflateInit2 (gzip->stream, -MAX_WBITS);
 	
 	if (retval != Z_OK) {
 		g_object_unref (gzip);
@@ -621,13 +610,9 @@ g_mime_filter_gzip_new (GMimeFilterGZipMode mode, int level)
 const char *
 g_mime_filter_gzip_get_filename (GMimeFilterGZip *gzip)
 {
-	GMimeFilterGZipPrivate *priv;
-
 	g_return_val_if_fail (GMIME_IS_FILTER_GZIP (gzip), NULL);
-	
-	priv = _g_mime_filter_gzip_get_private (gzip);
 
-	return priv->filename;
+	return gzip->filename;
 }
 
 
@@ -643,16 +628,14 @@ g_mime_filter_gzip_get_filename (GMimeFilterGZip *gzip)
 void
 g_mime_filter_gzip_set_filename (GMimeFilterGZip *gzip, const char *filename)
 {
-	GMimeFilterGZipPrivate *priv;
 	char *buf;
 	
 	g_return_if_fail (GMIME_IS_FILTER_GZIP (gzip));
 	
 	buf = g_strdup (filename);
-	priv = _g_mime_filter_gzip_get_private (gzip);
 
-	g_free (priv->filename);
-	priv->filename = buf;
+	g_free (gzip->filename);
+	gzip->filename = buf;
 }
 
 
@@ -669,13 +652,9 @@ g_mime_filter_gzip_set_filename (GMimeFilterGZip *gzip, const char *filename)
 const char *
 g_mime_filter_gzip_get_comment (GMimeFilterGZip *gzip)
 {
-	GMimeFilterGZipPrivate *priv;
-
 	g_return_val_if_fail (GMIME_IS_FILTER_GZIP (gzip), NULL);
-	
-	priv = _g_mime_filter_gzip_get_private (gzip);
 
-	return priv->comment;
+	return gzip->comment;
 }
 
 
@@ -691,14 +670,12 @@ g_mime_filter_gzip_get_comment (GMimeFilterGZip *gzip)
 void
 g_mime_filter_gzip_set_comment (GMimeFilterGZip *gzip, const char *comment)
 {
-	GMimeFilterGZipPrivate *priv;
 	char *buf;
 	
 	g_return_if_fail (GMIME_IS_FILTER_GZIP (gzip));
 	
 	buf = g_strdup (comment);
-	priv = _g_mime_filter_gzip_get_private (gzip);
 
-	g_free (priv->comment);
-	priv->comment = buf;
+	g_free (gzip->comment);
+	gzip->comment = buf;
 }

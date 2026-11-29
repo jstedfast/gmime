@@ -118,14 +118,14 @@ static void filter_reset (GMimeFilter *filter);
 static GMimeFilterClass *parent_class = NULL;
 
 
+struct _GMimeFilterEnriched {
+	GMimeFilter parent_instance;
 
-G_DEFINE_TYPE_WITH_PRIVATE (GMimeFilterEnriched, g_mime_filter_enriched, GMIME_TYPE_FILTER)
+	guint32 flags;
+	int nofill;
+};
 
-GMimeFilterEnrichedPrivate *
-_g_mime_filter_enriched_get_private (GMimeFilterEnriched *object)
-{
-	return g_mime_filter_enriched_get_instance_private (object);
-}
+G_DEFINE_FINAL_TYPE (GMimeFilterEnriched, g_mime_filter_enriched, GMIME_TYPE_FILTER)
 
 static void
 g_mime_filter_enriched_class_init (GMimeFilterEnrichedClass *klass)
@@ -146,10 +146,8 @@ g_mime_filter_enriched_class_init (GMimeFilterEnrichedClass *klass)
 static void
 g_mime_filter_enriched_init (GMimeFilterEnriched *filter)
 {
-	GMimeFilterEnrichedPrivate *priv = _g_mime_filter_enriched_get_private (filter);
-
-	priv->flags = 0;
-	priv->nofill = 0;
+	filter->flags = 0;
+	filter->nofill = 0;
 }
 
 static void
@@ -162,9 +160,9 @@ g_mime_filter_enriched_finalize (GObject *object)
 static GMimeFilter *
 filter_copy (GMimeFilter *filter)
 {
-	GMimeFilterEnrichedPrivate *priv = _g_mime_filter_enriched_get_private ((GMimeFilterEnriched *) filter);
+	GMimeFilterEnriched *enriched = (GMimeFilterEnriched *) filter;
 
-	return g_mime_filter_enriched_new (priv->flags);
+	return g_mime_filter_enriched_new (enriched->flags);
 }
 
 #if 0
@@ -325,7 +323,7 @@ static void
 enriched_to_html (GMimeFilter *filter, char *in, size_t inlen, size_t prespace,
 		  char **out, size_t *outlen, size_t *outprespace, gboolean flush)
 {
-	GMimeFilterEnrichedPrivate *enriched = _g_mime_filter_enriched_get_private ((GMimeFilterEnriched *) filter);
+	GMimeFilterEnriched *enriched = (GMimeFilterEnriched *) filter;
 	GMimeFilterPrivate *priv = _g_mime_filter_get_private (filter);
 	const char *tag, *inend, *outend;
 	register const char *inptr;
@@ -625,9 +623,9 @@ filter_complete (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 static void
 filter_reset (GMimeFilter *filter)
 {
-	GMimeFilterEnrichedPrivate *priv = _g_mime_filter_enriched_get_private ((GMimeFilterEnriched *) filter);
+	GMimeFilterEnriched *enriched = (GMimeFilterEnriched *) filter;
 
-	priv->nofill = 0;
+	enriched->nofill = 0;
 }
 
 
@@ -642,13 +640,10 @@ filter_reset (GMimeFilter *filter)
 GMimeFilter *
 g_mime_filter_enriched_new (guint32 flags)
 {
-	GMimeFilterEnrichedPrivate *priv;
 	GMimeFilterEnriched *enriched;
 	
 	enriched = g_object_new (GMIME_TYPE_FILTER_ENRICHED, NULL);
-	priv = _g_mime_filter_enriched_get_private (enriched);
-
-	priv->flags = flags;
+	enriched->flags = flags;
 	
 	return (GMimeFilter *) enriched;
 }

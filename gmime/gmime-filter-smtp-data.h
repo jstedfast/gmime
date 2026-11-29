@@ -34,11 +34,7 @@ G_BEGIN_DECLS
  *
  * A filter to byte-stuff SMTP DATA.
  **/
-G_DECLARE_DERIVABLE_TYPE (GMimeFilterSmtpData, g_mime_filter_smtp_data, GMIME, FILTER_SMTP_DATA, GMimeFilter)
-
-struct _GMimeFilterSmtpDataClass {
-	GMimeFilterClass parent_class;
-};
+G_DECLARE_FINAL_TYPE (GMimeFilterSmtpData, g_mime_filter_smtp_data, GMIME, FILTER_SMTP_DATA, GMimeFilter)
 
 
 GMimeFilter *g_mime_filter_smtp_data_new (void);

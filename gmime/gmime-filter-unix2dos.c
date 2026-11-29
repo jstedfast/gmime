@@ -57,15 +57,14 @@ static void filter_reset (GMimeFilter *filter);
 static GMimeFilterClass *parent_class = NULL;
 
 
+struct _GMimeFilterUnix2Dos {
+	GMimeFilter parent_instance;
 
-G_DEFINE_TYPE_WITH_PRIVATE (GMimeFilterUnix2Dos, g_mime_filter_unix2dos, GMIME_TYPE_FILTER)
+	gboolean ensure_newline;
+	char pc;
+};
 
-GMimeFilterUnix2DosPrivate *
-_g_mime_filter_unix2dos_get_private (GMimeFilterUnix2Dos *object)
-{
-	return g_mime_filter_unix2dos_get_instance_private (object);
-}
-
+G_DEFINE_FINAL_TYPE (GMimeFilterUnix2Dos, g_mime_filter_unix2dos, GMIME_TYPE_FILTER)
 
 static void
 g_mime_filter_unix2dos_class_init (GMimeFilterUnix2DosClass *klass)
@@ -83,10 +82,8 @@ g_mime_filter_unix2dos_class_init (GMimeFilterUnix2DosClass *klass)
 static void
 g_mime_filter_unix2dos_init (GMimeFilterUnix2Dos *filter)
 {
-	GMimeFilterUnix2DosPrivate *priv = _g_mime_filter_unix2dos_get_private (filter);
-
-	priv->ensure_newline = FALSE;
-	priv->pc = '\0';
+	filter->ensure_newline = FALSE;
+	filter->pc = '\0';
 }
 
 
@@ -94,16 +91,15 @@ static GMimeFilter *
 filter_copy (GMimeFilter *filter)
 {
 	GMimeFilterUnix2Dos *unix2dos = (GMimeFilterUnix2Dos *) filter;
-	GMimeFilterUnix2DosPrivate *priv = _g_mime_filter_unix2dos_get_private (unix2dos);
 
-	return g_mime_filter_unix2dos_new (priv->ensure_newline);
+	return g_mime_filter_unix2dos_new (unix2dos->ensure_newline);
 }
 
 static void
 convert (GMimeFilter *filter, char *inbuf, size_t inlen, size_t prespace,
 	 char **outbuf, size_t *outlen, size_t *outprespace, gboolean flush)
 {
-	GMimeFilterUnix2DosPrivate *unix2dos = _g_mime_filter_unix2dos_get_private ((GMimeFilterUnix2Dos *) filter);
+	GMimeFilterUnix2Dos *unix2dos = (GMimeFilterUnix2Dos *) filter;
 	GMimeFilterPrivate *priv = _g_mime_filter_get_private (filter);
 	register const char *inptr = inbuf;
 	const char *inend = inbuf + inlen;
@@ -163,7 +159,7 @@ filter_complete (GMimeFilter *filter, char *inbuf, size_t inlen, size_t prespace
 static void
 filter_reset (GMimeFilter *filter)
 {
-	GMimeFilterUnix2DosPrivate *unix2dos = _g_mime_filter_unix2dos_get_private ((GMimeFilterUnix2Dos *) filter);
+	GMimeFilterUnix2Dos *unix2dos = (GMimeFilterUnix2Dos *) filter;
 
 	unix2dos->pc = '\0';
 }
@@ -182,13 +178,10 @@ filter_reset (GMimeFilter *filter)
 GMimeFilter *
 g_mime_filter_unix2dos_new (gboolean ensure_newline)
 {
-	GMimeFilterUnix2DosPrivate *priv;
 	GMimeFilterUnix2Dos *unix2dos;
 	
 	unix2dos = g_object_new (GMIME_TYPE_FILTER_UNIX2DOS, NULL);
-	priv = _g_mime_filter_unix2dos_get_private (unix2dos);
-
-	priv->ensure_newline = ensure_newline;
+	unix2dos->ensure_newline = ensure_newline;
 	
 	return (GMimeFilter *) unix2dos;
 }

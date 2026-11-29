@@ -35,11 +35,7 @@ G_BEGIN_DECLS
  *
  * A filter to convert between charsets.
  **/
-G_DECLARE_DERIVABLE_TYPE (GMimeFilterCharset, g_mime_filter_charset, GMIME, FILTER_CHARSET, GMimeFilter)
-
-struct _GMimeFilterCharsetClass {
-	GMimeFilterClass parent_class;
-};
+G_DECLARE_FINAL_TYPE (GMimeFilterCharset, g_mime_filter_charset, GMIME, FILTER_CHARSET, GMimeFilter)
 
 
 GMimeFilter *g_mime_filter_charset_new (const char *from_charset, const char *to_charset);

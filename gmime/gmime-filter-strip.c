@@ -64,15 +64,13 @@ static void filter_reset (GMimeFilter *filter);
 static GMimeFilterClass *parent_class = NULL;
 
 
+struct _GMimeFilterStrip {
+	GMimeFilter parent_instance;
 
-G_DEFINE_TYPE_WITH_PRIVATE (GMimeFilterStrip, g_mime_filter_strip, GMIME_TYPE_FILTER)
+	void *lwsp;
+};
 
-GMimeFilterStripPrivate *
-_g_mime_filter_strip_get_private (GMimeFilterStrip *object)
-{
-	return g_mime_filter_strip_get_instance_private (object);
-}
-
+G_DEFINE_FINAL_TYPE (GMimeFilterStrip, g_mime_filter_strip, GMIME_TYPE_FILTER)
 
 static void
 g_mime_filter_strip_class_init (GMimeFilterStripClass *klass)
@@ -93,17 +91,15 @@ g_mime_filter_strip_class_init (GMimeFilterStripClass *klass)
 static void
 g_mime_filter_strip_init (GMimeFilterStrip *filter)
 {
-	GMimeFilterStripPrivate *priv = _g_mime_filter_strip_get_private (filter);
-
-	priv->lwsp = packed_byte_array_new ();
+	filter->lwsp = packed_byte_array_new ();
 }
 
 static void
 g_mime_filter_strip_finalize (GObject *object)
 {
-	GMimeFilterStripPrivate *priv = _g_mime_filter_strip_get_private ((GMimeFilterStrip *) object);
+	GMimeFilterStrip *strip = (GMimeFilterStrip *) object;
 
-	packed_byte_array_free (priv->lwsp);
+	packed_byte_array_free (strip->lwsp);
 	
 	G_OBJECT_CLASS (parent_class)->finalize (object);
 }
@@ -119,7 +115,7 @@ static void
 convert (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 	 char **out, size_t *outlen, size_t *outprespace, gboolean flush)
 {
-	GMimeFilterStripPrivate *strip = _g_mime_filter_strip_get_private ((GMimeFilterStrip *) filter);
+	GMimeFilterStrip *strip = (GMimeFilterStrip *) filter;
 	GMimeFilterPrivate *priv = _g_mime_filter_get_private (filter);
 	PackedByteArray *lwsp = (PackedByteArray *) strip->lwsp;
 	register char *inptr, *outptr;
@@ -191,9 +187,9 @@ filter_complete (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 static void
 filter_reset (GMimeFilter *filter)
 {
-	GMimeFilterStripPrivate *priv = _g_mime_filter_strip_get_private ((GMimeFilterStrip *) filter);
+	GMimeFilterStrip *strip = (GMimeFilterStrip *) filter;
 
-	packed_byte_array_clear (priv->lwsp);
+	packed_byte_array_clear (strip->lwsp);
 }
 
 

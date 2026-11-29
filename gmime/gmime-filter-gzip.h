@@ -48,11 +48,7 @@ typedef enum {
  *
  * A filter for compresing or decompressing a gzip stream.
  **/
-G_DECLARE_DERIVABLE_TYPE (GMimeFilterGZip, g_mime_filter_gzip, GMIME, FILTER_GZIP, GMimeFilter)
-
-struct _GMimeFilterGZipClass {
-	GMimeFilterClass parent_class;
-};
+G_DECLARE_FINAL_TYPE (GMimeFilterGZip, g_mime_filter_gzip, GMIME, FILTER_GZIP, GMimeFilter)
 
 
 GMimeFilter *g_mime_filter_gzip_new (GMimeFilterGZipMode mode, int level);

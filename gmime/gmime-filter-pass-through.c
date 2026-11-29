@@ -40,7 +40,11 @@
  * copying creates a new, independent filter of the same type.
  **/
 
-G_DEFINE_TYPE (GMimeFilterPassThrough, g_mime_filter_pass_through, GMIME_TYPE_FILTER)
+struct _GMimeFilterPassThrough {
+	GMimeFilter parent_instance;
+};
+
+G_DEFINE_FINAL_TYPE (GMimeFilterPassThrough, g_mime_filter_pass_through, GMIME_TYPE_FILTER)
 
 static GMimeFilter *
 filter_copy (GMimeFilter *filter)

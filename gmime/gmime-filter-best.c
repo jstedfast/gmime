@@ -61,15 +61,7 @@ static void filter_reset (GMimeFilter *filter);
 static GMimeFilterClass *parent_class = NULL;
 
 
-
-G_DEFINE_TYPE_WITH_PRIVATE (GMimeFilterBest, g_mime_filter_best, GMIME_TYPE_FILTER)
-
-GMimeFilterBestPrivate *
-_g_mime_filter_best_get_private (GMimeFilterBest *object)
-{
-	return g_mime_filter_best_get_instance_private (object);
-}
-
+G_DEFINE_FINAL_TYPE (GMimeFilterBest, g_mime_filter_best, GMIME_TYPE_FILTER)
 
 static void
 g_mime_filter_best_class_init (GMimeFilterBestClass *klass)
@@ -90,9 +82,7 @@ g_mime_filter_best_class_init (GMimeFilterBestClass *klass)
 static void
 g_mime_filter_best_init (GMimeFilterBest *filter)
 {
-	GMimeFilterBestPrivate *priv = _g_mime_filter_best_get_private (filter);
-
-	priv->frombuf[5] = '\0';
+	filter->frombuf[5] = '\0';
 }
 
 static void
@@ -105,53 +95,53 @@ g_mime_filter_best_finalize (GObject *object)
 static GMimeFilter *
 filter_copy (GMimeFilter *filter)
 {
-	GMimeFilterBestPrivate *priv = _g_mime_filter_best_get_private ((GMimeFilterBest *) filter);
+	GMimeFilterBest *best = (GMimeFilterBest *) filter;
 
-	return g_mime_filter_best_new (priv->flags);
+	return g_mime_filter_best_new (best->flags);
 }
 
 static void
 filter_filter (GMimeFilter *filter, char *inbuf, size_t inlen, size_t prespace,
 	       char **outbuf, size_t *outlen, size_t *outprespace)
 {
-	GMimeFilterBestPrivate *priv = _g_mime_filter_best_get_private ((GMimeFilterBest *) filter);
+	GMimeFilterBest *best = (GMimeFilterBest *) filter;
 	size_t i;
 
-	if (priv->flags & GMIME_FILTER_BEST_CHARSET)
-		g_mime_charset_step (&priv->charset, inbuf, inlen);
+	if (best->flags & GMIME_FILTER_BEST_CHARSET)
+		g_mime_charset_step (&best->charset, inbuf, inlen);
 	
-	if (priv->flags & GMIME_FILTER_BEST_ENCODING) {
-		if (G_UNLIKELY (inlen > G_MAXUINT64 - priv->total))
+	if (best->flags & GMIME_FILTER_BEST_ENCODING) {
+		if (G_UNLIKELY (inlen > G_MAXUINT64 - best->total))
 			g_error ("GMimeFilterBest byte count overflow");
 
-		priv->total += inlen;
+		best->total += inlen;
 
 		for (i = 0; i < inlen; i++) {
 			unsigned char c = (unsigned char) inbuf[i];
 
 			if (c != '\n') {
 				if (c == 0)
-					priv->count0++;
+					best->count0++;
 				else if (c > 127)
-					priv->count8++;
+					best->count8++;
 
-				if (!priv->hadfrom && priv->fromlen < 5)
-					priv->frombuf[priv->fromlen++] = c;
-				if (!priv->hadfrom && priv->fromlen == 5 && !memcmp (priv->frombuf, "From ", 5))
-					priv->hadfrom = TRUE;
+				if (!best->hadfrom && best->fromlen < 5)
+					best->frombuf[best->fromlen++] = c;
+				if (!best->hadfrom && best->fromlen == 5 && !memcmp (best->frombuf, "From ", 5))
+					best->hadfrom = TRUE;
 
-				priv->linelen++;
+				best->linelen++;
 			} else {
-				if (priv->previous == '\r')
-					priv->linelen--;
+				if (best->previous == '\r')
+					best->linelen--;
 
-				priv->maxline = MAX (priv->maxline, priv->linelen);
-				priv->linelen = 0;
+				best->maxline = MAX (best->maxline, best->linelen);
+				best->linelen = 0;
 
-				priv->fromlen = 0;
+				best->fromlen = 0;
 			}
 
-			priv->previous = c;
+			best->previous = c;
 		}
 	}
 	
@@ -170,17 +160,17 @@ filter_complete (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 static void
 filter_reset (GMimeFilter *filter)
 {
-	GMimeFilterBestPrivate *priv = _g_mime_filter_best_get_private ((GMimeFilterBest *) filter);
+	GMimeFilterBest *best = (GMimeFilterBest *) filter;
 
-	g_mime_charset_init (&priv->charset);
-	priv->count0 = 0;
-	priv->count8 = 0;
-	priv->total = 0;
-	priv->maxline = 0;
-	priv->linelen = 0;
-	priv->fromlen = 0;
-	priv->hadfrom = FALSE;
-	priv->previous = 0;
+	g_mime_charset_init (&best->charset);
+	best->count0 = 0;
+	best->count8 = 0;
+	best->total = 0;
+	best->maxline = 0;
+	best->linelen = 0;
+	best->fromlen = 0;
+	best->hadfrom = FALSE;
+	best->previous = 0;
 }
 
 
@@ -204,13 +194,11 @@ filter_reset (GMimeFilter *filter)
 GMimeFilter *
 g_mime_filter_best_new (GMimeFilterBestFlags flags)
 {
-	GMimeFilterBestPrivate *priv;
 	GMimeFilterBest *best;
 	
 	best = g_object_new (GMIME_TYPE_FILTER_BEST, NULL);
-	priv = _g_mime_filter_best_get_private (best);
+	best->flags = flags;
 
-	priv->flags = flags;
 	filter_reset ((GMimeFilter *) best);
 	
 	return (GMimeFilter *) best;
@@ -231,17 +219,14 @@ g_mime_filter_best_new (GMimeFilterBestFlags flags)
 const char *
 g_mime_filter_best_charset (GMimeFilterBest *best)
 {
-	GMimeFilterBestPrivate *priv;
 	const char *charset;
 	
 	g_return_val_if_fail (GMIME_IS_FILTER_BEST (best), NULL);
-	
-	priv = _g_mime_filter_best_get_private (best);
 
-	if (!(priv->flags & GMIME_FILTER_BEST_CHARSET))
+	if (!(best->flags & GMIME_FILTER_BEST_CHARSET))
 		return NULL;
 	
-	charset = g_mime_charset_best_name (&priv->charset);
+	charset = g_mime_charset_best_name (&best->charset);
 	
 	return charset ? charset : "us-ascii";
 }
@@ -289,7 +274,6 @@ GMimeContentEncoding
 g_mime_filter_best_encoding_with_max_line_length (GMimeFilterBest *best, GMimeEncodingConstraint constraint,
 					       guint max_line_length)
 {
-	GMimeFilterBestPrivate *priv;
 	guint64 longest, threshold;
 
 	g_return_val_if_fail (GMIME_IS_FILTER_BEST (best), GMIME_CONTENT_ENCODING_UNSPECIFIED);
@@ -297,55 +281,54 @@ g_mime_filter_best_encoding_with_max_line_length (GMimeFilterBest *best, GMimeEn
 			      constraint <= GMIME_ENCODING_CONSTRAINT_BINARY, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	g_return_val_if_fail (max_line_length >= 60 && max_line_length <= 998, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 
-	priv = _g_mime_filter_best_get_private (best);
-
-	if (!(priv->flags & GMIME_FILTER_BEST_ENCODING))
+	if (!(best->flags & GMIME_FILTER_BEST_ENCODING))
 		return GMIME_CONTENT_ENCODING_UNSPECIFIED;
 
 	/* The final line may not be terminated by a newline. */
-	longest = MAX (priv->maxline, priv->linelen);
+	longest = MAX (best->maxline, best->linelen);
+
 	/* Calculate floor(total * 17 / 100) without overflowing the counters. */
-	threshold = (priv->total / 100) * 17 + ((priv->total % 100) * 17) / 100;
+	threshold = (best->total / 100) * 17 + ((best->total % 100) * 17) / 100;
 
 	switch (constraint) {
 	case GMIME_ENCODING_CONSTRAINT_7BIT:
-		if (priv->count0 > 0)
+		if (best->count0 > 0)
 			return GMIME_CONTENT_ENCODING_BASE64;
 
-		if (priv->count8 > 0) {
-			if (priv->count8 >= threshold)
+		if (best->count8 > 0) {
+			if (best->count8 >= threshold)
 				return GMIME_CONTENT_ENCODING_BASE64;
 
 			return GMIME_CONTENT_ENCODING_QUOTEDPRINTABLE;
 		}
 
-		if (priv->hadfrom || longest > max_line_length)
+		if (best->hadfrom || longest > max_line_length)
 			return GMIME_CONTENT_ENCODING_QUOTEDPRINTABLE;
 
 		break;
 	case GMIME_ENCODING_CONSTRAINT_8BIT:
-		if (priv->count0 > 0)
+		if (best->count0 > 0)
 			return GMIME_CONTENT_ENCODING_BASE64;
 
-		if (priv->hadfrom || longest > max_line_length)
+		if (best->hadfrom || longest > max_line_length)
 			return GMIME_CONTENT_ENCODING_QUOTEDPRINTABLE;
 
-		if (priv->count8 > 0)
+		if (best->count8 > 0)
 			return GMIME_CONTENT_ENCODING_8BIT;
 
 		break;
 	case GMIME_ENCODING_CONSTRAINT_BINARY:
-		if (priv->hadfrom || longest > max_line_length) {
-			if (priv->count0 > 0 || priv->count8 > threshold)
+		if (best->hadfrom || longest > max_line_length) {
+			if (best->count0 > 0 || best->count8 > threshold)
 				return GMIME_CONTENT_ENCODING_BASE64;
 
 			return GMIME_CONTENT_ENCODING_QUOTEDPRINTABLE;
 		}
 
-		if (priv->count0 > 0)
+		if (best->count0 > 0)
 			return GMIME_CONTENT_ENCODING_BINARY;
 
-		if (priv->count8 > 0)
+		if (best->count8 > 0)
 			return GMIME_CONTENT_ENCODING_8BIT;
 
 		break;

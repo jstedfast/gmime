@@ -173,27 +173,19 @@ _g_mime_entity_get_private (GMimeEntity *object)
 G_GNUC_INTERNAL GMimeEntityPrivate *_g_mime_entity_get_private (GMimeEntity *object) G_GNUC_CONST;
 #endif
 
-typedef struct {
+struct _GMimeFilterBasic {
+	GMimeFilter parent_instance;
+
 	GMimeEncoder *encoder;
 	GMimeDecoder *decoder;
-} GMimeFilterBasicPrivate;
+};
 
-#ifdef GMIME_PRIVATE_TESTS
-static inline GMimeFilterBasicPrivate *
-_g_mime_filter_basic_get_private (GMimeFilterBasic *object)
-{
-	return g_type_instance_get_private ((GTypeInstance *) object, GMIME_TYPE_FILTER_BASIC);
-}
-#else
-G_GNUC_INTERNAL GMimeFilterBasicPrivate *_g_mime_filter_basic_get_private (GMimeFilterBasic *object) G_GNUC_CONST;
-#endif
+struct _GMimeFilterBest {
+	GMimeFilter parent_instance;
 
-typedef struct {
 	GMimeFilterBestFlags flags;
 
-
 	GMimeCharset charset;
-
 
 	guint64 count0;
 	guint64 count8;
@@ -207,182 +199,22 @@ typedef struct {
 	unsigned int hadfrom : 1;
 
 	unsigned char previous;
-} GMimeFilterBestPrivate;
+};
 
-#ifdef GMIME_PRIVATE_TESTS
-static inline GMimeFilterBestPrivate *
-_g_mime_filter_best_get_private (GMimeFilterBest *object)
-{
-	return g_type_instance_get_private ((GTypeInstance *) object, GMIME_TYPE_FILTER_BEST);
-}
-#else
-G_GNUC_INTERNAL GMimeFilterBestPrivate *_g_mime_filter_best_get_private (GMimeFilterBest *object) G_GNUC_CONST;
-#endif
+struct _GMimeFilterCharset {
+	GMimeFilter parent_instance;
 
-typedef struct {
 	char *from_charset;
 	char *to_charset;
 	iconv_t cd;
-} GMimeFilterCharsetPrivate;
+};
 
-#ifdef GMIME_PRIVATE_TESTS
-static inline GMimeFilterCharsetPrivate *
-_g_mime_filter_charset_get_private (GMimeFilterCharset *object)
-{
-	return g_type_instance_get_private ((GTypeInstance *) object, GMIME_TYPE_FILTER_CHARSET);
-}
-#else
-G_GNUC_INTERNAL GMimeFilterCharsetPrivate *_g_mime_filter_charset_get_private (GMimeFilterCharset *object) G_GNUC_CONST;
-#endif
+struct _GMimeFilterFrom {
+	GMimeFilter parent_instance;
 
-typedef struct {
-	GChecksum *checksum;
-} GMimeFilterChecksumPrivate;
-
-#ifdef GMIME_PRIVATE_TESTS
-static inline GMimeFilterChecksumPrivate *
-_g_mime_filter_checksum_get_private (GMimeFilterChecksum *object)
-{
-	return g_type_instance_get_private ((GTypeInstance *) object, GMIME_TYPE_FILTER_CHECKSUM);
-}
-#else
-G_GNUC_INTERNAL GMimeFilterChecksumPrivate *_g_mime_filter_checksum_get_private (GMimeFilterChecksum *object) G_GNUC_CONST;
-#endif
-
-typedef struct {
-	gboolean ensure_newline;
-	char pc;
-} GMimeFilterDos2UnixPrivate;
-
-#ifdef GMIME_PRIVATE_TESTS
-static inline GMimeFilterDos2UnixPrivate *
-_g_mime_filter_dos2unix_get_private (GMimeFilterDos2Unix *object)
-{
-	return g_type_instance_get_private ((GTypeInstance *) object, GMIME_TYPE_FILTER_DOS2UNIX);
-}
-#else
-G_GNUC_INTERNAL GMimeFilterDos2UnixPrivate *_g_mime_filter_dos2unix_get_private (GMimeFilterDos2Unix *object) G_GNUC_CONST;
-#endif
-
-typedef struct {
-	guint32 flags;
-	int nofill;
-} GMimeFilterEnrichedPrivate;
-
-#ifdef GMIME_PRIVATE_TESTS
-static inline GMimeFilterEnrichedPrivate *
-_g_mime_filter_enriched_get_private (GMimeFilterEnriched *object)
-{
-	return g_type_instance_get_private ((GTypeInstance *) object, GMIME_TYPE_FILTER_ENRICHED);
-}
-#else
-G_GNUC_INTERNAL GMimeFilterEnrichedPrivate *_g_mime_filter_enriched_get_private (GMimeFilterEnriched *object) G_GNUC_CONST;
-#endif
-
-typedef struct {
 	GMimeFilterFromMode mode;
 	gboolean midline;
-} GMimeFilterFromPrivate;
-
-#ifdef GMIME_PRIVATE_TESTS
-static inline GMimeFilterFromPrivate *
-_g_mime_filter_from_get_private (GMimeFilterFrom *object)
-{
-	return g_type_instance_get_private ((GTypeInstance *) object, GMIME_TYPE_FILTER_FROM);
-}
-#else
-G_GNUC_INTERNAL GMimeFilterFromPrivate *_g_mime_filter_from_get_private (GMimeFilterFrom *object) G_GNUC_CONST;
-#endif
-
-typedef struct _GMimeFilterGZipPrivate GMimeFilterGZipPrivate;
-
-#ifdef GMIME_PRIVATE_TESTS
-static inline GMimeFilterGZipPrivate *
-_g_mime_filter_gzip_get_private (GMimeFilterGZip *object)
-{
-	return g_type_instance_get_private ((GTypeInstance *) object, GMIME_TYPE_FILTER_GZIP);
-}
-#else
-G_GNUC_INTERNAL GMimeFilterGZipPrivate *_g_mime_filter_gzip_get_private (GMimeFilterGZip *object) G_GNUC_CONST;
-#endif
-
-typedef struct {
-	GMimeOpenPGPState state;
-	gboolean seen_end_marker;
-	gboolean midline;
-	gint64 begin_offset;
-	gint64 end_offset;
-	gint64 position;
-	guint next;
-} GMimeFilterOpenPGPPrivate;
-
-#ifdef GMIME_PRIVATE_TESTS
-static inline GMimeFilterOpenPGPPrivate *
-_g_mime_filter_openpgp_get_private (GMimeFilterOpenPGP *object)
-{
-	return g_type_instance_get_private ((GTypeInstance *) object, GMIME_TYPE_FILTER_OPENPGP);
-}
-#else
-G_GNUC_INTERNAL GMimeFilterOpenPGPPrivate *_g_mime_filter_openpgp_get_private (GMimeFilterOpenPGP *object) G_GNUC_CONST;
-#endif
-
-typedef struct {
-	gboolean bol;
-} GMimeFilterSmtpDataPrivate;
-
-#ifdef GMIME_PRIVATE_TESTS
-static inline GMimeFilterSmtpDataPrivate *
-_g_mime_filter_smtp_data_get_private (GMimeFilterSmtpData *object)
-{
-	return g_type_instance_get_private ((GTypeInstance *) object, GMIME_TYPE_FILTER_SMTP_DATA);
-}
-#else
-G_GNUC_INTERNAL GMimeFilterSmtpDataPrivate *_g_mime_filter_smtp_data_get_private (GMimeFilterSmtpData *object) G_GNUC_CONST;
-#endif
-
-typedef struct {
-	void *lwsp;
-} GMimeFilterStripPrivate;
-
-#ifdef GMIME_PRIVATE_TESTS
-static inline GMimeFilterStripPrivate *
-_g_mime_filter_strip_get_private (GMimeFilterStrip *object)
-{
-	return g_type_instance_get_private ((GTypeInstance *) object, GMIME_TYPE_FILTER_STRIP);
-}
-#else
-G_GNUC_INTERNAL GMimeFilterStripPrivate *_g_mime_filter_strip_get_private (GMimeFilterStrip *object) G_GNUC_CONST;
-#endif
-
-typedef struct {
-	gboolean ensure_newline;
-	char pc;
-} GMimeFilterUnix2DosPrivate;
-
-#ifdef GMIME_PRIVATE_TESTS
-static inline GMimeFilterUnix2DosPrivate *
-_g_mime_filter_unix2dos_get_private (GMimeFilterUnix2Dos *object)
-{
-	return g_type_instance_get_private ((GTypeInstance *) object, GMIME_TYPE_FILTER_UNIX2DOS);
-}
-#else
-G_GNUC_INTERNAL GMimeFilterUnix2DosPrivate *_g_mime_filter_unix2dos_get_private (GMimeFilterUnix2Dos *object) G_GNUC_CONST;
-#endif
-
-typedef struct {
-	gboolean is_windows;
-	char *claimed_charset;
-} GMimeFilterWindowsPrivate;
-
-#ifdef GMIME_PRIVATE_TESTS
-static inline GMimeFilterWindowsPrivate *
-_g_mime_filter_windows_get_private (GMimeFilterWindows *object)
-{
-	return g_type_instance_get_private ((GTypeInstance *) object, GMIME_TYPE_FILTER_WINDOWS);
-}
-#else
-G_GNUC_INTERNAL GMimeFilterWindowsPrivate *_g_mime_filter_windows_get_private (GMimeFilterWindows *object) G_GNUC_CONST;
-#endif
+};
 
 typedef struct {
 	char *inbuf;

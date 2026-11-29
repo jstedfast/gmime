@@ -46,7 +46,11 @@
  * own; byte counts and whitespace patterns are retained.
  **/
 
-G_DEFINE_TYPE (GMimeFilterAnonymize, g_mime_filter_anonymize, GMIME_TYPE_FILTER)
+struct _GMimeFilterAnonymize {
+	GMimeFilter parent_instance;
+};
+
+G_DEFINE_FINAL_TYPE (GMimeFilterAnonymize, g_mime_filter_anonymize, GMIME_TYPE_FILTER)
 
 static GMimeFilter *
 filter_copy (GMimeFilter *filter)

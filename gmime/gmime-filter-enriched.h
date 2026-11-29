@@ -44,11 +44,7 @@ G_BEGIN_DECLS
  * A filter for converting text/enriched or text/richtext textual
  * streams into text/html.
  **/
-G_DECLARE_DERIVABLE_TYPE (GMimeFilterEnriched, g_mime_filter_enriched, GMIME, FILTER_ENRICHED, GMimeFilter)
-
-struct _GMimeFilterEnrichedClass {
-	GMimeFilterClass parent_class;
-};
+G_DECLARE_FINAL_TYPE (GMimeFilterEnriched, g_mime_filter_enriched, GMIME, FILTER_ENRICHED, GMimeFilter)
 
 
 GMimeFilter *g_mime_filter_enriched_new (guint32 flags);

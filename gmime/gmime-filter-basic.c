@@ -65,15 +65,7 @@ static void filter_reset (GMimeFilter *filter);
 static GMimeFilterClass *parent_class = NULL;
 
 
-
-G_DEFINE_TYPE_WITH_PRIVATE (GMimeFilterBasic, g_mime_filter_basic, GMIME_TYPE_FILTER)
-
-GMimeFilterBasicPrivate *
-_g_mime_filter_basic_get_private (GMimeFilterBasic *object)
-{
-	return g_mime_filter_basic_get_instance_private (object);
-}
-
+G_DEFINE_FINAL_TYPE (GMimeFilterBasic, g_mime_filter_basic, GMIME_TYPE_FILTER)
 
 static void
 g_mime_filter_basic_class_init (GMimeFilterBasicClass *klass)
@@ -94,16 +86,16 @@ g_mime_filter_basic_class_init (GMimeFilterBasicClass *klass)
 static void
 g_mime_filter_basic_init (GMimeFilterBasic *filter)
 {
-	
 }
 
 static void
 g_mime_filter_basic_finalize (GObject *object)
 {
-	GMimeFilterBasicPrivate *priv = _g_mime_filter_basic_get_private ((GMimeFilterBasic *) object);
+	GMimeFilterBasic *basic = (GMimeFilterBasic *) object;
 
-	g_clear_object (&priv->encoder);
-	g_clear_object (&priv->decoder);
+	g_clear_object (&basic->encoder);
+	g_clear_object (&basic->decoder);
+
 	G_OBJECT_CLASS (parent_class)->finalize (object);
 }
 
@@ -111,20 +103,23 @@ g_mime_filter_basic_finalize (GObject *object)
 static GMimeFilter *
 filter_copy (GMimeFilter *filter)
 {
-	GMimeFilterBasicPrivate *priv = _g_mime_filter_basic_get_private ((GMimeFilterBasic *) filter);
+	GMimeFilterBasic *basic = (GMimeFilterBasic *) filter;
 	GMimeFilter *copy;
 
-	if (priv->encoder) {
-		GMimeEncoder *encoder = g_mime_encoder_clone (priv->encoder);
+	if (basic->encoder) {
+		GMimeEncoder *encoder = g_mime_encoder_clone (basic->encoder);
+
 		g_mime_encoder_reset (encoder);
 		copy = g_mime_filter_basic_new_with_encoder (encoder);
 		g_object_unref (encoder);
 	} else {
-		GMimeDecoder *decoder = g_mime_decoder_clone (priv->decoder);
+		GMimeDecoder *decoder = g_mime_decoder_clone (basic->decoder);
+
 		g_mime_decoder_reset (decoder);
 		copy = g_mime_filter_basic_new_with_decoder (decoder);
 		g_object_unref (decoder);
 	}
+
 	return copy;
 }
 
@@ -133,7 +128,7 @@ static void
 filter_filter (GMimeFilter *filter, char *inbuf, size_t inlen, size_t prespace,
 	       char **outbuf, size_t *outlen, size_t *outprespace)
 {
-	GMimeFilterBasicPrivate *basic = _g_mime_filter_basic_get_private ((GMimeFilterBasic *) filter);
+	GMimeFilterBasic *basic = (GMimeFilterBasic *) filter;
 	GMimeFilterPrivate *priv = _g_mime_filter_get_private (filter);
 	size_t nwritten, len;
 
@@ -156,7 +151,7 @@ static void
 filter_complete (GMimeFilter *filter, char *inbuf, size_t inlen, size_t prespace,
 		 char **outbuf, size_t *outlen, size_t *outprespace)
 {
-	GMimeFilterBasicPrivate *basic = _g_mime_filter_basic_get_private ((GMimeFilterBasic *) filter);
+	GMimeFilterBasic *basic = (GMimeFilterBasic *) filter;
 	GMimeFilterPrivate *priv = _g_mime_filter_get_private (filter);
 	size_t nwritten, len;
 
@@ -177,7 +172,7 @@ filter_complete (GMimeFilter *filter, char *inbuf, size_t inlen, size_t prespace
 static void
 filter_reset (GMimeFilter *filter)
 {
-	GMimeFilterBasicPrivate *basic = _g_mime_filter_basic_get_private ((GMimeFilterBasic *) filter);
+	GMimeFilterBasic *basic = (GMimeFilterBasic *) filter;
 
 	if (basic->encoder)
 		g_mime_encoder_reset (basic->encoder);
@@ -261,15 +256,12 @@ g_mime_filter_basic_new (GMimeContentEncoding encoding, gboolean encode)
 GMimeFilter *
 g_mime_filter_basic_new_with_encoder (GMimeEncoder *encoder)
 {
-	GMimeFilterBasicPrivate *priv;
 	GMimeFilterBasic *basic;
 
 	g_return_val_if_fail (GMIME_IS_ENCODER (encoder), NULL);
 
 	basic = g_object_new (GMIME_TYPE_FILTER_BASIC, NULL);
-	priv = _g_mime_filter_basic_get_private (basic);
-
-	priv->encoder = g_object_ref (encoder);
+	basic->encoder = g_object_ref (encoder);
 
 	return (GMimeFilter *) basic;
 }
@@ -286,15 +278,12 @@ g_mime_filter_basic_new_with_encoder (GMimeEncoder *encoder)
 GMimeFilter *
 g_mime_filter_basic_new_with_decoder (GMimeDecoder *decoder)
 {
-	GMimeFilterBasicPrivate *priv;
 	GMimeFilterBasic *basic;
 
 	g_return_val_if_fail (GMIME_IS_DECODER (decoder), NULL);
 
 	basic = g_object_new (GMIME_TYPE_FILTER_BASIC, NULL);
-	priv = _g_mime_filter_basic_get_private (basic);
-
-	priv->decoder = g_object_ref (decoder);
+	basic->decoder = g_object_ref (decoder);
 
 	return (GMimeFilter *) basic;
 }

@@ -33,11 +33,7 @@ G_BEGIN_DECLS
  *
  * A filter that returns input unchanged without copying or buffering it.
  **/
-G_DECLARE_DERIVABLE_TYPE (GMimeFilterPassThrough, g_mime_filter_pass_through, GMIME, FILTER_PASS_THROUGH, GMimeFilter)
-
-struct _GMimeFilterPassThroughClass {
-	GMimeFilterClass parent_class;
-};
+G_DECLARE_FINAL_TYPE (GMimeFilterPassThrough, g_mime_filter_pass_through, GMIME, FILTER_PASS_THROUGH, GMimeFilter)
 
 
 GMimeFilter *g_mime_filter_pass_through_new (void);

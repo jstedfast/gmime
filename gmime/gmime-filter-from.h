@@ -52,11 +52,7 @@ typedef enum {
  * of input or after LF. Incomplete prefixes span calls and are emitted
  * unchanged on completion. Bare CR does not begin a new line.
  **/
-G_DECLARE_DERIVABLE_TYPE (GMimeFilterFrom, g_mime_filter_from, GMIME, FILTER_FROM, GMimeFilter)
-
-struct _GMimeFilterFromClass {
-	GMimeFilterClass parent_class;
-};
+G_DECLARE_FINAL_TYPE (GMimeFilterFrom, g_mime_filter_from, GMIME, FILTER_FROM, GMimeFilter)
 
 
 GMimeFilter *g_mime_filter_from_new (GMimeFilterFromMode mode);

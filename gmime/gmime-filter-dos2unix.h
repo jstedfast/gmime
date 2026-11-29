@@ -35,11 +35,7 @@ G_BEGIN_DECLS
  * A filter converting CRLF pairs to LF while preserving other bytes.
  * A trailing bare CR is preserved unless ensure_newline is enabled.
  **/
-G_DECLARE_DERIVABLE_TYPE (GMimeFilterDos2Unix, g_mime_filter_dos2unix, GMIME, FILTER_DOS2UNIX, GMimeFilter)
-
-struct _GMimeFilterDos2UnixClass {
-	GMimeFilterClass parent_class;
-};
+G_DECLARE_FINAL_TYPE (GMimeFilterDos2Unix, g_mime_filter_dos2unix, GMIME, FILTER_DOS2UNIX, GMimeFilter)
 
 
 GMimeFilter *g_mime_filter_dos2unix_new (gboolean ensure_newline);

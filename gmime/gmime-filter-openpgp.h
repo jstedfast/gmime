@@ -108,11 +108,7 @@ typedef struct {
  *
  * Since: 3.2
  **/
-G_DECLARE_DERIVABLE_TYPE (GMimeFilterOpenPGP, g_mime_filter_openpgp, GMIME, FILTER_OPENPGP, GMimeFilter)
-
-struct _GMimeFilterOpenPGPClass {
-	GMimeFilterClass parent_class;
-};
+G_DECLARE_FINAL_TYPE (GMimeFilterOpenPGP, g_mime_filter_openpgp, GMIME, FILTER_OPENPGP, GMimeFilter)
 
 
 GMimeFilter *g_mime_filter_openpgp_new (void);

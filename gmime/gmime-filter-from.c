@@ -67,15 +67,7 @@ static void filter_reset (GMimeFilter *filter);
 static GMimeFilterClass *parent_class = NULL;
 
 
-
-G_DEFINE_TYPE_WITH_PRIVATE (GMimeFilterFrom, g_mime_filter_from, GMIME_TYPE_FILTER)
-
-GMimeFilterFromPrivate *
-_g_mime_filter_from_get_private (GMimeFilterFrom *object)
-{
-	return g_mime_filter_from_get_instance_private (object);
-}
-
+G_DEFINE_FINAL_TYPE (GMimeFilterFrom, g_mime_filter_from, GMIME_TYPE_FILTER)
 
 static void
 g_mime_filter_from_class_init (GMimeFilterFromClass *klass)
@@ -96,9 +88,7 @@ g_mime_filter_from_class_init (GMimeFilterFromClass *klass)
 static void
 g_mime_filter_from_init (GMimeFilterFrom *filter)
 {
-	GMimeFilterFromPrivate *priv = _g_mime_filter_from_get_private (filter);
-
-	priv->midline = FALSE;
+	filter->midline = FALSE;
 }
 
 static void
@@ -111,28 +101,28 @@ g_mime_filter_from_finalize (GObject *object)
 static GMimeFilter *
 filter_copy (GMimeFilter *filter)
 {
-	GMimeFilterFromPrivate *priv = _g_mime_filter_from_get_private ((GMimeFilterFrom *) filter);
+	GMimeFilterFrom *from = (GMimeFilterFrom *) filter;
 
-	return g_mime_filter_from_new (priv->mode);
+	return g_mime_filter_from_new (from->mode);
 }
 
 static void
 convert (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 	 char **out, size_t *outlen, size_t *outprespace, gboolean flush)
 {
-	GMimeFilterFromPrivate *priv = _g_mime_filter_from_get_private ((GMimeFilterFrom *) filter);
+	GMimeFilterFrom *self = (GMimeFilterFrom *) filter;
 	const char *inptr = in, *inend = in + len, *newline, *src;
 	size_t consumed = len, left, offset, growth, need;
 	GArray *offsets = NULL;
 	char *outptr;
 	guint i;
 
-	if (priv->midline) {
+	if (self->midline) {
 		/* The last pass ended mid-line; first find the end of that line. */
 		newline = memchr (inptr, '\n', len);
 		if (newline) {
 			inptr = newline + 1;
-			priv->midline = FALSE;
+			self->midline = FALSE;
 		} else {
 			/* No LF in this block: all of it still belongs to that line. */
 			inptr = inend;
@@ -160,7 +150,7 @@ convert (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 				break;
 			}
 
-			priv->midline = TRUE;
+			self->midline = TRUE;
 			break;
 		}
 
@@ -170,7 +160,7 @@ convert (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 	if (offsets) {
 		GMimeFilterPrivate *filter_priv;
 
-		growth = priv->mode == GMIME_FILTER_FROM_MODE_ARMOR ? 2 : 1;
+		growth = self->mode == GMIME_FILTER_FROM_MODE_ARMOR ? 2 : 1;
 
 		if (G_UNLIKELY (offsets->len > (G_MAXSIZE - consumed) / growth))
 			g_error ("GMimeFilterFrom output buffer size overflow");
@@ -188,7 +178,7 @@ convert (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 			memcpy (outptr, src, (size_t) (inptr - src));
 			outptr += inptr - src;
 
-			if (priv->mode == GMIME_FILTER_FROM_MODE_ARMOR) {
+			if (self->mode == GMIME_FILTER_FROM_MODE_ARMOR) {
 				/* Encode only the F using quoted-printable. */
 				*outptr++ = '=';
 				*outptr++ = '4';
@@ -231,9 +221,9 @@ filter_complete (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 static void
 filter_reset (GMimeFilter *filter)
 {
-	GMimeFilterFromPrivate *priv = _g_mime_filter_from_get_private ((GMimeFilterFrom *) filter);
+	GMimeFilterFrom *from = (GMimeFilterFrom *) filter;
 
-	priv->midline = FALSE;
+	from->midline = FALSE;
 }
 
 
@@ -262,20 +252,18 @@ filter_reset (GMimeFilter *filter)
 GMimeFilter *
 g_mime_filter_from_new (GMimeFilterFromMode mode)
 {
-	GMimeFilterFromPrivate *priv;
 	GMimeFilterFrom *from;
 	
 	from = g_object_new (GMIME_TYPE_FILTER_FROM, NULL);
-	priv = _g_mime_filter_from_get_private (from);
+	from->midline = FALSE;
 
-	priv->midline = FALSE;
 	switch (mode) {
 	case GMIME_FILTER_FROM_MODE_ARMOR:
-		priv->mode = mode;
+		from->mode = mode;
 		break;
 	case GMIME_FILTER_FROM_MODE_ESCAPE:
 	default:
-		priv->mode = GMIME_FILTER_FROM_MODE_ESCAPE;
+		from->mode = GMIME_FILTER_FROM_MODE_ESCAPE;
 		break;
 	}
 	

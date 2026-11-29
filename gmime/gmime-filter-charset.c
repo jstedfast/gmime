@@ -68,15 +68,7 @@ static void filter_reset (GMimeFilter *filter);
 static GMimeFilterClass *parent_class = NULL;
 
 
-
-G_DEFINE_TYPE_WITH_PRIVATE (GMimeFilterCharset, g_mime_filter_charset, GMIME_TYPE_FILTER)
-
-GMimeFilterCharsetPrivate *
-_g_mime_filter_charset_get_private (GMimeFilterCharset *object)
-{
-	return g_mime_filter_charset_get_instance_private (object);
-}
-
+G_DEFINE_FINAL_TYPE (GMimeFilterCharset, g_mime_filter_charset, GMIME_TYPE_FILTER)
 
 static void
 g_mime_filter_charset_class_init (GMimeFilterCharsetClass *klass)
@@ -97,23 +89,21 @@ g_mime_filter_charset_class_init (GMimeFilterCharsetClass *klass)
 static void
 g_mime_filter_charset_init (GMimeFilterCharset *filter)
 {
-	GMimeFilterCharsetPrivate *priv = _g_mime_filter_charset_get_private (filter);
-
-	priv->from_charset = NULL;
-	priv->to_charset = NULL;
-	priv->cd = (iconv_t) -1;
+	filter->from_charset = NULL;
+	filter->to_charset = NULL;
+	filter->cd = (iconv_t) -1;
 }
 
 static void
 g_mime_filter_charset_finalize (GObject *object)
 {
-	GMimeFilterCharsetPrivate *priv = _g_mime_filter_charset_get_private ((GMimeFilterCharset *) object);
+	GMimeFilterCharset *charset = (GMimeFilterCharset *) object;
 
-	g_free (priv->from_charset);
-	g_free (priv->to_charset);
+	g_free (charset->from_charset);
+	g_free (charset->to_charset);
 
-	if (priv->cd != (iconv_t) -1)
-		g_mime_iconv_close (priv->cd);
+	if (charset->cd != (iconv_t) -1)
+		g_mime_iconv_close (charset->cd);
 	
 	G_OBJECT_CLASS (parent_class)->finalize (object);
 }
@@ -122,9 +112,9 @@ g_mime_filter_charset_finalize (GObject *object)
 static GMimeFilter *
 filter_copy (GMimeFilter *filter)
 {
-	GMimeFilterCharsetPrivate *priv = _g_mime_filter_charset_get_private ((GMimeFilterCharset *) filter);
+	GMimeFilterCharset *charset = (GMimeFilterCharset *) filter;
 
-	return g_mime_filter_charset_new (priv->from_charset, priv->to_charset);
+	return g_mime_filter_charset_new (charset->from_charset, charset->to_charset);
 }
 
 static void
@@ -148,7 +138,7 @@ static void
 convert (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 	 char **out, size_t *outlen, size_t *outprespace, gboolean complete)
 {
-	GMimeFilterCharsetPrivate *charset = _g_mime_filter_charset_get_private ((GMimeFilterCharset *) filter);
+	GMimeFilterCharset *charset = (GMimeFilterCharset *) filter;
 	GMimeFilterPrivate *priv = _g_mime_filter_get_private (filter);
 	size_t inleft = len, outleft;
 	char *inbuf = in, *outbuf;
@@ -227,9 +217,9 @@ filter_complete (GMimeFilter *filter, char *in, size_t len, size_t prespace,
 static void
 filter_reset (GMimeFilter *filter)
 {
-	GMimeFilterCharsetPrivate *priv = _g_mime_filter_charset_get_private ((GMimeFilterCharset *) filter);
+	GMimeFilterCharset *charset = (GMimeFilterCharset *) filter;
 
-	if (priv->cd != (iconv_t) -1 && iconv (priv->cd, NULL, NULL, NULL, NULL) == (size_t) -1)
+	if (charset->cd != (iconv_t) -1 && iconv (charset->cd, NULL, NULL, NULL, NULL) == (size_t) -1)
 		g_error ("GMimeFilterCharset reset failed: %s", g_strerror (errno));
 }
 
@@ -251,7 +241,6 @@ filter_reset (GMimeFilter *filter)
 GMimeFilter *
 g_mime_filter_charset_new (const char *from_charset, const char *to_charset)
 {
-	GMimeFilterCharsetPrivate *priv;
 	GMimeFilterCharset *charset;
 	iconv_t cd;
 	
@@ -260,11 +249,10 @@ g_mime_filter_charset_new (const char *from_charset, const char *to_charset)
 		return NULL;
 	
 	charset = g_object_new (GMIME_TYPE_FILTER_CHARSET, NULL);
-	priv = _g_mime_filter_charset_get_private (charset);
 
-	priv->from_charset = g_strdup (from_charset);
-	priv->to_charset = g_strdup (to_charset);
-	priv->cd = cd;
+	charset->from_charset = g_strdup (from_charset);
+	charset->to_charset = g_strdup (to_charset);
+	charset->cd = cd;
 	
 	return (GMimeFilter *) charset;
 }
@@ -281,13 +269,9 @@ g_mime_filter_charset_new (const char *from_charset, const char *to_charset)
 const char *
 g_mime_filter_charset_get_from_charset (GMimeFilterCharset *filter)
 {
-	GMimeFilterCharsetPrivate *priv;
-
 	g_return_val_if_fail (GMIME_IS_FILTER_CHARSET (filter), NULL);
 
-	priv = _g_mime_filter_charset_get_private (filter);
-
-	return priv->from_charset;
+	return filter->from_charset;
 }
 
 /**
@@ -302,11 +286,7 @@ g_mime_filter_charset_get_from_charset (GMimeFilterCharset *filter)
 const char *
 g_mime_filter_charset_get_to_charset (GMimeFilterCharset *filter)
 {
-	GMimeFilterCharsetPrivate *priv;
-
 	g_return_val_if_fail (GMIME_IS_FILTER_CHARSET (filter), NULL);
 
-	priv = _g_mime_filter_charset_get_private (filter);
-
-	return priv->to_charset;
+	return filter->to_charset;
 }

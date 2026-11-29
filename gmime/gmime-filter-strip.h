@@ -35,11 +35,7 @@ G_BEGIN_DECLS
  * A filter for stripping trailing ASCII spaces and tabs from lines and
  * completed input, matching MimeKit's TrailingWhitespaceFilter.
  **/
-G_DECLARE_DERIVABLE_TYPE (GMimeFilterStrip, g_mime_filter_strip, GMIME, FILTER_STRIP, GMimeFilter)
-
-struct _GMimeFilterStripClass {
-	GMimeFilterClass parent_class;
-};
+G_DECLARE_FINAL_TYPE (GMimeFilterStrip, g_mime_filter_strip, GMIME, FILTER_STRIP, GMimeFilter)
 
 
 GMimeFilter *g_mime_filter_strip_new (void);

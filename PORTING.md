@@ -260,7 +260,7 @@ In particular, use `g_mime_stream_mem_get_byte_array()` for a memory stream's
 buffer and `g_mime_stream_null_get_written()` /
 `g_mime_stream_null_get_newlines()` for null-stream statistics.
 
-MIME entities, streams, filters, addresses, content, readers, and visitors
+MIME entities, streams, the `GMimeFilter` base class, addresses, content, readers, and visitors
 remain derivable. Their public class structs expose
 virtual methods for subclasses, not an alternative calling API: invoke
 public functions to retain validation and dispatch. Reserved class slots
@@ -278,6 +278,8 @@ Stream implementations can use `g_mime_stream_get_position()` /
 methods or seek the backend. Applications should continue to use
 `g_mime_stream_tell()` and `g_mime_stream_seek()`.
 
+The built-in concrete filters are final. Derive custom filters directly from
+`GMimeFilter`; to combine behavior, add filters to a `GMimeStreamFilter` chain.
 Filter implementations should allocate output with `g_mime_filter_set_size()`
 and obtain the writable buffer, capacity, and prespace using
 `g_mime_filter_get_output_buffer()`. Track any output cursor in the subclass's

@@ -35,11 +35,7 @@ G_BEGIN_DECLS
  *
  * A basic encoder/decoder filter for the MIME encodings.
  **/
-G_DECLARE_DERIVABLE_TYPE (GMimeFilterBasic, g_mime_filter_basic, GMIME, FILTER_BASIC, GMimeFilter)
-
-struct _GMimeFilterBasicClass {
-	GMimeFilterClass parent_class;
-};
+G_DECLARE_FINAL_TYPE (GMimeFilterBasic, g_mime_filter_basic, GMIME, FILTER_BASIC, GMimeFilter)
 
 
 GMimeFilter *g_mime_filter_basic_new (GMimeContentEncoding encoding, gboolean encode);

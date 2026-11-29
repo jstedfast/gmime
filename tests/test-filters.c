@@ -1326,7 +1326,7 @@ test_from_streaming (void)
 static void
 test_from_lifecycle (void)
 {
-	GMimeFilterFromPrivate *filter_from_priv;
+	GMimeFilterFrom *from;
 	GByteArray *actual = g_byte_array_new (), *expected;
 	GMimeFilter *filter, *copy;
 	guint mode;
@@ -1379,9 +1379,9 @@ test_from_lifecycle (void)
 		g_object_unref (filter);
 	}
 	filter = g_mime_filter_from_new ((GMimeFilterFromMode) -1);
-	filter_from_priv = _g_mime_filter_from_get_private (GMIME_FILTER_FROM (filter));
+	from = GMIME_FILTER_FROM (filter);
 
-	g_assert_cmpint (filter_from_priv->mode, ==, GMIME_FILTER_FROM_MODE_ESCAPE);
+	g_assert_cmpint (from->mode, ==, GMIME_FILTER_FROM_MODE_ESCAPE);
 	g_byte_array_set_size (actual, 0);
 	filter_chunk (filter, (const guint8 *) "From ", 5, TRUE, actual);
 	expected = from_expected ((const guint8 *) "From ", 5, GMIME_FILTER_FROM_MODE_ESCAPE);
@@ -1664,9 +1664,9 @@ test_charset_lifecycle (void)
 	GMimeFilterPrivate *filter_priv;
 	GMimeFilterPrivate *filter_priv2;
 	GMimeFilterPrivate *filter_priv3;
-	GMimeFilterCharsetPrivate *filter_charset_priv2;
+	GMimeFilterCharset *original_charset;
 	GMimeFilterPrivate *copy_priv;
-	GMimeFilterCharsetPrivate *filter_charset_priv;
+	GMimeFilterCharset *charset_copy;
 	static const guint8 japanese[] = "\343\201\202\343\201\204";
 	static const guint8 shifted[] = { 0x1b, '$', 'B', '$', '"', '$', '$', 0x1b, '(', 'B' };
 	static const guint8 incomplete[] = { 0xe2, 0x82 };
@@ -1692,11 +1692,11 @@ test_charset_lifecycle (void)
 	copy_priv = _g_mime_filter_get_private (copy);
 
 	g_assert_cmpuint (copy_priv->backlen, ==, 0);
-	filter_charset_priv = _g_mime_filter_charset_get_private (GMIME_FILTER_CHARSET (copy));
+	charset_copy = GMIME_FILTER_CHARSET (copy);
 
-	filter_charset_priv2 = _g_mime_filter_charset_get_private (GMIME_FILTER_CHARSET (filter));
+	original_charset = GMIME_FILTER_CHARSET (filter);
 
-	g_assert_true (filter_charset_priv->cd != filter_charset_priv2->cd);
+	g_assert_true (charset_copy->cd != original_charset->cd);
 	g_assert_cmpstr (g_mime_filter_charset_get_from_charset (GMIME_FILTER_CHARSET (copy)), ==, "uTf-8");
 	g_assert_cmpstr (g_mime_filter_charset_get_to_charset (GMIME_FILTER_CHARSET (copy)), ==, "UTF-16LE");
 	g_object_unref (filter);
@@ -2219,18 +2219,18 @@ test_encoding_newline_lifecycle (void)
 			g_byte_array_set_size (expected, 0);
 			filter_chunk (filter, input, sizeof (input), TRUE, expected);
 			for (split = 0; split <= sizeof (input); split++) {
-				GMimeFilterBasicPrivate *copy_priv;
-				GMimeFilterBasicPrivate *filter_priv;
+				GMimeFilterBasic *basic_copy;
+				GMimeFilterBasic *basic;
 
 				g_byte_array_set_size (actual, 0);
 				g_byte_array_set_size (copied, 0);
 				filter_chunk (filter, input, split, FALSE, actual);
 				copy = g_mime_filter_copy (filter);
-				copy_priv = _g_mime_filter_basic_get_private (GMIME_FILTER_BASIC (copy));
+				basic_copy = GMIME_FILTER_BASIC (copy);
 
-				filter_priv = _g_mime_filter_basic_get_private (GMIME_FILTER_BASIC (filter));
+				basic = GMIME_FILTER_BASIC (filter);
 
-				g_assert_true (copy_priv->encoder != filter_priv->encoder);
+				g_assert_true (basic_copy->encoder != basic->encoder);
 				filter_chunk (filter, input + split, sizeof (input) - split, TRUE, actual);
 				check_filter_result (actual, expected);
 				filter_chunk (copy, input, sizeof (input), TRUE, copied);
@@ -2313,7 +2313,6 @@ test_encoding_newline_streams (void)
 static void
 check_factory_selection (GMimeFilter *filter, GMimeContentEncoding encoding, gboolean encode)
 {
-	GMimeFilterBasicPrivate *basic_priv;
 	GMimeFilterBasic *basic;
 
 	g_assert_nonnull (filter);
@@ -2328,16 +2327,15 @@ check_factory_selection (GMimeFilter *filter, GMimeContentEncoding encoding, gbo
 	}
 	g_assert_true (GMIME_IS_FILTER_BASIC (filter));
 	basic = GMIME_FILTER_BASIC (filter);
-	basic_priv = _g_mime_filter_basic_get_private (basic);
 
 	if (encode) {
-		g_assert_nonnull (basic_priv->encoder);
-		g_assert_null (basic_priv->decoder);
-		g_assert_cmpint (g_mime_encoder_get_encoding (basic_priv->encoder), ==, encoding);
+		g_assert_nonnull (basic->encoder);
+		g_assert_null (basic->decoder);
+		g_assert_cmpint (g_mime_encoder_get_encoding (basic->encoder), ==, encoding);
 	} else {
-		g_assert_nonnull (basic_priv->decoder);
-		g_assert_null (basic_priv->encoder);
-		g_assert_cmpint (g_mime_decoder_get_encoding (basic_priv->decoder), ==, encoding);
+		g_assert_nonnull (basic->decoder);
+		g_assert_null (basic->encoder);
+		g_assert_cmpint (g_mime_decoder_get_encoding (basic->decoder), ==, encoding);
 	}
 }
 

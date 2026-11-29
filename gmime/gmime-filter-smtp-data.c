@@ -48,15 +48,13 @@ static void filter_reset (GMimeFilter *filter);
 static GMimeFilterClass *parent_class = NULL;
 
 
+struct _GMimeFilterSmtpData {
+	GMimeFilter parent_instance;
 
-G_DEFINE_TYPE_WITH_PRIVATE (GMimeFilterSmtpData, g_mime_filter_smtp_data, GMIME_TYPE_FILTER)
+	gboolean bol;
+};
 
-GMimeFilterSmtpDataPrivate *
-_g_mime_filter_smtp_data_get_private (GMimeFilterSmtpData *object)
-{
-	return g_mime_filter_smtp_data_get_instance_private (object);
-}
-
+G_DEFINE_FINAL_TYPE (GMimeFilterSmtpData, g_mime_filter_smtp_data, GMIME_TYPE_FILTER)
 
 static void
 g_mime_filter_smtp_data_class_init (GMimeFilterSmtpDataClass *klass)
@@ -74,9 +72,7 @@ g_mime_filter_smtp_data_class_init (GMimeFilterSmtpDataClass *klass)
 static void
 g_mime_filter_smtp_data_init (GMimeFilterSmtpData *filter)
 {
-	GMimeFilterSmtpDataPrivate *priv = _g_mime_filter_smtp_data_get_private (filter);
-
-	priv->bol = TRUE;
+	filter->bol = TRUE;
 }
 
 
@@ -90,7 +86,7 @@ static void
 filter_filter (GMimeFilter *filter, char *inbuf, size_t inlen, size_t prespace,
 	       char **outbuf, size_t *outlen, size_t *outprespace)
 {
-	GMimeFilterSmtpDataPrivate *smtp = _g_mime_filter_smtp_data_get_private ((GMimeFilterSmtpData *) filter);
+	GMimeFilterSmtpData *smtp = (GMimeFilterSmtpData *) filter;
 	GMimeFilterPrivate *priv = _g_mime_filter_get_private (filter);
 	register const char *inptr = inbuf;
 	const char *inend = inbuf + inlen;
@@ -133,9 +129,9 @@ filter_filter (GMimeFilter *filter, char *inbuf, size_t inlen, size_t prespace,
 static void
 filter_reset (GMimeFilter *filter)
 {
-	GMimeFilterSmtpDataPrivate *priv = _g_mime_filter_smtp_data_get_private ((GMimeFilterSmtpData *) filter);
+	GMimeFilterSmtpData *smtpdata = (GMimeFilterSmtpData *) filter;
 
-	priv->bol = TRUE;
+	smtpdata->bol = TRUE;
 }
 
 

@@ -81,15 +81,19 @@ static void filter_reset (GMimeFilter *filter);
 static GMimeFilterClass *parent_class = NULL;
 
 
+struct _GMimeFilterOpenPGP {
+	GMimeFilter parent_instance;
 
-G_DEFINE_TYPE_WITH_PRIVATE (GMimeFilterOpenPGP, g_mime_filter_openpgp, GMIME_TYPE_FILTER)
+	GMimeOpenPGPState state;
+	gboolean seen_end_marker;
+	gboolean midline;
+	gint64 begin_offset;
+	gint64 end_offset;
+	gint64 position;
+	guint next;
+};
 
-GMimeFilterOpenPGPPrivate *
-_g_mime_filter_openpgp_get_private (GMimeFilterOpenPGP *object)
-{
-	return g_mime_filter_openpgp_get_instance_private (object);
-}
-
+G_DEFINE_FINAL_TYPE (GMimeFilterOpenPGP, g_mime_filter_openpgp, GMIME_TYPE_FILTER)
 
 static void
 g_mime_filter_openpgp_class_init (GMimeFilterOpenPGPClass *klass)
@@ -107,15 +111,13 @@ g_mime_filter_openpgp_class_init (GMimeFilterOpenPGPClass *klass)
 static void
 g_mime_filter_openpgp_init (GMimeFilterOpenPGP *filter)
 {
-	GMimeFilterOpenPGPPrivate *priv = _g_mime_filter_openpgp_get_private (filter);
-
-	priv->state = GMIME_OPENPGP_NONE;
-	priv->seen_end_marker = FALSE;
-	priv->midline = FALSE;
-	priv->begin_offset = -1;
-	priv->end_offset = -1;
-	priv->position = 0;
-	priv->next = 0;
+	filter->state = GMIME_OPENPGP_NONE;
+	filter->seen_end_marker = FALSE;
+	filter->midline = FALSE;
+	filter->begin_offset = -1;
+	filter->end_offset = -1;
+	filter->position = 0;
+	filter->next = 0;
 }
 
 
@@ -169,18 +171,17 @@ is_partial_match (const char *input, const char *inend, const GMimeOpenPGPMarker
 static void
 set_position (GMimeFilterOpenPGP *openpgp, gint64 offset, guint marker, gboolean cr)
 {
-	GMimeFilterOpenPGPPrivate *priv = _g_mime_filter_openpgp_get_private (openpgp);
 	size_t length = g_mime_openpgp_markers[marker].len + (cr ? 2 : 1);
 
-	switch (priv->state) {
-	case GMIME_OPENPGP_BEGIN_PGP_PRIVATE_KEY_BLOCK: priv->begin_offset = priv->position + offset; break;
-	case GMIME_OPENPGP_END_PGP_PRIVATE_KEY_BLOCK: priv->end_offset = priv->position + offset + length; break;
-	case GMIME_OPENPGP_BEGIN_PGP_PUBLIC_KEY_BLOCK: priv->begin_offset = priv->position + offset; break;
-	case GMIME_OPENPGP_END_PGP_PUBLIC_KEY_BLOCK: priv->end_offset = priv->position + offset + length; break;
-	case GMIME_OPENPGP_BEGIN_PGP_SIGNED_MESSAGE: priv->begin_offset = priv->position + offset; break;
-	case GMIME_OPENPGP_END_PGP_SIGNATURE: priv->end_offset = priv->position + offset + length; break;
-	case GMIME_OPENPGP_BEGIN_PGP_MESSAGE: priv->begin_offset = priv->position + offset; break;
-	case GMIME_OPENPGP_END_PGP_MESSAGE: priv->end_offset = priv->position + offset + length; break;
+	switch (openpgp->state) {
+	case GMIME_OPENPGP_BEGIN_PGP_PRIVATE_KEY_BLOCK: openpgp->begin_offset = openpgp->position + offset; break;
+	case GMIME_OPENPGP_END_PGP_PRIVATE_KEY_BLOCK: openpgp->end_offset = openpgp->position + offset + length; break;
+	case GMIME_OPENPGP_BEGIN_PGP_PUBLIC_KEY_BLOCK: openpgp->begin_offset = openpgp->position + offset; break;
+	case GMIME_OPENPGP_END_PGP_PUBLIC_KEY_BLOCK: openpgp->end_offset = openpgp->position + offset + length; break;
+	case GMIME_OPENPGP_BEGIN_PGP_SIGNED_MESSAGE: openpgp->begin_offset = openpgp->position + offset; break;
+	case GMIME_OPENPGP_END_PGP_SIGNATURE: openpgp->end_offset = openpgp->position + offset + length; break;
+	case GMIME_OPENPGP_BEGIN_PGP_MESSAGE: openpgp->begin_offset = openpgp->position + offset; break;
+	case GMIME_OPENPGP_END_PGP_MESSAGE: openpgp->end_offset = openpgp->position + offset + length; break;
 	default: break;
 	}
 }
@@ -189,7 +190,7 @@ static void
 scan (GMimeFilter *filter, char *inbuf, size_t inlen, size_t prespace,
       char **outbuf, size_t *outlen, size_t *outprespace, gboolean flush)
 {
-	GMimeFilterOpenPGPPrivate *openpgp = _g_mime_filter_openpgp_get_private ((GMimeFilterOpenPGP *) filter);
+	GMimeFilterOpenPGP *openpgp = (GMimeFilterOpenPGP *) filter;
 	const char *inend = inbuf + inlen;
 	const char *inptr = inbuf;
 	gboolean cr;
@@ -330,15 +331,15 @@ filter_complete (GMimeFilter *filter, char *inbuf, size_t inlen, size_t prespace
 static void
 filter_reset (GMimeFilter *filter)
 {
-	GMimeFilterOpenPGPPrivate *priv = _g_mime_filter_openpgp_get_private ((GMimeFilterOpenPGP *) filter);
+	GMimeFilterOpenPGP *openpgp = (GMimeFilterOpenPGP *) filter;
 
-	priv->state = GMIME_OPENPGP_NONE;
-	priv->seen_end_marker = FALSE;
-	priv->midline = FALSE;
-	priv->begin_offset = -1;
-	priv->end_offset = -1;
-	priv->position = 0;
-	priv->next = 0;
+	openpgp->state = GMIME_OPENPGP_NONE;
+	openpgp->seen_end_marker = FALSE;
+	openpgp->midline = FALSE;
+	openpgp->begin_offset = -1;
+	openpgp->end_offset = -1;
+	openpgp->position = 0;
+	openpgp->next = 0;
 }
 
 
@@ -371,13 +372,9 @@ g_mime_filter_openpgp_new (void)
 GMimeOpenPGPData
 g_mime_filter_openpgp_get_data_type (GMimeFilterOpenPGP *openpgp)
 {
-	GMimeFilterOpenPGPPrivate *priv;
-
 	g_return_val_if_fail (GMIME_IS_FILTER_OPENPGP (openpgp), GMIME_OPENPGP_DATA_NONE);
-	
-	priv = _g_mime_filter_openpgp_get_private (openpgp);
 
-	switch (priv->state) {
+	switch (openpgp->state) {
 	case GMIME_OPENPGP_END_PGP_PRIVATE_KEY_BLOCK: return GMIME_OPENPGP_DATA_PRIVATE_KEY;
 	case GMIME_OPENPGP_END_PGP_PUBLIC_KEY_BLOCK: return GMIME_OPENPGP_DATA_PUBLIC_KEY;
 	case GMIME_OPENPGP_END_PGP_SIGNATURE: return GMIME_OPENPGP_DATA_SIGNED;
@@ -400,13 +397,9 @@ g_mime_filter_openpgp_get_data_type (GMimeFilterOpenPGP *openpgp)
 gint64
 g_mime_filter_openpgp_get_begin_offset (GMimeFilterOpenPGP *openpgp)
 {
-	GMimeFilterOpenPGPPrivate *priv;
-
 	g_return_val_if_fail (GMIME_IS_FILTER_OPENPGP (openpgp), -1);
-	
-	priv = _g_mime_filter_openpgp_get_private (openpgp);
 
-	return priv->begin_offset;
+	return openpgp->begin_offset;
 }
 
 
@@ -423,11 +416,7 @@ g_mime_filter_openpgp_get_begin_offset (GMimeFilterOpenPGP *openpgp)
 gint64
 g_mime_filter_openpgp_get_end_offset (GMimeFilterOpenPGP *openpgp)
 {
-	GMimeFilterOpenPGPPrivate *priv;
-
 	g_return_val_if_fail (GMIME_IS_FILTER_OPENPGP (openpgp), -1);
-	
-	priv = _g_mime_filter_openpgp_get_private (openpgp);
 
-	return priv->end_offset;
+	return openpgp->end_offset;
 }
