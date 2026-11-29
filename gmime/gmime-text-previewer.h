@@ -72,8 +72,8 @@ G_DECLARE_FINAL_TYPE (GMimePlainTextPreviewer, g_mime_plain_text_previewer, GMIM
 G_DECLARE_FINAL_TYPE (GMimeHtmlTextPreviewer, g_mime_html_text_previewer, GMIME, HTML_TEXT_PREVIEWER,
 		      GMimeTextPreviewer)
 
-GMimeTextPreviewer *g_mime_plain_text_previewer_new (void);
-GMimeTextPreviewer *g_mime_html_text_previewer_new (void);
+GMimePlainTextPreviewer *g_mime_plain_text_previewer_new (void);
+GMimeHtmlTextPreviewer *g_mime_html_text_previewer_new (void);
 
 GMimeTextFormat g_mime_text_previewer_get_input_format (GMimeTextPreviewer *previewer);
 

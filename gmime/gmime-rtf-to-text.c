@@ -156,7 +156,7 @@ g_mime_rtf_to_text_init (GMimeRtfToText *self)
  *
  * Returns: (transfer full): a new RTF to plain text converter
  */
-GMimeTextConverter *
+GMimeRtfToText *
 g_mime_rtf_to_text_new (void)
 {
 	return g_object_new (GMIME_TYPE_RTF_TO_TEXT, NULL);

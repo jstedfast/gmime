@@ -94,7 +94,7 @@ g_mime_flowed_to_html_init (GMimeFlowedToHtml *self)
  *
  * Returns: (transfer full): a new #GMimeFlowedToHtml.
  **/
-GMimeTextConverter *
+GMimeFlowedToHtml *
 g_mime_flowed_to_html_new (void)
 {
 	return g_object_new (GMIME_TYPE_FLOWED_TO_HTML, NULL);

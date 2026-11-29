@@ -149,7 +149,7 @@ test_cdata_round_trip (void)
 		{ "<math><mtext><![CDATA[<h5> &amp;]]></mtext></math>", "<math><mtext>&lt;h5&gt; &amp;amp;</mtext></math>" }
 	};
 	static const char nul[] = "<svg><![CDATA[a\0<b>]]></svg>";
-	GMimeTextConverter *converter = g_mime_html_to_html_new ();
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (g_mime_html_to_html_new ());
 	GError *error = NULL;
 	char *output;
 
@@ -173,7 +173,7 @@ test_bogus_comment_round_trip (void)
 		{ "<?xml version=\"1.0\"?>", "<?xml version=\"1.0\"?>" },
 		{ "</?x>", "<?x>" }, { "<!DOC>", "<!DOC>" }, { "<!-x>", "<!-x>" }
 	};
-	GMimeTextConverter *converter = g_mime_html_to_html_new ();
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (g_mime_html_to_html_new ());
 
 	for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
 		GError *error = NULL;
@@ -284,24 +284,24 @@ test_html_to_text (void)
 		{ "<div/>one</div>two", "one\ntwo" },
 		{ "<H1>Title</H1><P><A HREF='u'>link</A><BR><IMG ALT='alt'></P>", "# Title\n\nlink (u)\nalt" }
 	};
-	GMimeTextConverter *converter = g_mime_html_to_text_new ();
+	GMimeHtmlToText *converter = g_mime_html_to_text_new ();
 
 	for (guint i = 0; i < G_N_ELEMENTS (cases); i++)
-		check (converter, cases[i].input, cases[i].expected);
+		check (GMIME_TEXT_CONVERTER (converter), cases[i].input, cases[i].expected);
 
-	g_mime_html_to_text_set_output_link_urls (GMIME_HTML_TO_TEXT (converter), FALSE);
-	g_mime_html_to_text_set_output_image_alt_text (GMIME_HTML_TO_TEXT (converter), FALSE);
-	g_mime_text_converter_set_header (converter, "[header]");
-	g_mime_text_converter_set_footer (converter, "[footer]");
-	check (converter, "<p><a href='url'>Label</a><img alt='Image'></p>", "[header]Label[footer]");
+	g_mime_html_to_text_set_output_link_urls (converter, FALSE);
+	g_mime_html_to_text_set_output_image_alt_text (converter, FALSE);
+	g_mime_text_converter_set_header (GMIME_TEXT_CONVERTER (converter), "[header]");
+	g_mime_text_converter_set_footer (GMIME_TEXT_CONVERTER (converter), "[footer]");
+	check (GMIME_TEXT_CONVERTER (converter), "<p><a href='url'>Label</a><img alt='Image'></p>", "[header]Label[footer]");
 	g_object_unref (converter);
 }
 
 static void
 test_limits (void)
 {
-	GMimeTextConverter *converter = g_mime_html_to_text_new ();
-	GMimeHtmlToText *html = GMIME_HTML_TO_TEXT (converter);
+	GMimeHtmlToText *html = g_mime_html_to_text_new ();
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (html);
 	GError *error = NULL;
 	char *result;
 
@@ -414,12 +414,12 @@ test_foreign_content (void)
 		  "<frameset><!--</textarea><img src=x onerror=alert(1)>--></frameset>" },
 		{ "<body><frameset><d>x</d>", "<body><d>x</d>" }
 	};
-	GMimeTextConverter *converter = g_mime_html_to_html_new ();
+	GMimeHtmlToHtml *converter = g_mime_html_to_html_new ();
 
-	g_mime_html_to_html_set_html_tag_callback (GMIME_HTML_TO_HTML (converter), remove_images_and_divs, NULL, NULL);
+	g_mime_html_to_html_set_html_tag_callback (converter, remove_images_and_divs, NULL, NULL);
 	for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
-		check (converter, cases[i].input, cases[i].expected);
-		check (converter, cases[i].expected, cases[i].expected);
+		check (GMIME_TEXT_CONVERTER (converter), cases[i].input, cases[i].expected);
+		check (GMIME_TEXT_CONVERTER (converter), cases[i].expected, cases[i].expected);
 	}
 
 	g_object_unref (converter);
@@ -461,8 +461,8 @@ count_issue (const GMimeHtmlComplianceIssue *issue, gpointer data)
 static void
 test_callbacks_compliance (void)
 {
-	GMimeTextConverter *converter = g_mime_html_to_html_new ();
-	GMimeHtmlToHtml *html = GMIME_HTML_TO_HTML (converter);
+	GMimeHtmlToHtml *html = g_mime_html_to_html_new ();
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (html);
 	GString *tags = g_string_new (NULL);
 	GError *error = NULL;
 	char *result;
@@ -500,7 +500,7 @@ static void
 test_paragraph_closes_anchor (void)
 {
 	const char *input = "<p><a><p><svg></a><title>sample</title>";
-	GMimeTextConverter *converter = g_mime_html_to_html_new ();
+	GMimeHtmlToHtml *converter = g_mime_html_to_html_new ();
 
 	for (int recover = 0; recover < 2; recover++) {
 		const char *expected = recover ? "<p><a><p><svg></svg></a><title>sample</title>" :
@@ -511,9 +511,9 @@ test_paragraph_closes_anchor (void)
 		GError *error = NULL;
 		gboolean found = FALSE;
 
-		g_mime_html_to_html_set_formatting_recovery_enabled (GMIME_HTML_TO_HTML (converter), recover);
-		check (converter, input, expected);
-		check (converter, expected, expected);
+		g_mime_html_to_html_set_formatting_recovery_enabled (converter, recover);
+		check (GMIME_TEXT_CONVERTER (converter), input, expected);
+		check (GMIME_TEXT_CONVERTER (converter), expected, expected);
 
 		g_mime_html_tokenizer_set_formatting_recovery_enabled (tokenizer, recover);
 		while (!found && g_mime_html_tokenizer_read_next_token (tokenizer, &token, &error) && token) {
@@ -550,7 +550,7 @@ test_unwrap_noscript_moved_anchor (void)
 {
 	const char *prefix = "<a><div><div><div><ul><ul><noscript><ul><div><p>";
 	const char *expected = "<a><div><div><div><ul><ul><ul><div><p></a></a><p>";
-	GMimeTextConverter *converter = g_mime_html_to_html_new ();
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (g_mime_html_to_html_new ());
 	const char *tails[] = { "</a><p>", "</a></a><p>" };
 
 	/* The first end tag moves the anchor across eight emitted blocks.
@@ -567,16 +567,16 @@ test_unwrap_noscript_moved_anchor (void)
 static void
 test_unwrap_noscript_between_list_items (void)
 {
-	GMimeTextConverter *converter = g_mime_html_to_html_new ();
+	GMimeHtmlToHtml *converter = g_mime_html_to_html_new ();
 	const char *input = "<a><dt><noscript><dd><div><div><div><div><div><div><p></a><p>";
 	const char *expected = "<a><dt><dd><div><div><div><div><div><div><p></a></a><p>";
 
 	/* The dd closes the dt across the omitted wrapper. The first end tag
 	 * moves the anchor across eight blocks; the next paragraph closes it. */
-	check (converter, input, expected);
-	check (converter, expected, expected);
-	g_mime_html_to_html_set_no_script_handling (GMIME_HTML_TO_HTML (converter), GMIME_HTML_NO_SCRIPT_HANDLING_SCRIPTING_DISABLED);
-	check (converter, input, input);
+	check (GMIME_TEXT_CONVERTER (converter), input, expected);
+	check (GMIME_TEXT_CONVERTER (converter), expected, expected);
+	g_mime_html_to_html_set_no_script_handling (converter, GMIME_HTML_NO_SCRIPT_HANDLING_SCRIPTING_DISABLED);
+	check (GMIME_TEXT_CONVERTER (converter), input, input);
 	g_object_unref (converter);
 }
 
@@ -588,17 +588,17 @@ test_unwrap_noscript_between_headings (void)
 		{ "<noscript><noscript>", "", "</a>" },
 		{ "<span><noscript>", "<span>", "" }
 	};
-	GMimeTextConverter *converter = g_mime_html_to_html_new ();
+	GMimeHtmlToHtml *converter = g_mime_html_to_html_new ();
 
 	for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
 		char *input = g_strconcat ("<h1>", cases[i].wrappers, "<h2></h2><p><a></h1><p>", NULL);
 		char *expected = g_strconcat ("<h1>", cases[i].retained, "<h2></h2><p><a></h1>", cases[i].anchor_end, "<p>", NULL);
 
-		g_mime_html_to_html_set_no_script_handling (GMIME_HTML_TO_HTML (converter), GMIME_HTML_NO_SCRIPT_HANDLING_UNWRAP);
-		check (converter, input, expected);
-		check (converter, expected, expected);
-		g_mime_html_to_html_set_no_script_handling (GMIME_HTML_TO_HTML (converter), GMIME_HTML_NO_SCRIPT_HANDLING_SCRIPTING_DISABLED);
-		check (converter, input, input);
+		g_mime_html_to_html_set_no_script_handling (converter, GMIME_HTML_NO_SCRIPT_HANDLING_UNWRAP);
+		check (GMIME_TEXT_CONVERTER (converter), input, expected);
+		check (GMIME_TEXT_CONVERTER (converter), expected, expected);
+		g_mime_html_to_html_set_no_script_handling (converter, GMIME_HTML_NO_SCRIPT_HANDLING_SCRIPTING_DISABLED);
+		check (GMIME_TEXT_CONVERTER (converter), input, input);
 		g_free (expected);
 		g_free (input);
 	}
@@ -611,8 +611,8 @@ test_anchor_moves_across_folded_blocks_at_depth_limit (void)
 	static const struct { guint blocks; const char *end_tags; } cases[] = {
 		{ 2, "</svg></a>" }, { 7, "</svg></a>" }, { 8, "</a>" }
 	};
-	GMimeTextConverter *converter = g_mime_html_to_html_new ();
-	GMimeHtmlToHtml *html = GMIME_HTML_TO_HTML (converter);
+	GMimeHtmlToHtml *html = g_mime_html_to_html_new ();
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (html);
 
 	g_mime_html_to_html_set_limit_exceeded_behavior (html, GMIME_HTML_LIMIT_EXCEEDED_BEHAVIOR_FAIL);
 	for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
@@ -638,12 +638,12 @@ test_anchor_moves_across_folded_blocks_at_depth_limit (void)
 static void
 test_paragraph_deleted_anchor (void)
 {
-	GMimeTextConverter *converter = g_mime_html_to_html_new ();
+	GMimeHtmlToHtml *converter = g_mime_html_to_html_new ();
 
 	for (int suppress = 0; suppress < 2; suppress++) {
-		g_mime_html_to_html_set_html_tag_callback (GMIME_HTML_TO_HTML (converter), delete_anchor,
+		g_mime_html_to_html_set_html_tag_callback (converter, delete_anchor,
 							   GINT_TO_POINTER (suppress), NULL);
-		check (converter, "<p><a>one<p>two</a>three", suppress ? "<p>three" : "<p>one<p>twothree");
+		check (GMIME_TEXT_CONVERTER (converter), "<p><a>one<p>two</a>three", suppress ? "<p>three" : "<p>one<p>twothree");
 	}
 	g_object_unref (converter);
 }
@@ -652,7 +652,7 @@ static void
 test_paragraph_closes_anchor_after_blocks (void)
 {
 	static const struct { guint blocks, end_tags; } cases[] = { { 7, 1 }, { 8, 2 }, { 16, 3 } };
-	GMimeTextConverter *converter = g_mime_html_to_html_new ();
+	GMimeHtmlToHtml *converter = g_mime_html_to_html_new ();
 
 	for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
 		GString *prefix = g_string_new ("<p><a>");
@@ -663,11 +663,11 @@ test_paragraph_closes_anchor_after_blocks (void)
 			g_string_append (prefix, "</a>");
 		g_string_append (prefix, "<p>");
 
-		g_mime_html_to_html_set_no_script_handling (GMIME_HTML_TO_HTML (converter), GMIME_HTML_NO_SCRIPT_HANDLING_SCRIPTING_DISABLED);
-		check (converter, input, prefix->str);
-		check (converter, prefix->str, prefix->str);
-		g_mime_html_to_html_set_no_script_handling (GMIME_HTML_TO_HTML (converter), GMIME_HTML_NO_SCRIPT_HANDLING_UNWRAP);
-		check (converter, input, "<p><a></a><p>");
+		g_mime_html_to_html_set_no_script_handling (converter, GMIME_HTML_NO_SCRIPT_HANDLING_SCRIPTING_DISABLED);
+		check (GMIME_TEXT_CONVERTER (converter), input, prefix->str);
+		check (GMIME_TEXT_CONVERTER (converter), prefix->str, prefix->str);
+		g_mime_html_to_html_set_no_script_handling (converter, GMIME_HTML_NO_SCRIPT_HANDLING_UNWRAP);
+		check (GMIME_TEXT_CONVERTER (converter), input, "<p><a></a><p>");
 		g_free (input);
 		g_string_free (prefix, TRUE);
 	}
@@ -683,8 +683,8 @@ test_formatting_recovery_fallback (void)
 	const char *input = "<font><p><custom-note></font><p>footer</p>";
 
 	for (guint i = 0; i < G_N_ELEMENTS (modes); i++) {
-		GMimeTextConverter *converter = g_mime_html_to_html_new ();
-		GMimeHtmlToHtml *html = GMIME_HTML_TO_HTML (converter);
+		GMimeHtmlToHtml *html = g_mime_html_to_html_new ();
+		GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (html);
 		GError *error = NULL;
 		char *output;
 
@@ -711,8 +711,8 @@ static void
 test_depth_limit_behavior (void)
 {
 	static const char tail[] = "\360\237\230\200\0<em>&";
-	GMimeTextConverter *converter = g_mime_html_to_html_new ();
-	GMimeHtmlToHtml *html = GMIME_HTML_TO_HTML (converter);
+	GMimeHtmlToHtml *html = g_mime_html_to_html_new ();
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (html);
 	GString *input = g_string_new ("<div><span>");
 	GString *tags = g_string_new (NULL);
 	char *encoded, *expected, *actual;
@@ -775,20 +775,20 @@ test_fragments (void)
 		{ "<a><div><div><div><div><div><div><div><noscript><svg></a><p>",
 		  "<a><div><div><div><div><div><div><div><svg></svg><p>" }
 	};
-	GMimeTextConverter *converter = g_mime_html_to_html_new ();
+	GMimeHtmlToHtml *converter = g_mime_html_to_html_new ();
 
-	g_mime_html_to_html_set_output_html_fragment (GMIME_HTML_TO_HTML (converter), TRUE);
+	g_mime_html_to_html_set_output_html_fragment (converter, TRUE);
 	for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
-		check (converter, cases[i].input, cases[i].expected);
-		check (converter, cases[i].expected, cases[i].expected);
+		check (GMIME_TEXT_CONVERTER (converter), cases[i].input, cases[i].expected);
+		check (GMIME_TEXT_CONVERTER (converter), cases[i].expected, cases[i].expected);
 	}
 
 	/* Crossing eight of nine folded blocks requires a real stack split. */
 	const char *expected = "<a><div><div><div><div><div><div><div><div><div><svg>&lt;/a&gt;&lt;br&gt;";
-	g_mime_html_to_html_set_max_element_depth (GMIME_HTML_TO_HTML (converter), 4);
-	check (converter, "<a><div><div><div><div><div><div><div><div><div><noscript><svg></a><br>", expected);
-	g_mime_html_to_html_set_max_element_depth (GMIME_HTML_TO_HTML (converter), 4096);
-	check (converter, expected, expected);
+	g_mime_html_to_html_set_max_element_depth (converter, 4);
+	check (GMIME_TEXT_CONVERTER (converter), "<a><div><div><div><div><div><div><div><div><div><noscript><svg></a><br>", expected);
+	g_mime_html_to_html_set_max_element_depth (converter, 4096);
+	check (GMIME_TEXT_CONVERTER (converter), expected, expected);
 
 	g_object_unref (converter);
 }
@@ -796,8 +796,8 @@ test_fragments (void)
 static void
 test_html_filter (void)
 {
-	GMimeTextConverter *converter = g_mime_html_to_html_new ();
-	GMimeHtmlToHtml *html = GMIME_HTML_TO_HTML (converter);
+	GMimeHtmlToHtml *html = g_mime_html_to_html_new ();
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (html);
 
 	check (converter, "foo<img src=x", "foo");
 	check (converter, "foo<", "foo&lt;");
@@ -878,8 +878,8 @@ test_preview (void)
 				      { "<body>a</body>b<body>c", "ac" },
 				      { "<body><noscript><b>Fallback &amp; text</b></noscript></body>",
 					"Fallback & text" } };
-	GMimeTextPreviewer *html = g_mime_html_text_previewer_new ();
-	GMimeTextPreviewer *plain = g_mime_plain_text_previewer_new ();
+	GMimeTextPreviewer *html = GMIME_TEXT_PREVIEWER (g_mime_html_text_previewer_new ());
+	GMimeTextPreviewer *plain = GMIME_TEXT_PREVIEWER (g_mime_plain_text_previewer_new ());
 
 	/* An HTML data token is length-delimited even when the preview is not. */
 	const char input[] = "<body>a<p>b\0c\0d</body>";
@@ -954,7 +954,7 @@ test_preview_fixtures (void)
 		GError *error = NULL;
 		gsize length;
 		GMimeTextPreviewer *previewer =
-			fixtures[i].html ? g_mime_html_text_previewer_new () : g_mime_plain_text_previewer_new ();
+			fixtures[i].html ? GMIME_TEXT_PREVIEWER (g_mime_html_text_previewer_new ()) : GMIME_TEXT_PREVIEWER (g_mime_plain_text_previewer_new ());
 		GMimeTextPart *part = g_mime_text_part_new_with_subtype (fixtures[i].html ? "html" : "plain");
 
 		g_assert_true (g_file_get_contents (path, &text, &length, &error));
@@ -1001,7 +1001,7 @@ test_preview_part (void)
 	g_object_unref (content);
 	g_object_unref (input);
 	g_object_unref (part);
-	GMimeTextPreviewer *previewer = g_mime_plain_text_previewer_new ();
+	GMimeTextPreviewer *previewer = GMIME_TEXT_PREVIEWER (g_mime_plain_text_previewer_new ());
 
 	input = g_mime_stream_mem_new_with_buffer ("caf\351", 4);
 	actual = g_mime_text_previewer_get_preview_text_from_stream (previewer, input, "iso-8859-1", &error);
@@ -1016,7 +1016,7 @@ static void
 test_io_failures (void)
 {
 	for (guint i = 0; i < 2; i++) {
-		GMimeTextConverter *converter = i ? g_mime_html_to_html_new () : g_mime_html_to_text_new ();
+		GMimeTextConverter *converter = i ? GMIME_TEXT_CONVERTER (g_mime_html_to_html_new ()) : GMIME_TEXT_CONVERTER (g_mime_html_to_text_new ());
 		ProbeStream *input = g_object_new (probe_stream_get_type (), NULL);
 		ProbeStream *output = g_object_new (probe_stream_get_type (), NULL);
 		GError *error = NULL;

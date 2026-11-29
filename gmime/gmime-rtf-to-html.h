@@ -52,7 +52,7 @@ G_DECLARE_FINAL_TYPE (GMimeRtfToHtml, g_mime_rtf_to_html, GMIME, RTF_TO_HTML, GM
 typedef gboolean (*GMimeRtfToHtmlAttachmentPlaceholderCallback) (int index, GMimeHtmlWriter *writer,
 								 gpointer user_data, GError **error);
 
-GMimeTextConverter *g_mime_rtf_to_html_new (void);
+GMimeRtfToHtml *g_mime_rtf_to_html_new (void);
 
 gboolean g_mime_rtf_to_html_get_extract_encapsulated_html (GMimeRtfToHtml *converter);
 void g_mime_rtf_to_html_set_extract_encapsulated_html (GMimeRtfToHtml *converter, gboolean value);

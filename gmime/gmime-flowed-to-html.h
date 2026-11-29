@@ -34,7 +34,7 @@ G_BEGIN_DECLS
  **/
 G_DECLARE_FINAL_TYPE (GMimeFlowedToHtml, g_mime_flowed_to_html, GMIME, FLOWED_TO_HTML, GMimeTextConverter)
 
-GMimeTextConverter *g_mime_flowed_to_html_new (void);
+GMimeFlowedToHtml *g_mime_flowed_to_html_new (void);
 
 gboolean g_mime_flowed_to_html_get_delete_space (GMimeFlowedToHtml *converter);
 void g_mime_flowed_to_html_set_delete_space (GMimeFlowedToHtml *converter, gboolean value);

@@ -425,7 +425,7 @@ g_mime_html_text_previewer_class_init (GMimeHtmlTextPreviewerClass *klass)
  *
  * Returns: (transfer full): a new #GMimePlainTextPreviewer.
  **/
-GMimeTextPreviewer *
+GMimePlainTextPreviewer *
 g_mime_plain_text_previewer_new (void)
 {
 	return g_object_new (GMIME_TYPE_PLAIN_TEXT_PREVIEWER, NULL);
@@ -444,7 +444,7 @@ g_mime_plain_text_previewer_new (void)
  *
  * Returns: (transfer full): a new #GMimeHtmlTextPreviewer.
  **/
-GMimeTextPreviewer *
+GMimeHtmlTextPreviewer *
 g_mime_html_text_previewer_new (void)
 {
 	return g_object_new (GMIME_TYPE_HTML_TEXT_PREVIEWER, NULL);
@@ -672,13 +672,13 @@ g_mime_text_previewer_get_preview_text_from_part (GMimeTextPart *part, GError **
 		return NULL;
 
 	if (g_mime_text_part_is_flowed (part)) {
-		GMimeTextConverter *flowed = g_mime_flowed_to_text_new ();
+		GMimeFlowedToText *flowed = g_mime_flowed_to_text_new ();
 		const char *delsp = g_mime_entity_get_content_type_parameter (GMIME_ENTITY (part), "delsp");
 		char *unwrapped;
 
-		g_mime_flowed_to_text_set_delete_space (GMIME_FLOWED_TO_TEXT (flowed),
+		g_mime_flowed_to_text_set_delete_space (flowed,
 							delsp && !g_ascii_strcasecmp (delsp, "yes"));
-		unwrapped = g_mime_text_converter_convert_to_string (flowed, text, -1, error);
+		unwrapped = g_mime_text_converter_convert_to_string (GMIME_TEXT_CONVERTER (flowed), text, -1, error);
 		g_object_unref (flowed);
 		g_free (text);
 		text = unwrapped;
@@ -687,8 +687,8 @@ g_mime_text_previewer_get_preview_text_from_part (GMimeTextPart *part, GError **
 			return NULL;
 	}
 
-	previewer = g_mime_text_part_is_html (part) ? g_mime_html_text_previewer_new () :
-						      g_mime_plain_text_previewer_new ();
+	previewer = g_mime_text_part_is_html (part) ? GMIME_TEXT_PREVIEWER (g_mime_html_text_previewer_new ()) :
+						      GMIME_TEXT_PREVIEWER (g_mime_plain_text_previewer_new ());
 	preview = g_mime_text_previewer_get_preview_text (previewer, text, error);
 	g_object_unref (previewer);
 	g_free (text);

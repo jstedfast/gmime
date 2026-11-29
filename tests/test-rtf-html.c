@@ -37,8 +37,8 @@ check (GMimeTextConverter *converter, const char *input, const char *expected)
 static void
 test_render (void)
 {
-	GMimeTextConverter *base = g_mime_rtf_to_html_new ();
-	GMimeRtfToHtml *rtf = GMIME_RTF_TO_HTML (base);
+	GMimeRtfToHtml *rtf = g_mime_rtf_to_html_new ();
+	GMimeTextConverter *base = GMIME_TEXT_CONVERTER (rtf);
 
 	check (base, "", "<html><body></body></html>");
 	g_mime_text_converter_set_header (base, "<header>");
@@ -76,19 +76,19 @@ test_wire_bytes (void)
 {
 	static const char input[] = "{\\rtf1\\ansi\\ansicpg1252 a\\bin3 {\0}\x80\\'80}";
 	static const char expected[] = "<div>a&#8364;&#8364;</div>\n";
-	GMimeTextConverter *base = g_mime_rtf_to_html_new ();
+	GMimeRtfToHtml *rtf = g_mime_rtf_to_html_new ();
 	GMimeStream *src = g_mime_stream_mem_new_with_buffer (input, sizeof input - 1);
 	GMimeStream *dest = g_mime_stream_mem_new ();
 	GByteArray *bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (dest));
 	GError *error = NULL;
 
-	g_mime_rtf_to_html_set_output_html_fragment (GMIME_RTF_TO_HTML (base), TRUE);
-	g_assert_true (g_mime_text_converter_convert (base, src, dest, &error));
+	g_mime_rtf_to_html_set_output_html_fragment (rtf, TRUE);
+	g_assert_true (g_mime_text_converter_convert (GMIME_TEXT_CONVERTER (rtf), src, dest, &error));
 	g_assert_no_error (error);
 	g_assert_cmpmem (bytes->data, bytes->len, expected, sizeof expected - 1);
 	g_object_unref (src);
 	g_object_unref (dest);
-	g_object_unref (base);
+	g_object_unref (rtf);
 }
 
 static gboolean
@@ -130,8 +130,8 @@ fail_tag (GMimeHtmlTagContext *context, GMimeHtmlWriter *writer, gpointer user_d
 static void
 test_callbacks (void)
 {
-	GMimeTextConverter *base = g_mime_rtf_to_html_new ();
-	GMimeRtfToHtml *rtf = GMIME_RTF_TO_HTML (base);
+	GMimeRtfToHtml *rtf = g_mime_rtf_to_html_new ();
+	GMimeTextConverter *base = GMIME_TEXT_CONVERTER (rtf);
 	GError *error = NULL;
 	int seen = 0;
 
@@ -157,8 +157,8 @@ test_extract (void)
 	static const char input[] = "{\\rtf1\\ansi\\fromhtml1 {\\*\\htmltag <html><head><title>T</title></head><body>"
 		"<noscript><img src=\"x\"/></noscript><p>}a\\par b\\line c\\cell d\\row"
 		"{\\*\\htmltag </p></body></html>}\\htmlrtf fallback\\htmlrtf0}";
-	GMimeTextConverter *base = g_mime_rtf_to_html_new ();
-	GMimeRtfToHtml *rtf = GMIME_RTF_TO_HTML (base);
+	GMimeRtfToHtml *rtf = g_mime_rtf_to_html_new ();
+	GMimeTextConverter *base = GMIME_TEXT_CONVERTER (rtf);
 
 	g_mime_rtf_to_html_set_output_html_fragment (rtf, TRUE);
 	g_mime_rtf_to_html_set_html_tag_callback (rtf, filter, NULL, NULL);
@@ -190,8 +190,8 @@ log_issue (const GMimeRtfComplianceIssue *issue, gpointer user_data)
 static void
 test_diagnostics (void)
 {
-	GMimeTextConverter *base = g_mime_rtf_to_html_new ();
-	GMimeRtfToHtml *rtf = GMIME_RTF_TO_HTML (base);
+	GMimeRtfToHtml *rtf = g_mime_rtf_to_html_new ();
+	GMimeTextConverter *base = GMIME_TEXT_CONVERTER (rtf);
 	GString *input = g_string_new ("{\\rtf1 a");
 	guint seen = 0;
 
@@ -215,7 +215,7 @@ test_diagnostics (void)
 static void
 test_extract_stops_reading (void)
 {
-	GMimeTextConverter *base = g_mime_rtf_to_html_new ();
+	GMimeRtfToHtml *rtf = g_mime_rtf_to_html_new ();
 	GString *document = g_string_new ("{\\rtf1\\fromhtml1 {\\*\\htmltag <p>}");
 	GMimeStream *output = g_mime_stream_mem_new ();
 	GMimeStream *input;
@@ -227,15 +227,15 @@ test_extract_stops_reading (void)
 		g_string_append (document, "some body text ");
 	g_string_append (document, "{\\*\\htmltag </p>}}");
 	input = g_mime_stream_mem_new_with_buffer (document->str, document->len);
-	g_mime_rtf_to_html_set_html_tag_callback (GMIME_RTF_TO_HTML (base), fail_tag, NULL, NULL);
-	g_assert_false (g_mime_text_converter_convert (base, input, output, &error));
+	g_mime_rtf_to_html_set_html_tag_callback (rtf, fail_tag, NULL, NULL);
+	g_assert_false (g_mime_text_converter_convert (GMIME_TEXT_CONVERTER (rtf), input, output, &error));
 	g_assert_error (error, G_MARKUP_ERROR, G_MARKUP_ERROR_INVALID_CONTENT);
 	g_assert_cmpint (g_mime_stream_tell (input), <, (gint64) document->len);
 	g_clear_error (&error);
 	g_object_unref (input);
 	g_object_unref (output);
 	g_string_free (document, TRUE);
-	g_object_unref (base);
+	g_object_unref (rtf);
 }
 
 int

@@ -783,7 +783,7 @@ g_mime_html_to_text_init (GMimeHtmlToText *self)
  *
  * Returns: (transfer full): a new #GMimeHtmlToText.
  **/
-GMimeTextConverter *
+GMimeHtmlToText *
 g_mime_html_to_text_new (void)
 {
 	return g_object_new (GMIME_TYPE_HTML_TO_TEXT, NULL);

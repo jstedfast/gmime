@@ -35,7 +35,7 @@ G_BEGIN_DECLS
  **/
 G_DECLARE_FINAL_TYPE (GMimeTextToHtml, g_mime_text_to_html, GMIME, TEXT_TO_HTML, GMimeTextConverter)
 
-GMimeTextConverter *g_mime_text_to_html_new (void);
+GMimeTextToHtml *g_mime_text_to_html_new (void);
 
 gboolean g_mime_text_to_html_get_output_html_fragment (GMimeTextToHtml *converter);
 void g_mime_text_to_html_set_output_html_fragment (GMimeTextToHtml *converter, gboolean value);

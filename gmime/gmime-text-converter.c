@@ -675,7 +675,7 @@ text_to_text_convert (GMimeTextConverter *converter, GMimeStream *input, GMimeSt
 	if (priv->header && !_g_mime_text_write (output, priv->header, strlen (priv->header), error))
 		return FALSE;
 
-	for (;;) {
+	do {
 		if (!_g_mime_text_reader_read (&reader, error))
 			return FALSE;
 
@@ -686,7 +686,7 @@ text_to_text_convert (GMimeTextConverter *converter, GMimeStream *input, GMimeSt
 			return FALSE;
 
 		reader.position = reader.end;
-	}
+	} while (TRUE);
 
 	return !priv->footer || _g_mime_text_write (output, priv->footer, strlen (priv->footer), error);
 }
@@ -711,7 +711,7 @@ g_mime_text_to_text_init (GMimeTextToText *converter)
  *
  * Returns: (transfer full): a plain text copier.
  **/
-GMimeTextConverter *
+GMimeTextToText *
 g_mime_text_to_text_new (void)
 {
 	return g_object_new (GMIME_TYPE_TEXT_TO_TEXT, NULL);
@@ -837,7 +837,7 @@ text_to_flowed_convert (GMimeTextConverter *converter, GMimeStream *input, GMime
 	if (priv->header && !_g_mime_text_write (output, priv->header, strlen (priv->header), error))
 		goto done;
 
-	for (;;) {
+	do {
 		const char *text, *end;
 		gsize depth, remaining;
 
@@ -869,7 +869,7 @@ text_to_flowed_convert (GMimeTextConverter *converter, GMimeStream *input, GMime
 			if (!_g_mime_text_write (output, flowed->str, flowed->len, error))
 				goto done;
 		} while (text < end);
-	}
+	} while (TRUE);
 
 done:
 	g_string_free (flowed, TRUE);
@@ -901,7 +901,7 @@ g_mime_text_to_flowed_init (GMimeTextToFlowed *converter)
  *
  * Returns: (transfer full): a plain-to-flowed converter.
  **/
-GMimeTextConverter *
+GMimeTextToFlowed *
 g_mime_text_to_flowed_new (void)
 {
 	return g_object_new (GMIME_TYPE_TEXT_TO_FLOWED, NULL);
@@ -1013,7 +1013,7 @@ g_mime_flowed_to_text_init (GMimeFlowedToText *converter)
  *
  * Returns: (transfer full): a flowed-to-plain converter with delsp=no.
  **/
-GMimeTextConverter *
+GMimeFlowedToText *
 g_mime_flowed_to_text_new (void)
 {
 	return g_object_new (GMIME_TYPE_FLOWED_TO_TEXT, NULL);

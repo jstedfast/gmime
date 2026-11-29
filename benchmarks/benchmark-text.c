@@ -168,12 +168,12 @@ process_document (gpointer data)
 	} else {
 		GMimeTextConverter *converter;
 		switch (test->operation) {
-		case TEXT: converter = g_mime_rtf_to_text_new (); break;
+		case TEXT: converter = GMIME_TEXT_CONVERTER (g_mime_rtf_to_text_new ()); break;
 		case RTF_HTML: case RTF_RENDER:
-			converter = g_mime_rtf_to_html_new ();
+			converter = GMIME_TEXT_CONVERTER (g_mime_rtf_to_html_new ());
 			g_mime_rtf_to_html_set_extract_encapsulated_html (GMIME_RTF_TO_HTML (converter), test->operation == RTF_HTML);
 			break;
-		default: converter = g_mime_html_to_html_new (); break;
+		default: converter = GMIME_TEXT_CONVERTER (g_mime_html_to_html_new ()); break;
 		}
 		if (test->recovery)
 			g_mime_html_to_html_set_formatting_recovery_enabled (GMIME_HTML_TO_HTML (converter), TRUE);

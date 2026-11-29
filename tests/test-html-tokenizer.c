@@ -873,8 +873,8 @@ test_configuration_validation (void)
 								   (GMimeHtmlLimitExceededBehavior) 2 };
 	GMimeStream *stream = g_mime_stream_mem_new ();
 	GMimeHtmlTokenizer *tokenizer = g_mime_html_tokenizer_new (stream);
-	GMimeTextConverter *converter = g_mime_html_to_html_new ();
-	GMimeHtmlToHtml *html = GMIME_HTML_TO_HTML (converter);
+	GMimeHtmlToHtml *html = g_mime_html_to_html_new ();
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (html);
 
 	g_mime_html_tokenizer_set_limit_exceeded_behavior (tokenizer, GMIME_HTML_LIMIT_EXCEEDED_BEHAVIOR_FAIL);
 	g_mime_html_to_html_set_limit_exceeded_behavior (html, GMIME_HTML_LIMIT_EXCEEDED_BEHAVIOR_FAIL);

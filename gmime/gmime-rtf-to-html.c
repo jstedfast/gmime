@@ -542,10 +542,10 @@ convert_extracted (RenderState *state, GMimeRtfInterpreter *interpreter, gboolea
 		   GMimeStream *output, GError **error)
 {
 	EncapsulatedHtmlStream *stream = g_object_new (encapsulated_html_stream_get_type (), NULL);
-	GMimeTextConverter *html = g_mime_html_to_html_new ();
+	GMimeHtmlToHtml *filter = g_mime_html_to_html_new ();
 	GMimeRtfToHtml *options = state->options;
 	GMimeTextConverter *base = GMIME_TEXT_CONVERTER (options);
-	GMimeHtmlToHtml *filter = GMIME_HTML_TO_HTML (html);
+	GMimeTextConverter *html = GMIME_TEXT_CONVERTER (filter);
 	GError *html_error = NULL;
 	gboolean ok;
 
@@ -739,7 +739,7 @@ g_mime_rtf_to_html_init (GMimeRtfToHtml *self)
  *
  * Returns: (transfer full): a new #GMimeRtfToHtml
  **/
-GMimeTextConverter *
+GMimeRtfToHtml *
 g_mime_rtf_to_html_new (void)
 {
 	return g_object_new (GMIME_TYPE_RTF_TO_HTML, NULL);

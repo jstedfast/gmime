@@ -58,7 +58,7 @@ typedef enum {
  **/
 G_DECLARE_FINAL_TYPE (GMimeHtmlToHtml, g_mime_html_to_html, GMIME, HTML_TO_HTML, GMimeTextConverter)
 
-GMimeTextConverter *g_mime_html_to_html_new (void);
+GMimeHtmlToHtml *g_mime_html_to_html_new (void);
 
 gboolean g_mime_html_to_html_get_filter_comments (GMimeHtmlToHtml *converter);
 void g_mime_html_to_html_set_filter_comments (GMimeHtmlToHtml *converter, gboolean value);

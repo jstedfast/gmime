@@ -458,7 +458,7 @@ process_tag (HtmlState *state, GMimeHtmlToken *token)
 static gboolean
 write_header_footer (GMimeStream *output, const char *text, GMimeHeaderFooterFormat format, GError **error)
 {
-	GMimeTextConverter *converter;
+	GMimeTextToHtml *converter;
 	GMimeStream *input;
 	gboolean ok;
 
@@ -469,12 +469,12 @@ write_header_footer (GMimeStream *output, const char *text, GMimeHeaderFooterFor
 		return _g_mime_text_write (output, text, strlen (text), error);
 
 	converter = g_mime_text_to_html_new ();
-	g_mime_text_to_html_set_output_html_fragment (GMIME_TEXT_TO_HTML (converter), TRUE);
+	g_mime_text_to_html_set_output_html_fragment (converter, TRUE);
 
 	input = g_mime_stream_mem_new_with_buffer (text, strlen (text));
 
 	/* Use the UTF-8 vfunc; only the outer converter owns encoding and flushing. */
-	ok = GMIME_TEXT_CONVERTER_GET_CLASS (converter)->convert (converter, input, output, error);
+	ok = GMIME_TEXT_CONVERTER_GET_CLASS (converter)->convert (GMIME_TEXT_CONVERTER (converter), input, output, error);
 
 	g_object_unref (input);
 	g_object_unref (converter);
@@ -616,7 +616,7 @@ g_mime_html_to_html_init (GMimeHtmlToHtml *self)
  *
  * Returns: (transfer full): a new #GMimeHtmlToHtml.
  **/
-GMimeTextConverter *
+GMimeHtmlToHtml *
 g_mime_html_to_html_new (void)
 {
 	return g_object_new (GMIME_TYPE_HTML_TO_HTML, NULL);

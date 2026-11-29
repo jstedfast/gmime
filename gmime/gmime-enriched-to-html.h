@@ -34,7 +34,7 @@ G_BEGIN_DECLS
  **/
 G_DECLARE_FINAL_TYPE (GMimeEnrichedToHtml, g_mime_enriched_to_html, GMIME, ENRICHED_TO_HTML, GMimeTextConverter)
 
-GMimeTextConverter *g_mime_enriched_to_html_new (void);
+GMimeEnrichedToHtml *g_mime_enriched_to_html_new (void);
 
 gboolean g_mime_enriched_to_html_get_output_html_fragment (GMimeEnrichedToHtml *converter);
 void g_mime_enriched_to_html_set_output_html_fragment (GMimeEnrichedToHtml *converter, gboolean value);

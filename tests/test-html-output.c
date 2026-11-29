@@ -185,24 +185,26 @@ test_writer (void)
 static void
 test_plain_flowed (void)
 {
-	GMimeTextConverter *plain = g_mime_text_to_html_new (), *flowed = g_mime_flowed_to_html_new ();
+	GMimeTextToHtml *plain = g_mime_text_to_html_new ();
+	GMimeTextConverter *plain_base = GMIME_TEXT_CONVERTER (plain);
+	GMimeFlowedToHtml *flowed = g_mime_flowed_to_html_new ();
 
-	assert_conversion (plain, "This is the html body", "<html><body>This is the html body<br/></body></html>");
-	g_mime_text_to_html_set_output_html_fragment (GMIME_TEXT_TO_HTML (plain), TRUE);
-	assert_conversion (plain, "> one\r\n> > two\rthree\n",
+	assert_conversion (plain_base, "This is the html body", "<html><body>This is the html body<br/></body></html>");
+	g_mime_text_to_html_set_output_html_fragment (plain, TRUE);
+	assert_conversion (plain_base, "> one\r\n> > two\rthree\n",
 			   "<blockquote>one<br/><blockquote>two<br/></blockquote></blockquote>three<br/>");
-	assert_conversion (plain, "\xf0\x9f\x98\xb1", "&#128561;<br/>");
-	assert_conversion (plain, "", "");
-	g_mime_text_converter_set_header (plain, "header &");
-	g_mime_text_converter_set_footer (plain, "<b>footer</b>");
-	g_mime_text_to_html_set_footer_format (GMIME_TEXT_TO_HTML (plain), GMIME_HEADER_FOOTER_FORMAT_HTML);
-	assert_conversion (plain, "body", "header &amp;<br/>body<br/><b>footer</b>");
-	g_mime_flowed_to_html_set_output_html_fragment (GMIME_FLOWED_TO_HTML (flowed), TRUE);
-	assert_conversion (flowed, "a \r\nb\r\n\r\n> quote \n>> deeper\n From here\n",
+	assert_conversion (plain_base, "\xf0\x9f\x98\xb1", "&#128561;<br/>");
+	assert_conversion (plain_base, "", "");
+	g_mime_text_converter_set_header (plain_base, "header &");
+	g_mime_text_converter_set_footer (plain_base, "<b>footer</b>");
+	g_mime_text_to_html_set_footer_format (plain, GMIME_HEADER_FOOTER_FORMAT_HTML);
+	assert_conversion (plain_base, "body", "header &amp;<br/>body<br/><b>footer</b>");
+	g_mime_flowed_to_html_set_output_html_fragment (flowed, TRUE);
+	assert_conversion (GMIME_TEXT_CONVERTER (flowed), "a \r\nb\r\n\r\n> quote \n>> deeper\n From here\n",
 			   "<p>a b</p>\n<br/>\n<blockquote><p>quote </p>\n<blockquote><p>deeper</p>\n</blockquote></blockquote><p>From here</p>\n");
-	g_mime_flowed_to_html_set_delete_space (GMIME_FLOWED_TO_HTML (flowed), TRUE);
-	assert_conversion (flowed, "a \nb \nc", "<p>abc</p>\n");
-	assert_conversion (flowed, "a ", "<p>a</p>\n");
+	g_mime_flowed_to_html_set_delete_space (flowed, TRUE);
+	assert_conversion (GMIME_TEXT_CONVERTER (flowed), "a \nb \nc", "<p>abc</p>\n");
+	assert_conversion (GMIME_TEXT_CONVERTER (flowed), "a ", "<p>a</p>\n");
 	g_object_unref (plain);
 	g_object_unref (flowed);
 }
@@ -303,15 +305,15 @@ test_enriched (void)
 			{ "lang", "toolonglanguage" },
 			{ "paraindent", "left; color:red" } };
 
-	GMimeTextConverter *converter = g_mime_enriched_to_html_new ();
+	GMimeEnrichedToHtml *converter = g_mime_enriched_to_html_new ();
 
-	g_mime_enriched_to_html_set_output_html_fragment (GMIME_ENRICHED_TO_HTML (converter), TRUE);
+	g_mime_enriched_to_html_set_output_html_fragment (converter, TRUE);
 	for (guint i = 0; i < G_N_ELEMENTS (enriched_cases); i++) {
 		char *expected = g_strconcat ("<div style=\"white-space: pre-wrap;\">", enriched_cases[i].expected,
 					      "</div>", NULL);
 
 		g_test_message ("enriched case %u: %s", i, enriched_cases[i].input);
-		assert_conversion (converter, enriched_cases[i].input, expected);
+		assert_conversion (GMIME_TEXT_CONVERTER (converter), enriched_cases[i].input, expected);
 		g_free (expected);
 	}
 
@@ -319,11 +321,11 @@ test_enriched (void)
 		char *input = g_strdup_printf ("<%s><param>%s</param>x</%s>", invalid[i].command, invalid[i].value,
 					       invalid[i].command);
 
-		assert_conversion (converter, input, "<div style=\"white-space: pre-wrap;\"><div>x</div></div>");
+		assert_conversion (GMIME_TEXT_CONVERTER (converter), input, "<div style=\"white-space: pre-wrap;\"><div>x</div></div>");
 		g_free (input);
 	}
 
-	assert_conversion (converter,
+	assert_conversion (GMIME_TEXT_CONVERTER (converter),
 			   "<bold>Now</bold> is the time for <italic>all</italic>\n"
 			   "good men\n<smaller>(and <<women>)</smaller> to\n<ignoreme>come</ignoreme>\n\n"
 			   "to the aid of their\n\n\n<color><param>red</param>beloved</color>\ncountry.\n\n"
@@ -358,8 +360,8 @@ assert_limit (GMimeTextConverter *converter, const char *input)
 static void
 test_enriched_limits (void)
 {
-	GMimeTextConverter *converter = g_mime_enriched_to_html_new ();
-	GMimeEnrichedToHtml *enriched = GMIME_ENRICHED_TO_HTML (converter);
+	GMimeEnrichedToHtml *enriched = g_mime_enriched_to_html_new ();
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (enriched);
 
 	g_mime_enriched_to_html_set_max_element_depth (enriched, 2);
 	assert_limit (converter, "<bold><italic><underline>x");
@@ -392,8 +394,8 @@ test_enriched_limits (void)
 	assert_limit (converter, "");
 	g_object_unref (converter);
 
-	converter = g_mime_enriched_to_html_new ();
-	enriched = GMIME_ENRICHED_TO_HTML (converter);
+	enriched = g_mime_enriched_to_html_new ();
+	converter = GMIME_TEXT_CONVERTER (enriched);
 	char *large = g_strnfill (20000, '&');
 	OutputTestStream *reader = g_object_new (output_test_stream_get_type (), NULL);
 	OutputTestStream *writer = g_object_new (output_test_stream_get_type (), NULL);
@@ -652,19 +654,19 @@ assert_url_conversion (GMimeTextConverter *converter, const char *input, const c
 static void
 test_urls (void)
 {
-	GMimeTextConverter *converter = g_mime_text_to_html_new ();
+	GMimeTextToHtml *converter = g_mime_text_to_html_new ();
 
-	g_mime_text_to_html_set_output_html_fragment (GMIME_TEXT_TO_HTML (converter), TRUE);
+	g_mime_text_to_html_set_output_html_fragment (converter, TRUE);
 	for (guint i = 0; i < G_N_ELEMENTS (url_cases); i++) {
 		g_test_message ("URL case %u: %s", i, url_cases[i].input);
-		assert_url_conversion (converter, url_cases[i].input, url_cases[i].url, url_cases[i].prefix);
+		assert_url_conversion (GMIME_TEXT_CONVERTER (converter), url_cases[i].input, url_cases[i].url, url_cases[i].prefix);
 	}
 
-	assert_conversion (converter, "See www.example.com & a@example.com.",
+	assert_conversion (GMIME_TEXT_CONVERTER (converter), "See www.example.com & a@example.com.",
 			   "See <a href=\"http://www.example.com\">www.example.com</a> &amp; <a href=\"mailto:a@example.com\">a@example.com</a>.<br/>");
-	assert_conversion (converter, "http://user%xx@example.com/",
+	assert_conversion (GMIME_TEXT_CONVERTER (converter), "http://user%xx@example.com/",
 			   "<a href=\"http://user\">http://user</a><a href=\"mailto:%xx@example.com\">%xx@example.com</a>/<br/>");
-	assert_conversion (converter, "Bad http://[1:2:3:4:5:6:7:] then www.example.com#f and a@[1.2.3.4]",
+	assert_conversion (GMIME_TEXT_CONVERTER (converter), "Bad http://[1:2:3:4:5:6:7:] then www.example.com#f and a@[1.2.3.4]",
 			   "Bad http://[1:2:3:4:5:6:7:] then <a href=\"http://www.example.com#f\">www.example.com#f</a>"
 			   " and <a href=\"mailto:a@[1.2.3.4]\">a@[1.2.3.4]</a><br/>");
 	g_object_unref (converter);
@@ -673,36 +675,37 @@ test_urls (void)
 static void
 test_url_limits (void)
 {
-	GMimeTextConverter *converter = g_mime_text_to_html_new ();
+	GMimeTextToHtml *converter = g_mime_text_to_html_new ();
+	GMimeTextConverter *base = GMIME_TEXT_CONVERTER (converter);
 	char *label = g_strnfill (63, 'a');
 	char *host = g_strdup_printf ("%s.%s.%s.%.*s.com", label, label, label, 59, label);
 	char *local = g_strnfill (64, 'a');
 	char *input;
 	GString *text;
 
-	g_mime_text_to_html_set_output_html_fragment (GMIME_TEXT_TO_HTML (converter), TRUE);
+	g_mime_text_to_html_set_output_html_fragment (converter, TRUE);
 
 	input = g_strdup_printf ("http://%s#f", host);
-	assert_url_conversion (converter, input, input, "");
+	assert_url_conversion (base, input, input, "");
 	g_free (input);
 	input = g_strdup_printf ("http://%sa", host);
-	assert_url_conversion (converter, input, NULL, NULL);
+	assert_url_conversion (base, input, NULL, NULL);
 	g_free (input);
 	input = g_strdup_printf ("user@example.%sa", label);
-	assert_url_conversion (converter, input, NULL, NULL);
+	assert_url_conversion (base, input, NULL, NULL);
 	g_free (input);
 
 	input = g_strdup_printf ("%s@example.com", local);
-	assert_url_conversion (converter, input, input, "mailto:");
+	assert_url_conversion (base, input, input, "mailto:");
 	g_free (input);
 	input = g_strdup_printf ("%sa@example.com", local);
-	assert_url_conversion (converter, input, NULL, NULL);
+	assert_url_conversion (base, input, NULL, NULL);
 	g_free (input);
 
 	text = g_string_new ("user@example.");
 	for (guint i = 0; i < 57; i++)
 		g_string_append (text, "\303\251");
-	assert_url_conversion (converter, text->str, text->str, "mailto:");
+	assert_url_conversion (base, text->str, text->str, "mailto:");
 	g_string_free (text, TRUE);
 
 	text = g_string_new (NULL);
@@ -710,7 +713,7 @@ test_url_limits (void)
 		g_string_append (text, "www.");
 	g_string_append (text, local);
 	g_string_append (text, " http://example.com#f");
-	assert_url_conversion (converter, text->str, "http://example.com#f", "");
+	assert_url_conversion (base, text->str, "http://example.com#f", "");
 	g_string_free (text, TRUE);
 	g_free (label);
 	g_free (host);
@@ -767,21 +770,21 @@ test_custom_blockquotes (void)
 		  "</blockquote></blockquote>" }
 	};
 
-	GMimeTextConverter *plain = g_mime_text_to_html_new ();
-	GMimeTextConverter *flowed = g_mime_flowed_to_html_new ();
+	GMimeTextToHtml *plain = g_mime_text_to_html_new ();
+	GMimeFlowedToHtml *flowed = g_mime_flowed_to_html_new ();
 	guint plain_depth = 0, flowed_depth = 0;
 
-	g_mime_text_to_html_set_output_html_fragment (GMIME_TEXT_TO_HTML (plain), TRUE);
-	g_mime_text_to_html_set_html_tag_callback (GMIME_TEXT_TO_HTML (plain), custom_blockquote_callback, &plain_depth,
+	g_mime_text_to_html_set_output_html_fragment (plain, TRUE);
+	g_mime_text_to_html_set_html_tag_callback (plain, custom_blockquote_callback, &plain_depth,
 						   NULL);
-	g_mime_flowed_to_html_set_output_html_fragment (GMIME_FLOWED_TO_HTML (flowed), TRUE);
-	g_mime_flowed_to_html_set_html_tag_callback (GMIME_FLOWED_TO_HTML (flowed), custom_blockquote_callback,
+	g_mime_flowed_to_html_set_output_html_fragment (flowed, TRUE);
+	g_mime_flowed_to_html_set_html_tag_callback (flowed, custom_blockquote_callback,
 						     &flowed_depth, NULL);
 
 	for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
-		assert_conversion (plain, cases[i].input, cases[i].plain);
+		assert_conversion (GMIME_TEXT_CONVERTER (plain), cases[i].input, cases[i].plain);
 		g_assert_cmpuint (plain_depth, ==, 0);
-		assert_conversion (flowed, cases[i].input, cases[i].flowed);
+		assert_conversion (GMIME_TEXT_CONVERTER (flowed), cases[i].input, cases[i].flowed);
 		g_assert_cmpuint (flowed_depth, ==, 0);
 	}
 
@@ -829,7 +832,7 @@ static void
 test_output_configuration (void)
 {
 	for (guint flowed = 0; flowed < 2; flowed++) {
-		GMimeTextConverter *converter = flowed ? g_mime_flowed_to_html_new () : g_mime_text_to_html_new ();
+		GMimeTextConverter *converter = flowed ? GMIME_TEXT_CONVERTER (g_mime_flowed_to_html_new ()) : GMIME_TEXT_CONVERTER (g_mime_text_to_html_new ());
 		GMimeFlowedToHtml *flow = flowed ? GMIME_FLOWED_TO_HTML (converter) : NULL;
 		GMimeTextToHtml *plain = flowed ? NULL : GMIME_TEXT_TO_HTML (converter);
 		GMimeHeaderFooterFormat header_format, footer_format;
@@ -929,63 +932,64 @@ test_flowed_callback_errors (void)
 		{ "www.example.com", "<p><a href=\"http://www.example.com\">www.example.com</a></p>\n", 3 },
 		{ "\n", "<br/>\n", 1 }
 	};
-	GMimeTextConverter *converter = g_mime_flowed_to_html_new ();
+	GMimeFlowedToHtml *converter = g_mime_flowed_to_html_new ();
 	FailingCallback state = { 0 };
 	GError *error = NULL;
 
-	g_mime_flowed_to_html_set_output_html_fragment (GMIME_FLOWED_TO_HTML (converter), TRUE);
-	g_mime_flowed_to_html_set_html_tag_callback (GMIME_FLOWED_TO_HTML (converter), failing_callback, &state, NULL);
+	g_mime_flowed_to_html_set_output_html_fragment (converter, TRUE);
+	g_mime_flowed_to_html_set_html_tag_callback (converter, failing_callback, &state, NULL);
 	for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
 		for (guint omit = 0; omit < 2; omit++) {
 			state.calls = 0;
 			state.fail_at = cases[i].fail_at;
 			state.omit_error = omit;
-			g_assert_null (g_mime_text_converter_convert_to_string (converter, cases[i].input, -1, &error));
+			g_assert_null (g_mime_text_converter_convert_to_string (GMIME_TEXT_CONVERTER (converter), cases[i].input, -1, &error));
 			g_assert_error (error, GMIME_ERROR, (omit ? GMIME_ERROR_GENERAL : EACCES));
 			g_clear_error (&error);
 			g_assert_cmpuint (state.calls, ==, cases[i].fail_at);
 			state.fail_at = 0;
-			assert_conversion (converter, cases[i].input, cases[i].expected);
+			assert_conversion (GMIME_TEXT_CONVERTER (converter), cases[i].input, cases[i].expected);
 		}
 	}
-	g_mime_flowed_to_html_set_html_tag_callback (GMIME_FLOWED_TO_HTML (converter), NULL, NULL, NULL);
-	assert_conversion (converter, "> restored", "<blockquote><p>restored</p>\n</blockquote>");
+	g_mime_flowed_to_html_set_html_tag_callback (converter, NULL, NULL, NULL);
+	assert_conversion (GMIME_TEXT_CONVERTER (converter), "> restored", "<blockquote><p>restored</p>\n</blockquote>");
 	g_object_unref (converter);
 }
 
 static void
 test_callbacks_errors (void)
 {
-	GMimeTextConverter *converter = g_mime_text_to_html_new ();
+	GMimeTextToHtml *converter = g_mime_text_to_html_new ();
+	GMimeTextConverter *base = GMIME_TEXT_CONVERTER (converter);
 	CallbackState state = { 0 };
 	GError *error = NULL;
 	OutputTestStream *reader = g_object_new (output_test_stream_get_type (), NULL);
 	OutputTestStream *writer = g_object_new (output_test_stream_get_type (), NULL);
 
-	g_mime_text_to_html_set_output_html_fragment (GMIME_TEXT_TO_HTML (converter), TRUE);
-	g_mime_text_to_html_set_html_tag_callback (GMIME_TEXT_TO_HTML (converter), callback, &state, callback_destroy);
-	assert_conversion (converter, "> hidden\n>> nested\nwww.example.com",
+	g_mime_text_to_html_set_output_html_fragment (converter, TRUE);
+	g_mime_text_to_html_set_html_tag_callback (converter, callback, &state, callback_destroy);
+	assert_conversion (base, "> hidden\n>> nested\nwww.example.com",
 			   "<a href=\"http://www.example.com\">www.example.com</a><br/>");
 	g_assert_cmpuint (state.ends, ==, 2);
 	state.fail = TRUE;
-	g_assert_null (g_mime_text_converter_convert_to_string (converter, "x", -1, &error));
+	g_assert_null (g_mime_text_converter_convert_to_string (base, "x", -1, &error));
 	g_assert_error (error, GMIME_ERROR, EACCES);
 	g_clear_error (&error);
 	state.fail = FALSE;
-	assert_conversion (converter, "x", "x<br/>");
-	g_mime_text_to_html_set_html_tag_callback (GMIME_TEXT_TO_HTML (converter), NULL, NULL, NULL);
+	assert_conversion (base, "x", "x<br/>");
+	g_mime_text_to_html_set_html_tag_callback (converter, NULL, NULL, NULL);
 	g_assert_cmpuint (state.destroyed, ==, 1);
 	reader->text = "x";
 	reader->length = 1;
 	reader->fail_read = TRUE;
 	g_assert_false (
-		g_mime_text_converter_convert (converter, GMIME_STREAM (reader), GMIME_STREAM (writer), &error));
+		g_mime_text_converter_convert (base, GMIME_STREAM (reader), GMIME_STREAM (writer), &error));
 	g_assert_error (error, GMIME_ERROR, EIO);
 	g_clear_error (&error);
 	reader->fail_read = FALSE;
 	writer->fail_write = TRUE;
 	g_assert_false (
-		g_mime_text_converter_convert (converter, GMIME_STREAM (reader), GMIME_STREAM (writer), &error));
+		g_mime_text_converter_convert (base, GMIME_STREAM (reader), GMIME_STREAM (writer), &error));
 	g_assert_error (error, GMIME_ERROR, ENOSPC);
 	g_clear_error (&error);
 	g_assert_cmpuint (reader->closes, ==, 0);

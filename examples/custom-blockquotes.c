@@ -61,7 +61,7 @@ main (void)
 			   "> Back to the first level\n"
 			   "Outside the quotation\n"
 			   ">> Nested again at the end";
-	GMimeTextConverter *converter;
+	GMimeTextToHtml *converter;
 	GError *error = NULL;
 	int status = EXIT_SUCCESS;
 	guint depth = 0;
@@ -70,11 +70,11 @@ main (void)
 	g_mime_init ();
 
 	converter = g_mime_text_to_html_new ();
-	g_mime_text_to_html_set_output_html_fragment (GMIME_TEXT_TO_HTML (converter), TRUE);
-	g_mime_text_to_html_set_html_tag_callback (GMIME_TEXT_TO_HTML (converter), write_custom_blockquote, &depth,
+	g_mime_text_to_html_set_output_html_fragment (converter, TRUE);
+	g_mime_text_to_html_set_html_tag_callback (converter, write_custom_blockquote, &depth,
 						   NULL);
 
-	html = g_mime_text_converter_convert_to_string (converter, text, -1, &error);
+	html = g_mime_text_converter_convert_to_string (GMIME_TEXT_CONVERTER (converter), text, -1, &error);
 
 	if (!html) {
 		g_printerr ("Conversion failed: %s\n", error->message);

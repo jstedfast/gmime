@@ -940,6 +940,10 @@ flowed text. These are `GMimeTextConverter` objects, not `GMimeFilter`
 subclasses: call `g_mime_text_converter_convert()` with input/output streams
 or `g_mime_text_converter_convert_to_string()` for UTF-8 text.
 
+Text converter and previewer constructors return their concrete types. Use
+the result directly for subtype-specific settings and `GMIME_TEXT_CONVERTER()`
+or `GMIME_TEXT_PREVIEWER()` when passing it to a base-class API.
+
 The converters generate a document wrapper by default; enable
 `output_html_fragment` when embedding the result. Plain text produces line
 breaks, while flowed text is reassembled into paragraphs. Both recognize

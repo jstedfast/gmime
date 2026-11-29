@@ -34,7 +34,7 @@ G_BEGIN_DECLS
  **/
 G_DECLARE_FINAL_TYPE (GMimeHtmlToText, g_mime_html_to_text, GMIME, HTML_TO_TEXT, GMimeTextConverter)
 
-GMimeTextConverter *g_mime_html_to_text_new (void);
+GMimeHtmlToText *g_mime_html_to_text_new (void);
 
 gboolean g_mime_html_to_text_get_output_link_urls (GMimeHtmlToText *converter);
 void g_mime_html_to_text_set_output_link_urls (GMimeHtmlToText *converter, gboolean value);

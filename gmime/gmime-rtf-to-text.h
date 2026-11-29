@@ -46,7 +46,7 @@ G_DECLARE_FINAL_TYPE (GMimeRtfToText, g_mime_rtf_to_text, GMIME, RTF_TO_TEXT, GM
 typedef gboolean (*GMimeRtfToTextAttachmentPlaceholderCallback) (guint index, GMimeStream *output,
 								gpointer user_data, GError **error);
 
-GMimeTextConverter *g_mime_rtf_to_text_new (void);
+GMimeRtfToText *g_mime_rtf_to_text_new (void);
 guint g_mime_rtf_to_text_get_max_group_depth (GMimeRtfToText *converter);
 void g_mime_rtf_to_text_set_max_group_depth (GMimeRtfToText *converter, guint maximum);
 guint g_mime_rtf_to_text_get_max_font_table_entries (GMimeRtfToText *converter);

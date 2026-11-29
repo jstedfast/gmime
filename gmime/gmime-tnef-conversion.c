@@ -1365,14 +1365,14 @@ count_slots (GMimeStream *rtf, GMimeRtfToHtml *html, int *count, GError **error)
 
 static gboolean
 prepare_slots (Conversion *ctx, GMimeEntity **entities, gboolean *is_inline, GArray *slots,
-	       GMimeTextConverter *plain, GMimeTextConverter *html, GError **error)
+	       GMimeRtfToText *plain, GMimeRtfToHtml *html, GError **error)
 {
 	GHashTable *ids = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 	guint i, n = g_mime_tnef_message_get_attachment_count (ctx->tnef);
 	gboolean ok = FALSE, any_text = FALSE, any_image = FALSE;
 	int hc = 0, tc;
 
-	if (!count_slots (ctx->rtf, GMIME_RTF_TO_HTML (html), &hc, error))
+	if (!count_slots (ctx->rtf, html, &hc, error))
 		goto done;
 
 	for (i = 0; i < n; i++) {
@@ -1480,17 +1480,17 @@ prepare_slots (Conversion *ctx, GMimeEntity **entities, gboolean *is_inline, GAr
 	tc = hc;
 
 	if (any_text && hc == -1) {
-		g_mime_rtf_to_html_set_extract_encapsulated_html (GMIME_RTF_TO_HTML (html), FALSE);
+		g_mime_rtf_to_html_set_extract_encapsulated_html (html, FALSE);
 
-		if (!count_slots (ctx->rtf, GMIME_RTF_TO_HTML (html), &tc, error))
+		if (!count_slots (ctx->rtf, html, &tc, error))
 			goto done;
 
-		g_mime_rtf_to_html_set_extract_encapsulated_html (GMIME_RTF_TO_HTML (html), TRUE);
+		g_mime_rtf_to_html_set_extract_encapsulated_html (html, TRUE);
 	}
 
 	if (any_text) {
 		if (tc >= 0 && (guint) tc == slots->len) {
-			g_mime_rtf_to_text_set_attachment_placeholder_callback (GMIME_RTF_TO_TEXT (plain), write_text_slot, slots, NULL);
+			g_mime_rtf_to_text_set_attachment_placeholder_callback (plain, write_text_slot, slots, NULL);
 		} else {
 			GString *footer = g_string_new (NULL);
 
@@ -1502,13 +1502,13 @@ prepare_slots (Conversion *ctx, GMimeEntity **entities, gboolean *is_inline, GAr
 			}
 
 			g_string_append_c (footer, '\n');
-			g_mime_text_converter_set_footer (plain, footer->str);
+			g_mime_text_converter_set_footer (GMIME_TEXT_CONVERTER (plain), footer->str);
 			g_string_free (footer, TRUE);
 		}
 	}
 
 	if (hc >= 0 && (guint) hc == slots->len) {
-		g_mime_rtf_to_html_set_attachment_placeholder_callback (GMIME_RTF_TO_HTML (html), write_html_slot, slots, NULL);
+		g_mime_rtf_to_html_set_attachment_placeholder_callback (html, write_html_slot, slots, NULL);
 	} else if (hc >= 0) {
 		GMimeStream *stream = g_mime_stream_mem_new ();
 		GMimeHtmlWriter *writer = g_mime_html_writer_new (stream);
@@ -1528,8 +1528,8 @@ prepare_slots (Conversion *ctx, GMimeEntity **entities, gboolean *is_inline, GAr
 		if (!*error && g_mime_html_writer_finish (writer, error) && bytes->len) {
 			char *footer = g_strndup ((const char *) bytes->data, bytes->len);
 
-			g_mime_rtf_to_html_set_footer_format (GMIME_RTF_TO_HTML (html), GMIME_HEADER_FOOTER_FORMAT_HTML);
-			g_mime_text_converter_set_footer (html, footer);
+			g_mime_rtf_to_html_set_footer_format (html, GMIME_HEADER_FOOTER_FORMAT_HTML);
+			g_mime_text_converter_set_footer (GMIME_TEXT_CONVERTER (html), footer);
 			g_free (footer);
 		}
 
@@ -1915,14 +1915,15 @@ convert_properties (Conversion *ctx, GError **error)
 	}
 
 	if (use_rtf (ctx)) {
-		GMimeTextConverter *plain = g_mime_rtf_to_text_new (), *html = g_mime_rtf_to_html_new ();
+		GMimeRtfToText *plain = g_mime_rtf_to_text_new ();
+		GMimeRtfToHtml *html = g_mime_rtf_to_html_new ();
 		GArray *slots = g_array_new (FALSE, FALSE, sizeof (Placeholder));
 
 		if (prepare_slots (ctx, entities, is_inline, slots, plain, html, error)) {
-			parts[0] = render (ctx, plain, "plain", error);
+			parts[0] = render (ctx, GMIME_TEXT_CONVERTER (plain), "plain", error);
 
 			if (parts[0])
-				parts[1] = render (ctx, html, "html", error);
+				parts[1] = render (ctx, GMIME_TEXT_CONVERTER (html), "html", error);
 		}
 
 		g_object_unref (plain);

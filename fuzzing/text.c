@@ -128,9 +128,9 @@ static void
 check_flowed (GByteArray *flowed, const guint8 *text, gsize length)
 {
 	GString *expected = g_string_new (NULL);
-	GMimeTextConverter *decoder = g_mime_flowed_to_text_new ();
-	g_mime_flowed_to_text_set_delete_space (GMIME_FLOWED_TO_TEXT (decoder), TRUE);
-	GByteArray *plain = convert (decoder, flowed->data, flowed->len, 31);
+	GMimeFlowedToText *decoder = g_mime_flowed_to_text_new ();
+	g_mime_flowed_to_text_set_delete_space (decoder, TRUE);
+	GByteArray *plain = convert (GMIME_TEXT_CONVERTER (decoder), flowed->data, flowed->len, 31);
 
 	for (gsize start = 0; start < length; ) {
 		gsize end = start, depth = 0, pos = start;
@@ -168,8 +168,8 @@ fuzz_text_converters (const guint8 *data, gsize length)
 	for (gsize index = 0; index < length; index++)
 		if (!text[index])
 			text[index] = ' ';
-	GMimeTextConverter *converters[] = { g_mime_text_to_text_new (), g_mime_text_to_flowed_new (),
-		g_mime_flowed_to_text_new (), g_mime_text_to_html_new (), g_mime_flowed_to_html_new () };
+	GMimeTextConverter *converters[] = { GMIME_TEXT_CONVERTER (g_mime_text_to_text_new ()), GMIME_TEXT_CONVERTER (g_mime_text_to_flowed_new ()),
+		GMIME_TEXT_CONVERTER (g_mime_flowed_to_text_new ()), GMIME_TEXT_CONVERTER (g_mime_text_to_html_new ()), GMIME_TEXT_CONVERTER (g_mime_flowed_to_html_new ()) };
 
 	g_mime_flowed_to_text_set_delete_space (GMIME_FLOWED_TO_TEXT (converters[2]), selector & 1);
 	g_mime_flowed_to_html_set_delete_space (GMIME_FLOWED_TO_HTML (converters[4]), selector & 1);
@@ -204,15 +204,16 @@ void
 fuzz_rtf_converters (const guint8 *data, gsize length)
 {
 	guint selector = fuzz_selector (data, length);
-	GMimeTextConverter *plain = g_mime_rtf_to_text_new (), *html = g_mime_rtf_to_html_new ();
+	GMimeRtfToText *plain = g_mime_rtf_to_text_new ();
+	GMimeRtfToHtml *html = g_mime_rtf_to_html_new ();
 	guint depth = 1 + (selector % 128);
 
-	g_mime_rtf_to_text_set_max_group_depth (GMIME_RTF_TO_TEXT (plain), depth);
-	g_mime_rtf_to_html_set_max_group_depth (GMIME_RTF_TO_HTML (html), depth);
-	g_mime_rtf_to_html_set_extract_encapsulated_html (GMIME_RTF_TO_HTML (html), selector & 1);
-	g_mime_rtf_to_html_set_output_html_fragment (GMIME_RTF_TO_HTML (html), (selector & 2) != 0);
-	g_byte_array_unref (check_converter (plain, data, length, selector));
-	g_byte_array_unref (check_converter (g_object_ref (html), data, length, selector));
+	g_mime_rtf_to_text_set_max_group_depth (plain, depth);
+	g_mime_rtf_to_html_set_max_group_depth (html, depth);
+	g_mime_rtf_to_html_set_extract_encapsulated_html (html, selector & 1);
+	g_mime_rtf_to_html_set_output_html_fragment (html, (selector & 2) != 0);
+	g_byte_array_unref (check_converter (GMIME_TEXT_CONVERTER (plain), data, length, selector));
+	g_byte_array_unref (check_converter (g_object_ref (GMIME_TEXT_CONVERTER (html)), data, length, selector));
 
 	GError *error = NULL;
 	gsize size;
@@ -221,12 +222,12 @@ fuzz_rtf_converters (const guint8 *data, gsize length)
 	g_assert_no_error (error);
 	GMimeStream *input = fuzz_stream_new ((const guint8 *) utf8, size, 4096);
 	int expected, count = 0;
-	g_assert_true (_g_mime_rtf_to_html_count_object_placeholders (GMIME_RTF_TO_HTML (html), input, &expected, &error));
+	g_assert_true (_g_mime_rtf_to_html_count_object_placeholders (html, input, &expected, &error));
 	g_assert_no_error (error);
 	g_object_unref (input);
 	g_free (utf8);
-	g_mime_rtf_to_html_set_attachment_placeholder_callback (GMIME_RTF_TO_HTML (html), count_html_placeholder, &count, NULL);
-	g_byte_array_unref (convert (html, data, length, 1 + selector % 31));
+	g_mime_rtf_to_html_set_attachment_placeholder_callback (html, count_html_placeholder, &count, NULL);
+	g_byte_array_unref (convert (GMIME_TEXT_CONVERTER (html), data, length, 1 + selector % 31));
 	/* Preflight returns -1 for encapsulated HTML, which bypasses placeholders. */
 	g_assert_cmpint (count, ==, MAX (expected, 0));
 	g_object_unref (html);
@@ -358,8 +359,8 @@ fuzz_html_tokenizer (const guint8 *data, gsize length)
 	guint selector = fuzz_selector (data, length);
 	GMimeStream *streams[] = { fuzz_stream_new (data, length, 4096), fuzz_stream_new (data, length, 1 + selector % 31) };
 	GString *whole = html_trace (streams[0], length, selector), *split = html_trace (streams[1], length, selector);
-	GMimeTextConverter *converter = g_mime_html_to_html_new ();
-	GMimeTextPreviewer *previewer = g_mime_html_text_previewer_new ();
+	GMimeHtmlToHtml *converter = g_mime_html_to_html_new ();
+	GMimeTextPreviewer *previewer = GMIME_TEXT_PREVIEWER (g_mime_html_text_previewer_new ());
 	char *preview[2];
 	GError *error = NULL;
 	guint maximum = 1 + selector % 256;
@@ -367,22 +368,22 @@ fuzz_html_tokenizer (const guint8 *data, gsize length)
 	fuzz_equal ((guint8 *) whole->str, whole->len, (guint8 *) split->str, split->len, "HTML token trace");
 	g_string_free (whole, TRUE);
 	g_string_free (split, TRUE);
-	g_mime_html_to_html_set_output_html_fragment (GMIME_HTML_TO_HTML (converter), selector & 1);
-	g_mime_html_to_html_set_no_script_handling (GMIME_HTML_TO_HTML (converter), (selector >> 4) % 3);
-	g_mime_html_to_html_set_filter_comments (GMIME_HTML_TO_HTML (converter), (selector & 64) != 0);
-	g_mime_html_to_html_set_max_element_depth (GMIME_HTML_TO_HTML (converter), (selector & 8) ? 4 : 4096);
-	g_mime_html_to_html_set_formatting_recovery_enabled (GMIME_HTML_TO_HTML (converter), TRUE);
-	GByteArray *recovered = check_converter (g_object_ref (converter), data, length, selector);
+	g_mime_html_to_html_set_output_html_fragment (converter, selector & 1);
+	g_mime_html_to_html_set_no_script_handling (converter, (selector >> 4) % 3);
+	g_mime_html_to_html_set_filter_comments (converter, (selector & 64) != 0);
+	g_mime_html_to_html_set_max_element_depth (converter, (selector & 8) ? 4 : 4096);
+	g_mime_html_to_html_set_formatting_recovery_enabled (converter, TRUE);
+	GByteArray *recovered = check_converter (g_object_ref (GMIME_TEXT_CONVERTER (converter)), data, length, selector);
 	g_byte_array_unref (recovered);
 	/* A formatting fallback can recur on reparse and escape already-literal text.
 	 * Check chunk independence above, and the normalizer's fixed point below. */
-	g_mime_html_to_html_set_formatting_recovery_enabled (GMIME_HTML_TO_HTML (converter), FALSE);
-	GByteArray *rendered = check_converter (g_object_ref (converter), data, length, selector);
+	g_mime_html_to_html_set_formatting_recovery_enabled (converter, FALSE);
+	GByteArray *rendered = check_converter (g_object_ref (GMIME_TEXT_CONVERTER (converter)), data, length, selector);
 	/* The first pass may have encoded over-depth markup as text. Recheck
 	 * the normalized UTF-8 output without imposing that small depth limit. */
-	g_mime_html_to_html_set_max_element_depth (GMIME_HTML_TO_HTML (converter), 1 << 20);
-	g_assert_true (g_mime_text_converter_set_input_charset (converter, "utf-8", &error));
-	GByteArray *again = convert (converter, rendered->data, rendered->len, 4096);
+	g_mime_html_to_html_set_max_element_depth (converter, 1 << 20);
+	g_assert_true (g_mime_text_converter_set_input_charset (GMIME_TEXT_CONVERTER (converter), "utf-8", &error));
+	GByteArray *again = convert (GMIME_TEXT_CONVERTER (converter), rendered->data, rendered->len, 4096);
 	fuzz_equal (again->data, again->len, rendered->data, rendered->len, "HTML conversion fixed point");
 	g_byte_array_unref (rendered);
 	g_byte_array_unref (again);

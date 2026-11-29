@@ -958,7 +958,7 @@ g_mime_enriched_to_html_init (GMimeEnrichedToHtml *self)
  *
  * Returns: (transfer full): a new #GMimeEnrichedToHtml.
  **/
-GMimeTextConverter *
+GMimeEnrichedToHtml *
 g_mime_enriched_to_html_new (void)
 {
 	return g_object_new (GMIME_TYPE_ENRICHED_TO_HTML, NULL);

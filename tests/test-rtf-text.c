@@ -58,8 +58,8 @@ test_corpus (gconstpointer data)
 	char *rtf_path = g_strconcat (base, ".rtf", NULL);
 	char *text_path = g_strconcat (base, ".txt", NULL);
 	char *html_path = g_strconcat (base, ".html", NULL);
-	GMimeTextConverter *text = g_mime_rtf_to_text_new ();
-	GMimeTextConverter *html = g_mime_rtf_to_html_new ();
+	GMimeTextConverter *text = GMIME_TEXT_CONVERTER (g_mime_rtf_to_text_new ());
+	GMimeTextConverter *html = GMIME_TEXT_CONVERTER (g_mime_rtf_to_html_new ());
 	GError *error = NULL;
 	char *rtf;
 	gsize length;
@@ -91,17 +91,17 @@ test_render (void)
 	const char input[] = "{\\rtf1\\ansi\\ansicpg1252 \x93Hi\x94\\par "
 			     "{\\*\\unknown skip}{\\v hidden\\objattph}\\uc1\\u945?\\cell "
 			     "\\objattph\\cell\\row}";
-	GMimeTextConverter *c = g_mime_rtf_to_text_new ();
+	GMimeRtfToText *c = g_mime_rtf_to_text_new ();
 	GMimeStream *source = g_mime_stream_mem_new_with_buffer (input, sizeof input - 1);
 	GMimeStream *dest = g_mime_stream_mem_new ();
 	GByteArray *b = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (dest));
 	GError *error = NULL;
 	const char expected[] = "[\xe2\x80\x9cHi\xe2\x80\x9d\n\xce\xb1\t#\n]";
 
-	g_mime_text_converter_set_header (c, "[");
-	g_mime_text_converter_set_footer (c, "]");
-	g_mime_rtf_to_text_set_attachment_placeholder_callback (GMIME_RTF_TO_TEXT (c), placeholder, NULL, NULL);
-	g_assert_true (g_mime_text_converter_convert (c, source, dest, &error));
+	g_mime_text_converter_set_header (GMIME_TEXT_CONVERTER (c), "[");
+	g_mime_text_converter_set_footer (GMIME_TEXT_CONVERTER (c), "]");
+	g_mime_rtf_to_text_set_attachment_placeholder_callback (c, placeholder, NULL, NULL);
+	g_assert_true (g_mime_text_converter_convert (GMIME_TEXT_CONVERTER (c), source, dest, &error));
 	g_assert_no_error (error);
 	g_assert_cmpmem (b->data, b->len, expected, sizeof expected - 1);
 	g_object_unref (dest);
@@ -113,7 +113,8 @@ static void
 test_unicode_nul (void)
 {
 	const char input[] = "{\\rtf1 a\\u0?b}";
-	GMimeTextConverter *plain = g_mime_rtf_to_text_new (), *html = g_mime_rtf_to_html_new ();
+	GMimeTextConverter *plain = GMIME_TEXT_CONVERTER (g_mime_rtf_to_text_new ());
+	GMimeTextConverter *html = GMIME_TEXT_CONVERTER (g_mime_rtf_to_html_new ());
 	GMimeStream *source = g_mime_stream_mem_new_with_buffer (input, sizeof input - 1);
 	GMimeStream *dest = g_mime_stream_mem_new ();
 	GByteArray *bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (dest));
@@ -148,7 +149,7 @@ test_logger_parity (gconstpointer data)
 {
 	static const char input[] = "{\\rtf1 \\'zz\\'zz\\'zz\\'zz\\'zz\\f9 x}";
 	const gboolean html = GPOINTER_TO_INT (data);
-	GMimeTextConverter *converter = html ? g_mime_rtf_to_html_new () : g_mime_rtf_to_text_new ();
+	GMimeTextConverter *converter = html ? GMIME_TEXT_CONVERTER (g_mime_rtf_to_html_new ()) : GMIME_TEXT_CONVERTER (g_mime_rtf_to_text_new ());
 	GMimeRtfComplianceOptions *options;
 	GArray *log = g_array_new (FALSE, FALSE, sizeof (GMimeRtfComplianceIssue));
 	GError *error = NULL;
@@ -191,8 +192,8 @@ test_logger_parity (gconstpointer data)
 static void
 test_budget (void)
 {
-	GMimeTextConverter *c = g_mime_rtf_to_text_new ();
-	GMimeRtfToText *converter = GMIME_RTF_TO_TEXT (c);
+	GMimeRtfToText *converter = g_mime_rtf_to_text_new ();
+	GMimeTextConverter *c = GMIME_TEXT_CONVERTER (converter);
 	GArray *log = g_array_new (FALSE, FALSE, sizeof (GMimeRtfComplianceIssue));
 	GError *error = NULL;
 

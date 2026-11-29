@@ -176,9 +176,9 @@ test_conversion (void)
 		      { "caf\xc3\xa9 \xf0\x9f\x98\x80\n", "caf\xc3\xa9 \xf0\x9f\x98\x80\n",
 			"caf\xc3\xa9 \xf0\x9f\x98\x80\n" } };
 
-	GMimeTextConverter *copy = g_mime_text_to_text_new ();
-	GMimeTextConverter *flow = g_mime_text_to_flowed_new ();
-	GMimeTextConverter *unflow = g_mime_flowed_to_text_new ();
+	GMimeTextConverter *copy = GMIME_TEXT_CONVERTER (g_mime_text_to_text_new ());
+	GMimeTextConverter *flow = GMIME_TEXT_CONVERTER (g_mime_text_to_flowed_new ());
+	GMimeTextConverter *unflow = GMIME_TEXT_CONVERTER (g_mime_flowed_to_text_new ());
 	GError *error = NULL;
 	const char bounded[] = { 'a', 'b', 'c' };
 	char *result;
@@ -216,22 +216,23 @@ test_conversion (void)
 static void
 test_unflow (void)
 {
-	GMimeTextConverter *converter = g_mime_flowed_to_text_new ();
+	GMimeFlowedToText *converter = g_mime_flowed_to_text_new ();
+	GMimeTextConverter *base = GMIME_TEXT_CONVERTER (converter);
 
-	check_conversion (converter, "one \r\ntwo \r\nthree", "one two three\n");
-	check_conversion (converter, "> one \n>> two\n", "> one \n>> two\n");
-	check_conversion (converter, " one\n From here\n >not quoted\n", "one\nFrom here\n>not quoted\n");
-	check_conversion (converter, "last ", "last ");
+	check_conversion (base, "one \r\ntwo \r\nthree", "one two three\n");
+	check_conversion (base, "> one \n>> two\n", "> one \n>> two\n");
+	check_conversion (base, " one\n From here\n >not quoted\n", "one\nFrom here\n>not quoted\n");
+	check_conversion (base, "last ", "last ");
 
-	g_mime_flowed_to_text_set_delete_space (GMIME_FLOWED_TO_TEXT (converter), TRUE);
-	check_conversion (converter, "one \r\ntwo", "onetwo\n");
-	check_conversion (converter, "one  \ntwo", "one two\n");
-	check_conversion (converter, "> one \n>> two\n", "> one\n>> two\n");
-	check_conversion (converter, "last ", "last");
-	check_conversion (converter, ">  ", "");
-	check_conversion (converter, " \n", "\n");
+	g_mime_flowed_to_text_set_delete_space (converter, TRUE);
+	check_conversion (base, "one \r\ntwo", "onetwo\n");
+	check_conversion (base, "one  \ntwo", "one two\n");
+	check_conversion (base, "> one \n>> two\n", "> one\n>> two\n");
+	check_conversion (base, "last ", "last");
+	check_conversion (base, ">  ", "");
+	check_conversion (base, " \n", "\n");
 	/* MimeKit issue 1130: delsp across a paragraph, then a soft line at EOF. */
-	check_conversion (converter, "We had access, but now there is \r\n"
+	check_conversion (base, "We had access, but now there is \r\n"
 			  "a message at the bottom of the \r\nrecord\r\n\r\nURL:\r\nhttps://example.com/ ",
 			  "We had access, but now there isa message at the bottom of therecord\n\nURL:\nhttps://example.com/");
 	g_object_unref (converter);
@@ -241,15 +242,15 @@ static void
 test_wrapping (void)
 {
 	static const guint depths[] = { 0, 2, 38, 70, 75, 76, 77, 90, 200, 996, 997, 2000, 5000 };
-	GMimeTextConverter *flow = g_mime_text_to_flowed_new ();
-	GMimeTextConverter *unflow = g_mime_flowed_to_text_new ();
+	GMimeTextConverter *flow = GMIME_TEXT_CONVERTER (g_mime_text_to_flowed_new ());
+	GMimeFlowedToText *unflow = g_mime_flowed_to_text_new ();
 	GString *input = g_string_new (NULL);
 	GString *expected = g_string_new (NULL);
 	GError *error = NULL;
 	guint i, j;
 	char *flowed, *plain;
 
-	g_mime_flowed_to_text_set_delete_space (GMIME_FLOWED_TO_TEXT (unflow), TRUE);
+	g_mime_flowed_to_text_set_delete_space (unflow, TRUE);
 	for (i = 0; i < 75; i++)
 		g_string_append_c (input, 'a');
 
@@ -257,7 +258,7 @@ test_wrapping (void)
 	g_string_append (input, " >not quoted\n");
 	g_string_append (expected, "  \n >not quoted\n");
 	check_conversion (flow, input->str, expected->str);
-	check_conversion (unflow, expected->str, input->str);
+	check_conversion (GMIME_TEXT_CONVERTER (unflow), expected->str, input->str);
 
 	g_string_truncate (input, 0);
 	g_string_truncate (expected, 0);
@@ -270,7 +271,7 @@ test_wrapping (void)
 	g_string_append_len (expected, input->str, 997);
 	g_string_append (expected, " \nxxxxxx\n");
 	check_conversion (flow, input->str, expected->str);
-	check_conversion (unflow, expected->str, input->str);
+	check_conversion (GMIME_TEXT_CONVERTER (unflow), expected->str, input->str);
 
 	for (i = 0; i < G_N_ELEMENTS (depths); i++) {
 		char **lines;
@@ -294,7 +295,7 @@ test_wrapping (void)
 		for (j = 0; lines[j]; j++)
 			g_assert_cmpuint (strlen (lines[j]), <=, limit);
 
-		plain = g_mime_text_converter_convert_to_string (unflow, flowed, -1, &error);
+		plain = g_mime_text_converter_convert_to_string (GMIME_TEXT_CONVERTER (unflow), flowed, -1, &error);
 		g_assert_no_error (error);
 		g_assert_cmpstr (plain, ==, input->str);
 		g_free (plain);
@@ -315,7 +316,7 @@ test_wrapping (void)
 	g_string_append_c (input, '\n');
 	g_string_append_c (expected, '\n');
 	check_conversion (flow, input->str, expected->str);
-	check_conversion (unflow, expected->str, input->str);
+	check_conversion (GMIME_TEXT_CONVERTER (unflow), expected->str, input->str);
 
 	g_string_free (input, TRUE);
 	g_string_free (expected, TRUE);
@@ -336,8 +337,8 @@ test_invalid_text (void)
 		      { "a\xf4\x90\x80\x80", 5, G_CONVERT_ERROR_ILLEGAL_SEQUENCE },
 		      { "a\xf0\x9f", 3, G_CONVERT_ERROR_PARTIAL_INPUT } };
 
-	GMimeTextConverter *converters[] = { g_mime_text_to_text_new (), g_mime_text_to_flowed_new (),
-					     g_mime_flowed_to_text_new () };
+	GMimeTextConverter *converters[] = { GMIME_TEXT_CONVERTER (g_mime_text_to_text_new ()), GMIME_TEXT_CONVERTER (g_mime_text_to_flowed_new ()),
+					     GMIME_TEXT_CONVERTER (g_mime_flowed_to_text_new ()) };
 	GError *error = NULL;
 	guint i, j;
 
@@ -369,8 +370,8 @@ test_invalid_text (void)
 static void
 check_io_failures (gboolean wrapped)
 {
-	GMimeTextConverter *converters[] = { g_mime_text_to_text_new (), g_mime_text_to_flowed_new (),
-					     g_mime_flowed_to_text_new () };
+	GMimeTextConverter *converters[] = { GMIME_TEXT_CONVERTER (g_mime_text_to_text_new ()), GMIME_TEXT_CONVERTER (g_mime_text_to_flowed_new ()),
+					     GMIME_TEXT_CONVERTER (g_mime_flowed_to_text_new ()) };
 	GError *error = NULL;
 	guint i, mode;
 
@@ -434,7 +435,7 @@ check_io_failures (gboolean wrapped)
 
 	/* Error reporting must not be required for a failed conversion to fail. */
 	{
-		GMimeTextConverter *converter = g_mime_text_to_text_new ();
+		GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (g_mime_text_to_text_new ());
 		char *result = g_mime_text_converter_convert_to_string (converter, "\xc0", 1, NULL);
 
 		g_assert_null (result);
@@ -492,7 +493,7 @@ test_encodings (void)
 			  { "\xff\xfe\0\0a\0\0\0\xe9\0\0\0\n\0\0\0", 16 },
 			  { "\0\0\xfe\xff\0\0\0a\0\0\0\xe9\0\0\0\n", 16 } };
 
-	GMimeTextConverter *converter = g_mime_text_to_text_new ();
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (g_mime_text_to_text_new ());
 	GError *error = NULL;
 	char *result;
 	guint i;
