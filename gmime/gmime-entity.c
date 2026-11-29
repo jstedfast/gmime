@@ -1789,7 +1789,6 @@ g_mime_entity_to_string (GMimeEntity *object, GMimeFormatOptions *options)
 {
 	GMimeStream *stream;
 	GByteArray *array;
-	char *str;
 	
 	g_return_val_if_fail (GMIME_IS_ENTITY (object), NULL);
 	
@@ -1801,10 +1800,8 @@ g_mime_entity_to_string (GMimeEntity *object, GMimeFormatOptions *options)
 	
 	g_object_unref (stream);
 	g_byte_array_append (array, (unsigned char *) "", 1);
-	str = (char *) array->data;
-	g_byte_array_free (array, FALSE);
-	
-	return str;
+
+	return (char *) g_byte_array_free (array, FALSE);
 }
 
 

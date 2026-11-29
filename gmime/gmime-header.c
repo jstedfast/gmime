@@ -3984,7 +3984,6 @@ g_mime_header_list_to_string (GMimeHeaderList *headers, GMimeFormatOptions *opti
 {
 	GMimeStream *stream;
 	GByteArray *array;
-	char *str;
 	
 	g_return_val_if_fail (GMIME_IS_HEADER_LIST (headers), NULL);
 	
@@ -4004,8 +4003,6 @@ g_mime_header_list_to_string (GMimeHeaderList *headers, GMimeFormatOptions *opti
 	g_object_unref (stream);
 	
 	g_byte_array_append (array, (unsigned char *) "", 1);
-	str = (char *) array->data;
-	g_byte_array_free (array, FALSE);
-	
-	return str;
+
+	return (char *) g_byte_array_free (array, FALSE);
 }

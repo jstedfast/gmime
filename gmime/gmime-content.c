@@ -168,15 +168,8 @@ g_mime_content_set_stream (GMimeContent *content, GMimeStream *stream)
 	g_return_if_fail (GMIME_IS_CONTENT (content));
 	g_return_if_fail (GMIME_IS_STREAM (stream));
 	
-	if (stream)
-		g_object_ref (stream);
-	
 	priv = _g_mime_content_get_private (content);
-
-	if (priv->stream)
-		g_object_unref (priv->stream);
-	
-	priv->stream = stream;
+	g_set_object (&priv->stream, stream);
 	priv->has_newline_format = FALSE;
 }
 

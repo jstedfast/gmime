@@ -1003,7 +1003,6 @@ message_get_headers (GMimeEntity *object, GMimeFormatOptions *options)
 {
 	GMimeStream *stream;
 	GByteArray *ba;
-	char *str;
 	
 	ba = g_byte_array_new ();
 	stream = g_mime_stream_mem_new ();
@@ -1020,10 +1019,8 @@ message_get_headers (GMimeEntity *object, GMimeFormatOptions *options)
 
 	g_object_unref (stream);
 	g_byte_array_append (ba, (unsigned char *) "", 1);
-	str = (char *) ba->data;
-	g_byte_array_free (ba, FALSE);
-	
-	return str;
+
+	return (char *) g_byte_array_free (ba, FALSE);
 }
 
 static ssize_t

@@ -982,9 +982,7 @@ _g_mime_tnef_calendar_export (GMimeTnefMessage *message, const char *fallback_ch
 		loss (CAL_INVALID, "The calendar could not be represented within the output or date range limits.", data);
 		g_string_free (writer.out, TRUE);
 	} else {
-		gsize len = writer.out->len;
-
-		result = g_bytes_new_take (g_string_free (writer.out, FALSE), len);
+		result = g_string_free_to_bytes (writer.out);
 
 		if (method)
 			*method = calendar_method;

@@ -199,15 +199,8 @@ g_mime_message_part_set_message (GMimeMessagePart *part, GMimeMessage *message)
 
 	g_return_if_fail (GMIME_IS_MESSAGE_PART (part));
 	
-	if (message)
-		g_object_ref (message);
-	
 	priv = _g_mime_message_part_get_private (part);
-
-	if (priv->message)
-		g_object_unref (priv->message);
-	
-	priv->message = message;
+	g_set_object (&priv->message, message);
 }
 
 
