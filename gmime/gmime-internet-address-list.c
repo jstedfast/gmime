@@ -308,8 +308,6 @@ void
 g_mime_internet_address_list_insert (GMimeInternetAddressList *list, int index, GMimeInternetAddress *ia)
 {
 	GMimeInternetAddressPrivate *priv;
-	char *dest, *src;
-	size_t n;
 
 	g_return_if_fail (GMIME_IS_INTERNET_ADDRESS_LIST (list));
 	g_return_if_fail (GMIME_IS_INTERNET_ADDRESS (ia));
@@ -319,21 +317,7 @@ g_mime_internet_address_list_insert (GMimeInternetAddressList *list, int index, 
 	priv = _g_mime_internet_address_get_private (ia);
 
 	g_mime_event_add (priv->changed, (GMimeEventCallback) address_changed, list);
-	g_object_ref (ia);
-
-	if ((guint) index < list->array->len) {
-		g_ptr_array_set_size (list->array, list->array->len + 1);
-
-		dest = ((char *) list->array->pdata) + (sizeof (void *) * (index + 1));
-		src = ((char *) list->array->pdata) + (sizeof (void *) * index);
-		n = list->array->len - index - 1;
-
-		memmove (dest, src, (sizeof (void *) * n));
-		list->array->pdata[index] = ia;
-	} else {
-		/* the easy case */
-		g_ptr_array_add (list->array, ia);
-	}
+	g_ptr_array_insert (list->array, index, g_object_ref (ia));
 
 	g_mime_event_emit (list->changed, NULL);
 }
@@ -389,13 +373,11 @@ g_mime_internet_address_list_remove_at (GMimeInternetAddressList *list, int inde
 	if ((guint) index >= list->array->len)
 		return FALSE;
 
-	ia = list->array->pdata[index];
+	ia = g_ptr_array_steal_index (list->array, index);
 	priv = _g_mime_internet_address_get_private (ia);
 
 	g_mime_event_remove (priv->changed, (GMimeEventCallback) address_changed, list);
 	g_object_unref (ia);
-
-	g_ptr_array_remove_index (list->array, index);
 
 	g_mime_event_emit (list->changed, NULL);
 

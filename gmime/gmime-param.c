@@ -615,17 +615,12 @@ g_mime_param_list_index_of (GMimeParamList *list, const char *name)
 int
 g_mime_param_list_index_of_parameter (GMimeParamList *list, GMimeParam *param)
 {
-	guint i;
+	guint index;
 
 	g_return_val_if_fail (GMIME_IS_PARAM_LIST (list), -1);
 	g_return_val_if_fail (GMIME_IS_PARAM (param), -1);
 
-	for (i = 0; i < list->array->len; i++) {
-		if (list->array->pdata[i] == param)
-			return i;
-	}
-
-	return -1;
+	return g_ptr_array_find (list->array, param, &index) ? (int) index : -1;
 }
 
 /**
@@ -871,9 +866,8 @@ g_mime_param_list_remove_at (GMimeParamList *list, int index)
 	if ((guint) index >= list->array->len)
 		return FALSE;
 	
-	param = list->array->pdata[index];
+	param = g_ptr_array_steal_index (list->array, index);
 	g_mime_event_remove (param->changed, (GMimeEventCallback) param_changed, list);
-	g_ptr_array_remove_index (list->array, index);
 	g_object_unref (param);
 	g_mime_event_emit (list->changed, NULL);
 	

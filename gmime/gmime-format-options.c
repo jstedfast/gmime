@@ -105,7 +105,7 @@ g_mime_format_options_new (void)
 	g_atomic_ref_count_init (&options->ref_count);
 	options->method = GMIME_PARAM_ENCODING_METHOD_RFC2231;
 	options->newline = GMIME_NEWLINE_FORMAT_UNIX;
-	options->hidden = g_ptr_array_new ();
+	options->hidden = g_ptr_array_new_with_free_func (g_free);
 	options->mixed_charsets = FALSE;
 	options->international = FALSE;
 	options->always_quote_param_values = FALSE;
@@ -146,7 +146,7 @@ _g_mime_format_options_clone (GMimeFormatOptions *options, gboolean hidden)
 	clone->hide_unknown_headers = hidden && options->hide_unknown_headers;
 	clone->maxline = options->maxline;
 	
-	clone->hidden = g_ptr_array_new ();
+	clone->hidden = g_ptr_array_new_with_free_func (g_free);
 	
 	if (hidden) {
 		for (i = 0; i < options->hidden->len; i++)
@@ -203,14 +203,10 @@ g_mime_format_options_ref (GMimeFormatOptions *options)
 void
 g_mime_format_options_unref (GMimeFormatOptions *options)
 {
-	guint i;
-	
 	g_return_if_fail (options != NULL);
 	
 	if (g_atomic_ref_count_dec (&options->ref_count)) {
-		for (i = 0; i < options->hidden->len; i++)
-			g_free (options->hidden->pdata[i]);
-		g_ptr_array_free (options->hidden, TRUE);
+		g_ptr_array_unref (options->hidden);
 		
 		g_slice_free (GMimeFormatOptions, options);
 	}
@@ -619,10 +615,8 @@ g_mime_format_options_remove_hidden_header (GMimeFormatOptions *options, const c
 	g_return_if_fail (header != NULL);
 	
 	for (i = options->hidden->len; i > 0; i--) {
-		if (!g_ascii_strcasecmp (options->hidden->pdata[i - 1], header)) {
-			g_free (options->hidden->pdata[i - 1]);
+		if (!g_ascii_strcasecmp (options->hidden->pdata[i - 1], header))
 			g_ptr_array_remove_index (options->hidden, i - 1);
-		}
 	}
 }
 
@@ -636,12 +630,7 @@ g_mime_format_options_remove_hidden_header (GMimeFormatOptions *options, const c
 void
 g_mime_format_options_clear_hidden_headers (GMimeFormatOptions *options)
 {
-	guint i;
-	
 	g_return_if_fail (options != NULL);
-	
-	for (i = 0; i < options->hidden->len; i++)
-		g_free (options->hidden->pdata[i]);
 	
 	g_ptr_array_set_size (options->hidden, 0);
 	options->hide_unknown_headers = FALSE;

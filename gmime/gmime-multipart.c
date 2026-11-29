@@ -661,28 +661,6 @@ g_mime_multipart_add (GMimeMultipart *multipart, GMimeEntity *part)
 
 
 static void
-ptr_array_insert (GPtrArray *array, guint index, gpointer object)
-{
-	unsigned char *dest, *src;
-	guint n;
-	
-	if (index < array->len) {
-		/* need to shift some items */
-		g_ptr_array_set_size (array, array->len + 1);
-		
-		dest = ((unsigned char *) array->pdata) + (sizeof (void *) * (index + 1));
-		src = ((unsigned char *) array->pdata) + (sizeof (void *) * index);
-		n = array->len - index - 1;
-		
-		memmove (dest, src, (sizeof (void *) * n));
-		array->pdata[index] = object;
-	} else {
-		/* the easy case */
-		g_ptr_array_add (array, object);
-	}
-}
-
-static void
 multipart_insert (GMimeMultipart *multipart, int index, GMimeEntity *part)
 {
 	GMimeMultipartPrivate *priv = _g_mime_multipart_get_private (multipart);
@@ -690,10 +668,9 @@ multipart_insert (GMimeMultipart *multipart, int index, GMimeEntity *part)
 	g_clear_pointer (&priv->raw_trailing_boundary, g_bytes_unref);
 
 	if (priv->raw_boundaries)
-		ptr_array_insert (priv->raw_boundaries, index, NULL);
+		g_ptr_array_insert (priv->raw_boundaries, index, NULL);
 
-	ptr_array_insert (priv->children, index, part);
-	g_object_ref (part);
+	g_ptr_array_insert (priv->children, index, g_object_ref (part));
 }
 
 
@@ -754,20 +731,16 @@ static GMimeEntity *
 multipart_remove_at (GMimeMultipart *multipart, int index)
 {
 	GMimeMultipartPrivate *priv = _g_mime_multipart_get_private (multipart);
-	GMimeEntity *part;
 
 	if ((guint) index >= priv->children->len)
 		return NULL;
 	
-	part = priv->children->pdata[index];
 	g_clear_pointer (&priv->raw_trailing_boundary, g_bytes_unref);
 
 	if (priv->raw_boundaries)
 		g_ptr_array_remove_index (priv->raw_boundaries, index);
 	
-	g_ptr_array_remove_index (priv->children, index);
-	
-	return part;
+	return g_ptr_array_steal_index (priv->children, index);
 }
 
 
@@ -863,14 +836,8 @@ static gboolean
 multipart_contains (GMimeMultipart *multipart, GMimeEntity *part)
 {
 	GMimeMultipartPrivate *priv = _g_mime_multipart_get_private (multipart);
-	guint i;
 
-	for (i = 0; i < priv->children->len; i++) {
-		if (part == (GMimeEntity *) priv->children->pdata[i])
-			return TRUE;
-	}
-	
-	return FALSE;
+	return g_ptr_array_find (priv->children, part, NULL);
 }
 
 
@@ -898,14 +865,9 @@ static int
 multipart_index_of (GMimeMultipart *multipart, GMimeEntity *part)
 {
 	GMimeMultipartPrivate *priv = _g_mime_multipart_get_private (multipart);
-	guint i;
+	guint index;
 
-	for (i = 0; i < priv->children->len; i++) {
-		if (part == (GMimeEntity *) priv->children->pdata[i])
-			return i;
-	}
-	
-	return -1;
+	return g_ptr_array_find (priv->children, part, &index) ? (int) index : -1;
 }
 
 

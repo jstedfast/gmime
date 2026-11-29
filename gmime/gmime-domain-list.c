@@ -181,17 +181,12 @@ g_mime_domain_list_insert (GMimeDomainList *list, int index, const char *domain)
 int
 g_mime_domain_list_index_of (GMimeDomainList *list, const char *domain)
 {
-	guint i;
+	guint index;
 
 	g_return_val_if_fail (GMIME_IS_DOMAIN_LIST (list), -1);
 	g_return_val_if_fail (domain != NULL, -1);
 
-	for (i = 0; i < list->array->len; i++) {
-		if (!strcmp (list->array->pdata[i], domain))
-			return i;
-	}
-
-	return -1;
+	return g_ptr_array_find_with_equal_func (list->array, domain, g_str_equal, &index) ? (int) index : -1;
 }
 
 /**

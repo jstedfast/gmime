@@ -2771,17 +2771,12 @@ g_mime_header_list_index_of_id (GMimeHeaderList *headers, GMimeHeaderId id)
 int
 g_mime_header_list_index_of_header (GMimeHeaderList *headers, GMimeHeader *header)
 {
-	guint i;
+	guint index;
 
 	g_return_val_if_fail (GMIME_IS_HEADER_LIST (headers), -1);
 	g_return_val_if_fail (GMIME_IS_HEADER (header), -1);
 
-	for (i = 0; i < headers->array->len; i++) {
-		if (headers->array->pdata[i] == header)
-			return i;
-	}
-
-	return -1;
+	return g_ptr_array_find (headers->array, header, &index) ? (int) index : -1;
 }
 
 
@@ -3167,9 +3162,7 @@ void
 g_mime_header_list_prepend (GMimeHeaderList *headers, const char *name, const char *value, const char *charset)
 {
 	GMimeHeaderListChangedEventArgs args;
-	unsigned char *dest, *src;
 	GMimeHeader *header;
-	guint n;
 	
 	g_return_if_fail (GMIME_IS_HEADER_LIST (headers));
 	g_return_if_fail (name != NULL);
@@ -3180,14 +3173,7 @@ g_mime_header_list_prepend (GMimeHeaderList *headers, const char *name, const ch
 	
 	if (headers->array->len > 0) {
 		args.action = GMIME_HEADER_LIST_CHANGED_ACTION_INSERTED;
-		g_ptr_array_set_size (headers->array, headers->array->len + 1);
-		
-		dest = ((unsigned char *) headers->array->pdata) + sizeof (void *);
-		src = (unsigned char *) headers->array->pdata;
-		n = headers->array->len - 1;
-		
-		memmove (dest, src, (sizeof (void *) * n));
-		headers->array->pdata[0] = header;
+		g_ptr_array_insert (headers->array, 0, header);
 	} else {
 		args.action = GMIME_HEADER_LIST_CHANGED_ACTION_ADDED;
 		g_ptr_array_add (headers->array, header);
@@ -3742,9 +3728,8 @@ g_mime_header_list_set_header_at (GMimeHeaderList *headers, int index, GMimeHead
 gboolean
 g_mime_header_list_remove (GMimeHeaderList *headers, const char *name)
 {
-	GMimeHeaderListChangedEventArgs args;
-	GMimeHeader *header, *hdr;
-	guint i;
+	GMimeHeader *header;
+	int index;
 	
 	g_return_val_if_fail (GMIME_IS_HEADER_LIST (headers), FALSE);
 	g_return_val_if_fail (name != NULL, FALSE);
@@ -3752,35 +3737,9 @@ g_mime_header_list_remove (GMimeHeaderList *headers, const char *name)
 	if (!(header = g_hash_table_lookup (headers->hash, name)))
 		return FALSE;
 	
-	/* get the index of the header */
-	for (i = 0; i < headers->array->len; i++) {
-		if (headers->array->pdata[i] == header)
-			break;
-	}
-	
-	g_mime_event_remove (header->changed, (GMimeEventCallback) header_changed, headers);
-	g_ptr_array_remove_index (headers->array, i);
-	g_hash_table_remove (headers->hash, name);
-
-	args.action = GMIME_HEADER_LIST_CHANGED_ACTION_REMOVED;
-	args.header = header;
-	
-	/* look for another header with the same name... */
-	while (i < headers->array->len) {
-		hdr = (GMimeHeader *) headers->array->pdata[i];
-		
-		if (!g_ascii_strcasecmp (hdr->name, name)) {
-			/* enter this node into the lookup table */
-			g_hash_table_insert (headers->hash, hdr->name, hdr);
-			break;
-		}
-		
-		i++;
-	}
-	
-	headers->has_body_separator = TRUE;
-	header_list_emit_changed (headers, &args);
-	g_object_unref (header);
+	index = g_mime_header_list_index_of_header (headers, header);
+	g_return_val_if_fail (index >= 0, FALSE);
+	g_mime_header_list_remove_at (headers, index);
 	
 	return TRUE;
 }
@@ -3907,9 +3866,8 @@ g_mime_header_list_remove_at (GMimeHeaderList *headers, int index)
 	if ((guint) index >= headers->array->len)
 		return;
 	
-	header = (GMimeHeader *) headers->array->pdata[index];
+	header = g_ptr_array_steal_index (headers->array, index);
 	g_mime_event_remove (header->changed, (GMimeEventCallback) header_changed, headers);
-	g_ptr_array_remove_index (headers->array, index);
 	
 	/* The same object can occur earlier as well as later in the list. */
 	if (g_hash_table_lookup (headers->hash, header->name) == header)

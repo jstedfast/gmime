@@ -475,17 +475,12 @@ g_mime_received_clause_get_comment (GMimeReceivedClause *clause, int index)
 int
 g_mime_received_clause_index_of_comment (GMimeReceivedClause *clause, const char *comment)
 {
-	guint i;
+	guint index;
 
 	g_return_val_if_fail (GMIME_IS_RECEIVED_CLAUSE (clause), -1);
 	g_return_val_if_fail (comment != NULL, -1);
 
-	for (i = 0; i < clause->comments->len; i++) {
-		if (!strcmp (clause->comments->pdata[i], comment))
-			return i;
-	}
-
-	return -1;
+	return g_ptr_array_find_with_equal_func (clause->comments, comment, g_str_equal, &index) ? (int) index : -1;
 }
 
 /**
