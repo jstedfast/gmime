@@ -1045,7 +1045,7 @@ mailbox_parse (GMimeParserOptions *options, const char **in, const char *inend,
 		}
 	}
 
-	*address = _g_mime_mailbox_address_new (name, addrspec, at, route);
+	*address = GMIME_INTERNET_ADDRESS (_g_mime_mailbox_address_new (name, addrspec, at, route));
 	g_clear_object (&route);
 	g_free (addrspec);
 	*in = inptr;
@@ -1110,12 +1110,15 @@ group_parse (GMimeGroupAddress *group, GMimeParserOptions *options, AddressParse
 static gboolean
 skip_phrase_atom (const char **in, const char *inend)
 {
-	const char *start = *in;
+	register const char *inptr = *in;
+	const char *start = inptr;
 
-	while (*in < inend && (is_atom (**in) || **in == '\0' || **in == '[' || **in == ']' || **in == ')'))
-		(*in)++;
+	while (inptr < inend && (is_atom (*inptr) || *inptr == '\0' || *inptr == '[' || *inptr == ']' || *inptr == ')'))
+		inptr++;
 
-	return *in > start;
+	*in = inptr;
+
+	return inptr > start;
 }
 
 static void
@@ -1249,6 +1252,7 @@ address_parse (GMimeParserOptions *options, AddressParserFlags flags, const char
 	if (inptr == inend || *inptr == ',' || *inptr == '>' || *inptr == ';') {
 		/* we've completely gobbled up an addr-spec w/o a domain */
 		char sentinel = inptr < inend ? *inptr : ',';
+		GMimeMailboxAddress *mailbox;
 		char *name, *addrspec;
 		GString *localpart;
 		int at = -1;
@@ -1306,7 +1310,8 @@ address_parse (GMimeParserOptions *options, AddressParserFlags flags, const char
 			goto error;
 		}
 
-		*address = _g_mime_mailbox_address_new (name, addrspec, at, NULL);
+		mailbox = _g_mime_mailbox_address_new (name, addrspec, at, NULL);
+		*address = (GMimeInternetAddress *) mailbox;
 		g_free (addrspec);
 		g_free (name);
 		*in = inptr;
@@ -1316,8 +1321,8 @@ address_parse (GMimeParserOptions *options, AddressParserFlags flags, const char
 
 	if (*inptr == ':') {
 		/* rfc2822 group address */
-		GMimeGroupAddress *group;
 		const char *phrase = start;
+		GMimeGroupAddress *group;
 		gboolean retval;
 		char *name;
 
@@ -1338,12 +1343,11 @@ address_parse (GMimeParserOptions *options, AddressParserFlags flags, const char
 			name = g_strdup ("");
 		}
 
-		group = (GMimeGroupAddress *) g_mime_group_address_new (name);
+		group = g_mime_group_address_new (name);
 		*address = (GMimeInternetAddress *) group;
 		g_free (name);
 
-		retval = group_parse (group, options, flags & INTERNAL, &inptr, inend, group_depth + 1, offset);
-		if (!retval)
+		if (!(retval = group_parse (group, options, flags & INTERNAL, &inptr, inend, group_depth + 1, offset)))
 			g_clear_object (address);
 
 		*in = inptr;
@@ -1396,7 +1400,9 @@ address_parse (GMimeParserOptions *options, AddressParserFlags flags, const char
 		}
 
 		if (inptr == inend) {
-			*address = _g_mime_mailbox_address_new (name, addrspec, at, NULL);
+			GMimeMailboxAddress *mailbox = _g_mime_mailbox_address_new (name, addrspec, at, NULL);
+
+			*address = (GMimeInternetAddress *) mailbox;
 			g_free (addrspec);
 			g_free (name);
 			*in = inptr;
@@ -1428,6 +1434,8 @@ address_parse (GMimeParserOptions *options, AddressParserFlags flags, const char
 			/* Note: since there was no '<', there should not be a '>'... but we handle it
 			 * anyway in order to deal with the second Unbalanced Angle Brackets example in
 			 * section 7.1.3: second@example.org> */
+			GMimeMailboxAddress *mailbox;
+
 			if (*inptr == '>') {
 				if (mode == GMIME_RFC_COMPLIANCE_STRICT) {
 					g_free (addrspec);
@@ -1438,7 +1446,8 @@ address_parse (GMimeParserOptions *options, AddressParserFlags flags, const char
 				inptr++;
 			}
 
-			*address = _g_mime_mailbox_address_new (name, addrspec, at, NULL);
+			mailbox = _g_mime_mailbox_address_new (name, addrspec, at, NULL);
+			*address = (GMimeInternetAddress *) mailbox;
 			g_free (addrspec);
 			g_free (name);
 			*in = inptr;

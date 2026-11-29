@@ -63,6 +63,8 @@ struct _GMimeInternetAddressClass {
 	gboolean (* equal) (GMimeInternetAddress *ia, GMimeInternetAddress *other);
 };
 
+GMimeInternetAddress *g_mime_internet_address_clone (GMimeInternetAddress *ia);
+GMimeInternetAddress *g_mime_internet_address_parse (GMimeParserOptions *options, const char *str, gssize length, GError **error);
 
 void g_mime_internet_address_set_name (GMimeInternetAddress *ia, const char *name);
 const char *g_mime_internet_address_get_name (GMimeInternetAddress *ia);
@@ -71,10 +73,9 @@ void g_mime_internet_address_set_charset (GMimeInternetAddress *ia, const char *
 const char *g_mime_internet_address_get_charset (GMimeInternetAddress *ia);
 
 char *g_mime_internet_address_to_string (GMimeInternetAddress *ia, GMimeFormatOptions *options, gboolean encode);
-GMimeInternetAddress *g_mime_internet_address_clone (GMimeInternetAddress *ia);
+
 gboolean g_mime_internet_address_equal (GMimeInternetAddress *ia, GMimeInternetAddress *other);
 int g_mime_internet_address_compare (GMimeInternetAddress *ia, GMimeInternetAddress *other);
-GMimeInternetAddress *g_mime_internet_address_parse (GMimeParserOptions *options, const char *str, gssize length, GError **error);
 
 
 /**
@@ -89,19 +90,23 @@ struct _GMimeMailboxAddressClass {
 };
 
 
-GMimeInternetAddress *g_mime_mailbox_address_new (const char *name, const char *addr, GError **error);
+GMimeMailboxAddress *g_mime_mailbox_address_new (const char *name, const char *addr, GError **error);
+GMimeMailboxAddress *g_mime_mailbox_address_parse (GMimeParserOptions *options, const char *str, gssize length, GError **error);
 
 gboolean g_mime_mailbox_address_set_addrspec (GMimeMailboxAddress *mailbox, const char *addr, GError **error);
 const char *g_mime_mailbox_address_get_addrspec (GMimeMailboxAddress *mailbox);
-char *g_mime_mailbox_address_get_address (GMimeMailboxAddress *mailbox, gboolean idn_encode);
+
+GMimeDomainList *g_mime_mailbox_address_get_route (GMimeMailboxAddress *mailbox);
 char *g_mime_mailbox_address_get_local_part (GMimeMailboxAddress *mailbox);
 const char *g_mime_mailbox_address_get_raw_domain (GMimeMailboxAddress *mailbox);
+
+char *g_mime_mailbox_address_get_address (GMimeMailboxAddress *mailbox, gboolean idn_encode);
 char *g_mime_mailbox_address_get_domain (GMimeMailboxAddress *mailbox, gboolean idn_encode);
+
 gboolean g_mime_mailbox_address_is_international (GMimeMailboxAddress *mailbox);
-GMimeDomainList *g_mime_mailbox_address_get_route (GMimeMailboxAddress *mailbox);
+
 char *g_mime_mailbox_address_encode_addrspec (const char *addr);
 char *g_mime_mailbox_address_decode_addrspec (const char *addr);
-GMimeInternetAddress *g_mime_mailbox_address_parse (GMimeParserOptions *options, const char *str, gssize length, GError **error);
 
 /**
  * GMimeGroupAddress:
@@ -115,8 +120,8 @@ struct _GMimeGroupAddressClass {
 };
 
 
-GMimeInternetAddress *g_mime_group_address_new (const char *name);
-GMimeInternetAddress *g_mime_group_address_parse (GMimeParserOptions *options, const char *str, gssize length, GError **error);
+GMimeGroupAddress *g_mime_group_address_new (const char *name);
+GMimeGroupAddress *g_mime_group_address_parse (GMimeParserOptions *options, const char *str, gssize length, GError **error);
 
 void g_mime_group_address_set_members (GMimeGroupAddress *group, GMimeInternetAddressList *members);
 GMimeInternetAddressList *g_mime_group_address_get_members (GMimeGroupAddress *group);

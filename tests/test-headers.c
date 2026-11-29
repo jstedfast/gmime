@@ -415,7 +415,9 @@ test_address_sync (void)
 {
 	GMimeEntityPrivate *object_priv;
 	const char *raw_value, *value;
-	GMimeInternetAddress *addr, *ia;
+	GMimeMailboxAddress *mailbox;
+	GMimeGroupAddress *group;
+	GMimeInternetAddress *ia;
 	GMimeInternetAddressList *list;
 	GMimeHeaderList *headers;
 	GMimeMessage *message;
@@ -431,7 +433,6 @@ test_address_sync (void)
 	
 	testsuite_check ("address header synchronization");
 	try {
-		GMimeGroupAddressPrivate *addr_priv;
 		/* first, check that the To recipients are empty */
 		if (list == NULL || g_mime_internet_address_list_length (list) != 0)
 			throw (exception_new ("unexpected initial internet address list"));
@@ -445,8 +446,8 @@ test_address_sync (void)
 			throw (exception_new ("unexpected initial raw_value"));
 		
 		/* now try adding an address */
-		addr = g_mime_mailbox_address_new ("Tester", "tester@localhost.com", NULL);
-		g_mime_internet_address_list_add (list, addr);
+		mailbox = g_mime_mailbox_address_new ("Tester", "tester@localhost.com", NULL);
+		g_mime_internet_address_list_add (list, GMIME_INTERNET_ADDRESS (mailbox));
 		
 		if (!(value = g_mime_entity_get_header (object, "To")))
 			throw (exception_new ("address list header unexpectedly null after adding recipient"));
@@ -459,7 +460,7 @@ test_address_sync (void)
 			throw (exception_new ("unexpected raw_value after adding recipient: %s", raw_value));
 		
 		/* now let's try changing the address name to make sure signals properly chain up */
-		g_mime_internet_address_set_name (addr, "Eva Lucy-Ann Tester");
+		g_mime_internet_address_set_name (GMIME_INTERNET_ADDRESS (mailbox), "Eva Lucy-Ann Tester");
 		if (!(value = g_mime_entity_get_header (object, "To")))
 			throw (exception_new ("address list header unexpectedly null after changing name"));
 		if (strcmp ("Eva Lucy-Ann Tester <tester@localhost.com>", value) != 0)
@@ -471,7 +472,7 @@ test_address_sync (void)
 			throw (exception_new ("unexpected raw_value after changing name"));
 		
 		/* now let's try changing the address mailbox... */
-		g_mime_mailbox_address_set_addrspec ((GMimeMailboxAddress *) addr, "evalucyann@ximian.com", NULL);
+		g_mime_mailbox_address_set_addrspec (mailbox, "evalucyann@ximian.com", NULL);
 		if (!(value = g_mime_entity_get_header (object, "To")))
 			throw (exception_new ("address list header unexpectedly null after changing mailbox"));
 		if (strcmp ("Eva Lucy-Ann Tester <evalucyann@ximian.com>", value) != 0)
@@ -483,10 +484,10 @@ test_address_sync (void)
 			throw (exception_new ("unexpected raw_value after changing mailbox"));
 		
 		/* now let's try inserting a group address */
-		g_object_unref (addr);
-		addr = g_mime_group_address_new ("Group");
-		g_mime_internet_address_list_insert (list, 0, addr);
-		g_object_unref (addr);
+		g_object_unref (mailbox);
+		group = g_mime_group_address_new ("Group");
+		g_mime_internet_address_list_insert (list, 0, GMIME_INTERNET_ADDRESS (group));
+		g_object_unref (group);
 		
 		if (!(value = g_mime_entity_get_header (object, "To")))
 			throw (exception_new ("address list header unexpectedly null after inserting group"));
@@ -511,11 +512,9 @@ test_address_sync (void)
 			throw (exception_new ("unexpected raw_value after removing recipient"));
 		
 		/* now let's try adding an address to the group... */
-		ia = g_mime_mailbox_address_new ("Tester", "tester@hotmail.com", NULL);
-		addr_priv = _g_mime_group_address_get_private (((GMimeGroupAddress *) addr));
-
-		g_mime_internet_address_list_add (addr_priv->members, ia);
-		g_object_unref (ia);
+		mailbox = g_mime_mailbox_address_new ("Tester", "tester@hotmail.com", NULL);
+		g_mime_group_address_add_member (group, GMIME_INTERNET_ADDRESS (mailbox));
+		g_object_unref (mailbox);
 		if (!(value = g_mime_entity_get_header (object, "To")))
 			throw (exception_new ("address list header unexpectedly null after adding addr to group"));
 		if (strcmp ("Group: Tester <tester@hotmail.com>;", value) != 0)
@@ -694,8 +693,8 @@ test_address_name_case (const char *name, const char *expected)
 	guint group;
 
 	for (group = 0; group < 2; group++) {
-		address = group ? g_mime_group_address_new (name) :
-			g_mime_mailbox_address_new (name, "user@example.com", NULL);
+		address = group ? GMIME_INTERNET_ADDRESS (g_mime_group_address_new (name)) :
+			GMIME_INTERNET_ADDRESS (g_mime_mailbox_address_new (name, "user@example.com", NULL));
 		testsuite_check ("address name normalization[%u]: %s", group, name ? name : "(null)");
 		try {
 			stored = g_mime_internet_address_get_name (address);
@@ -745,7 +744,7 @@ test_address_name_normalization (void)
 		0x0001, 0x0008, 0x000e, 0x001c, 0x001d, 0x001e, 0x001f,
 		0x180e, 0x200b, 0x2060, 0xfeff, 0x1f600
 	};
-	GMimeInternetAddress *address;
+	GMimeMailboxAddress *mailbox;
 	const char *stored;
 	char utf8[7], *name;
 	guint i, space;
@@ -770,14 +769,14 @@ test_address_name_normalization (void)
 	}
 
 	testsuite_check ("address name assignment from its own substring");
-	address = g_mime_mailbox_address_new ("Prefix Name", "user@example.com", NULL);
-	stored = g_mime_internet_address_get_name (address);
-	g_mime_internet_address_set_name (address, stored + 7);
-	if (g_strcmp0 (g_mime_internet_address_get_name (address), "Name"))
+	mailbox = g_mime_mailbox_address_new ("Prefix Name", "user@example.com", NULL);
+	stored = g_mime_internet_address_get_name (GMIME_INTERNET_ADDRESS (mailbox));
+	g_mime_internet_address_set_name (GMIME_INTERNET_ADDRESS (mailbox), stored + 7);
+	if (g_strcmp0 (g_mime_internet_address_get_name (GMIME_INTERNET_ADDRESS (mailbox)), "Name"))
 		testsuite_check_failed ("aliased name assignment was not preserved");
 	else
 		testsuite_check_passed ();
-	g_object_unref (address);
+	g_object_unref (mailbox);
 }
 
 static void
@@ -867,7 +866,7 @@ test_domainless_mailbox_formatting (void)
 	};
 	GMimeParserOptions *options = g_mime_parser_options_new ();
 	GMimeInternetAddressList *list, *parsed;
-	GMimeInternetAddress *mailbox;
+	GMimeMailboxAddress *mailbox;
 	char *encoded, *display;
 	guint i, strict, commas;
 
@@ -879,15 +878,15 @@ test_domainless_mailbox_formatting (void)
 			for (i = 0; i < G_N_ELEMENTS (cases); i++) {
 				list = g_mime_internet_address_list_new ();
 				mailbox = g_mime_mailbox_address_new (cases[i].name, cases[i].addr, NULL);
-				g_mime_internet_address_list_add (list, mailbox);
+				g_mime_internet_address_list_add (list, GMIME_INTERNET_ADDRESS (mailbox));
 				parsed = NULL;
 				display = NULL;
 				encoded = NULL;
 
 				testsuite_check ("domainless mailbox formatting[%u,%u,%u]", strict, commas, i);
 				try {
-					display = g_mime_internet_address_to_string (mailbox, NULL, FALSE);
-					encoded = g_mime_internet_address_to_string (mailbox, NULL, TRUE);
+					display = g_mime_internet_address_to_string (GMIME_INTERNET_ADDRESS (mailbox), NULL, FALSE);
+					encoded = g_mime_internet_address_to_string (GMIME_INTERNET_ADDRESS (mailbox), NULL, TRUE);
 					if (g_strcmp0 (display, cases[i].display) != 0 ||
 					    g_strcmp0 (encoded, cases[i].encoded) != 0)
 						throw (exception_new ("unexpected individual mailbox serialization"));
@@ -946,18 +945,17 @@ test_unnamed_group_formatting (void)
 				expected = g_string_new ("");
 				display = g_string_new ("");
 				for (j = 0; j < depth; j++) {
-					address = g_mime_group_address_new (names[i]);
-					g_mime_internet_address_list_add (members, address);
-					group = GMIME_GROUP_ADDRESS (address);
+					group = g_mime_group_address_new (names[i]);
+					g_mime_internet_address_list_add (members, GMIME_INTERNET_ADDRESS (group));
 					members = g_mime_group_address_get_members (group);
-					g_object_unref (address);
+					g_object_unref (group);
 					g_string_append (expected, "\"\": ");
 					g_string_append (display, ": ");
 				}
 				if (populated) {
-					address = g_mime_mailbox_address_new (NULL, addresses[populated], NULL);
-					g_mime_internet_address_list_add (members, address);
-					g_object_unref (address);
+					GMimeMailboxAddress *mailbox = g_mime_mailbox_address_new (NULL, addresses[populated], NULL);
+					g_mime_internet_address_list_add (members, GMIME_INTERNET_ADDRESS (mailbox));
+					g_object_unref (mailbox);
 					g_string_append (expected, populated == 2 ? "<local>" : addresses[populated]);
 					g_string_append (display, addresses[populated]);
 				}

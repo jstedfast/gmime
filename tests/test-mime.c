@@ -933,7 +933,7 @@ test_rfc2047_quoted_words (GMimeParserOptions *options)
 	static const char *prefixes[] = { "(team)", "name,", "\"quoted words\"", "slash\\", "Team name," };
 	static const char *separators[] = { " ", "\t", " \t " };
 	GMimeFormatOptions *format = g_mime_format_options_new ();
-	GMimeInternetAddress *mailbox;
+	GMimeMailboxAddress *mailbox;
 	GMimeInternetAddressList *parsed;
 	GString *input = g_string_new (NULL);
 	char *expected, *encoded, *text, *address, *wire, *normalized;
@@ -953,7 +953,7 @@ test_rfc2047_quoted_words (GMimeParserOptions *options)
 					encoded = g_mime_utils_header_encode_phrase (format, input->str, "utf-8");
 					text = g_mime_utils_header_encode_text (format, input->str, "utf-8");
 					mailbox = g_mime_mailbox_address_new (input->str, "user@example.com", NULL);
-					wire = g_mime_internet_address_to_string (mailbox, format, TRUE);
+					wire = g_mime_internet_address_to_string (GMIME_INTERNET_ADDRESS (mailbox), format, TRUE);
 					address = g_strconcat (expected, " <user@example.com>", NULL);
 					normalized = g_strdelimit (g_strdup (input->str), "\t", ' ');
 					parsed = NULL;

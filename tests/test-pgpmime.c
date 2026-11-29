@@ -49,7 +49,7 @@ create_message (GMimeEntity *body)
 {
 	GMimeFormatOptions *format = g_mime_format_options_get_default ();
 	GMimeInternetAddressList *list;
-	GMimeInternetAddress *mailbox;
+	GMimeMailboxAddress *mailbox;
 	GMimeMessage *message;
 	GMimeParser *parser;
 	GMimeStream *stream;
@@ -58,17 +58,17 @@ create_message (GMimeEntity *body)
 	
 	mailbox = g_mime_mailbox_address_new ("Jeffrey Stedfast", "fejj@helixcode.com", NULL);
 	list = g_mime_message_get_from (message);
-	g_mime_internet_address_list_add (list, mailbox);
+	g_mime_internet_address_list_add (list, GMIME_INTERNET_ADDRESS (mailbox));
 	g_object_unref (mailbox);
 	
 	mailbox = g_mime_mailbox_address_new ("Jeffrey Stedfast", "fejj@helixcode.com", NULL);
 	list = g_mime_message_get_reply_to (message);
-	g_mime_internet_address_list_add (list, mailbox);
+	g_mime_internet_address_list_add (list, GMIME_INTERNET_ADDRESS (mailbox));
 	g_object_unref (mailbox);
 	
 	mailbox = g_mime_mailbox_address_new ("Federico Mena-Quintero", "federico@helixcode.com", NULL);
 	list = g_mime_message_get_addresses (message, GMIME_ADDRESS_TYPE_TO);
-	g_mime_internet_address_list_add (list, mailbox);
+	g_mime_internet_address_list_add (list, GMIME_INTERNET_ADDRESS (mailbox));
 	g_object_unref (mailbox);
 	
 	g_mime_message_set_subject (message, "This is a test message", NULL);
@@ -168,7 +168,7 @@ create_encrypted_message (gpgme_ctx_t ctx, gboolean sign,
 	GMimeStream *cleartext, *stream;
 	GMimeMultipartEncrypted *mpe;
 	GMimeInternetAddressList *list;
-	GMimeInternetAddress *mailbox;
+	GMimeMailboxAddress *mailbox;
 	gpgme_key_t recipients[2] = { NULL, NULL };
 	GMimeMessage *message;
 	Exception *ex = NULL;
@@ -201,17 +201,17 @@ create_encrypted_message (gpgme_ctx_t ctx, gboolean sign,
 	
 	mailbox = g_mime_mailbox_address_new ("Jeffrey Stedfast", "fejj@helixcode.com", NULL);
 	list = g_mime_message_get_from (message);
-	g_mime_internet_address_list_add (list, mailbox);
+	g_mime_internet_address_list_add (list, GMIME_INTERNET_ADDRESS (mailbox));
 	g_object_unref (mailbox);
 	
 	mailbox = g_mime_mailbox_address_new ("Jeffrey Stedfast", "fejj@helixcode.com", NULL);
 	list = g_mime_message_get_reply_to (message);
-	g_mime_internet_address_list_add (list, mailbox);
+	g_mime_internet_address_list_add (list, GMIME_INTERNET_ADDRESS (mailbox));
 	g_object_unref (mailbox);
 	
 	mailbox = g_mime_mailbox_address_new ("Federico Mena-Quintero", "federico@helixcode.com", NULL);
 	list = g_mime_message_get_addresses (message, GMIME_ADDRESS_TYPE_TO);
-	g_mime_internet_address_list_add (list, mailbox);
+	g_mime_internet_address_list_add (list, GMIME_INTERNET_ADDRESS (mailbox));
 	g_object_unref (mailbox);
 	
 	g_mime_message_set_subject (message, "This is a test message", NULL);

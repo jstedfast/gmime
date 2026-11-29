@@ -159,6 +159,7 @@ static void
 test_address_whitespace (void)
 {
 	GMimeInternetAddress *address, *parsed;
+	GMimeMailboxAddress *mailbox;
 	GMimeMessage *message = g_mime_message_new (FALSE);
 	GMimeFormatOptions *options = g_mime_format_options_new ();
 	GError *error = NULL;
@@ -168,32 +169,32 @@ test_address_whitespace (void)
 	for (i = 0; i < G_N_ELEMENTS (padding); i++) {
 		testsuite_check ("Decoded address names preserve non-linear whitespace [%u]", i);
 		name = g_strconcat (padding[i], "Name", padding[i], NULL);
-		address = g_mime_mailbox_address_new (name, "a@example.com", &error);
+		mailbox = g_mime_mailbox_address_new (name, "a@example.com", &error);
 		g_assert_no_error (error);
-		g_assert_cmpstr (g_mime_internet_address_get_name (address), ==, name);
+		g_assert_cmpstr (g_mime_internet_address_get_name (GMIME_INTERNET_ADDRESS (mailbox)), ==, name);
 		value = g_strconcat (" \t", name, " \t", NULL);
-		g_mime_internet_address_set_name (address, value);
-		g_assert_cmpstr (g_mime_internet_address_get_name (address), ==, name);
+		g_mime_internet_address_set_name (GMIME_INTERNET_ADDRESS (mailbox), value);
+		g_assert_cmpstr (g_mime_internet_address_get_name (GMIME_INTERNET_ADDRESS (mailbox)), ==, name);
 		g_free (value);
-		g_object_unref (address);
+		g_object_unref (mailbox);
 		encoded = g_base64_encode ((const guchar *) name, strlen (name));
 		text = g_strdup_printf ("a@example.com (=?utf-8?b?%s?=)", encoded);
-		parsed = g_mime_mailbox_address_parse (NULL, text, -1, &error);
+		mailbox = g_mime_mailbox_address_parse (NULL, text, -1, &error);
 		g_assert_no_error (error);
-		g_assert_nonnull (parsed);
-		g_assert_cmpstr (g_mime_internet_address_get_name (parsed), ==, name);
-		g_object_unref (parsed);
+		g_assert_nonnull (mailbox);
+		g_assert_cmpstr (g_mime_internet_address_get_name (GMIME_INTERNET_ADDRESS (mailbox)), ==, name);
+		g_object_unref (mailbox);
 		g_free (text);
 		g_free (encoded);
 		if (i < 3) {
 			for (group = 0; group < 2; group++) {
 				text = group ? g_strdup_printf ("a@example.com (%s)", name) :
 					g_strdup_printf ("\"%s\" <a@example.com>", name);
-				parsed = g_mime_mailbox_address_parse (NULL, text, -1, &error);
+				mailbox = g_mime_mailbox_address_parse (NULL, text, -1, &error);
 				g_assert_no_error (error);
-				g_assert_nonnull (parsed);
-				g_assert_cmpstr (g_mime_internet_address_get_name (parsed), ==, name);
-				g_object_unref (parsed);
+				g_assert_nonnull (mailbox);
+				g_assert_cmpstr (g_mime_internet_address_get_name (GMIME_INTERNET_ADDRESS (mailbox)), ==, name);
+				g_object_unref (mailbox);
 				g_free (text);
 			}
 			value = g_strconcat (padding[i], "id@example.com", padding[i], NULL);
@@ -219,8 +220,8 @@ test_address_whitespace (void)
 	g_mime_format_options_set_allow_international (options, TRUE);
 	for (group = 0; group < 2; group++) {
 		testsuite_check ("International display-name folding preserves Unicode whitespace [%u]", group);
-		address = group ? g_mime_group_address_new (name) :
-			g_mime_mailbox_address_new (name, "a@example.com", &error);
+		address = group ? GMIME_INTERNET_ADDRESS (g_mime_group_address_new (name)) :
+			GMIME_INTERNET_ADDRESS (g_mime_mailbox_address_new (name, "a@example.com", &error));
 		g_assert_no_error (error);
 		text = g_mime_internet_address_to_string (address, options, TRUE);
 		parsed = g_mime_internet_address_parse (NULL, text, -1, &error);

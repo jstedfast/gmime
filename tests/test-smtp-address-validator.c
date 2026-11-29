@@ -206,7 +206,7 @@ test_native_inputs (void)
 static void
 test_mailboxes (void)
 {
-	GMimeMailboxAddress *mailbox = GMIME_MAILBOX_ADDRESS (g_mime_mailbox_address_new ("\342\200\256", "a@example.com", NULL));
+	GMimeMailboxAddress *mailbox = g_mime_mailbox_address_new ("\342\200\256", "a@example.com", NULL);
 	GMimeSmtpUtf8AddressError utf8_error;
 	GMimeSmtpAddressError smtp_error;
 

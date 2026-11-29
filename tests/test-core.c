@@ -917,7 +917,8 @@ test_type_names (void)
 		"GMimeEntity", "GMimeContent", "GMimeInternetAddress",
 		"GMimeMailboxAddress", "GMimeGroupAddress", "GMimeInternetAddressList"
 	};
-	GMimeInternetAddress *mailbox, *group;
+	GMimeMailboxAddress *mailbox;
+	GMimeGroupAddress *group;
 	GMimeInternetAddressList *list;
 	GMimeMessage *message;
 	guint i;
@@ -936,8 +937,8 @@ test_type_names (void)
 	check (GMIME_IS_INTERNET_ADDRESS_LIST (list), "address list type");
 	check (GMIME_IS_ENTITY (message), "message base type");
 
-	g_mime_group_address_add_member (GMIME_GROUP_ADDRESS (group), mailbox);
-	g_mime_internet_address_list_add (list, group);
+	g_mime_group_address_add_member (group, GMIME_INTERNET_ADDRESS (mailbox));
+	g_mime_internet_address_list_add (list, GMIME_INTERNET_ADDRESS (group));
 	g_mime_message_add_mailbox (message, GMIME_ADDRESS_TYPE_FROM, "Example", "example@example.com", NULL);
 	check (g_mime_internet_address_list_length (g_mime_message_get_from (message)) == 1,
 	       "renamed address API updates message headers");
@@ -1087,7 +1088,7 @@ static void
 check_phrase_group (GMimeFormatOptions *options, const char *value, const char *expected)
 {
 	GMimeInternetAddressList *parsed;
-	GMimeInternetAddress *mailbox;
+	GMimeMailboxAddress *mailbox;
 	char *encoded, *decoded, *wire;
 
 	encoded = g_mime_utils_header_encode_phrase (options, value, "utf-8");
@@ -1105,8 +1106,8 @@ check_phrase_group (GMimeFormatOptions *options, const char *value, const char *
 	g_free (encoded);
 
 	mailbox = g_mime_mailbox_address_new (value, "a@b", NULL);
-	g_mime_internet_address_set_charset (mailbox, "utf-8");
-	wire = g_mime_internet_address_to_string (mailbox, options, TRUE);
+	g_mime_internet_address_set_charset (GMIME_INTERNET_ADDRESS (mailbox), "utf-8");
+	wire = g_mime_internet_address_to_string (GMIME_INTERNET_ADDRESS (mailbox), options, TRUE);
 	parsed = g_mime_internet_address_list_parse (NULL, wire);
 	g_assert_nonnull (parsed);
 	check (g_mime_internet_address_list_length (parsed) == 1 &&
@@ -3284,7 +3285,8 @@ test_message_recipients (void)
 	GMimeMessage *message = g_mime_message_new (FALSE);
 	GMimeHeaderList *headers = g_mime_entity_get_header_list (GMIME_ENTITY (message));
 	GMimeInternetAddressList *recipients, *unique, *legacy, *selected;
-	GMimeInternetAddress *first, *left, *right, *sender;
+	GMimeInternetAddress *first;
+	GMimeMailboxAddress *left, *right, *sender;
 	GError *error = NULL;
 	guint i;
 
@@ -3367,23 +3369,23 @@ test_message_recipients (void)
 		right = g_mime_mailbox_address_new ("Second", pairs[i].right, &error);
 		g_assert_no_error (error);
 		if (i == 0) {
-			g_mime_domain_list_add (g_mime_mailbox_address_get_route (GMIME_MAILBOX_ADDRESS (left)), "router.example");
-			g_mime_domain_list_add (g_mime_mailbox_address_get_route (GMIME_MAILBOX_ADDRESS (right)), "other.example");
+			g_mime_domain_list_add (g_mime_mailbox_address_get_route (left), "router.example");
+			g_mime_domain_list_add (g_mime_mailbox_address_get_route (right), "other.example");
 		}
-		g_mime_internet_address_list_add (g_mime_message_get_to (message), left);
-		g_mime_internet_address_list_add (g_mime_message_get_bcc (message), right);
+		g_mime_internet_address_list_add (g_mime_message_get_to (message), GMIME_INTERNET_ADDRESS (left));
+		g_mime_internet_address_list_add (g_mime_message_get_bcc (message), GMIME_INTERNET_ADDRESS (right));
 		if (i == 0) {
-			g_mime_internet_address_list_add (g_mime_message_get_bcc (message), left);
+			g_mime_internet_address_list_add (g_mime_message_get_bcc (message), GMIME_INTERNET_ADDRESS (left));
 			selected = g_mime_message_get_recipients (message, FALSE);
 			check (g_mime_internet_address_list_length (selected) == 3 &&
-			       g_mime_internet_address_list_get_address (selected, 2) == left,
+			       g_mime_internet_address_list_get_address (selected, 2) == GMIME_INTERNET_ADDRESS (left),
 			       "nonunique recipient snapshots preserve repeated references to the same mailbox");
 			g_object_unref (selected);
 		}
 		selected = g_mime_message_get_recipients (message, TRUE);
 		testsuite_check ("IDN-canonicalized recipient deduplication [%u]", i);
 		if (g_mime_internet_address_list_length (selected) == (pairs[i].equal ? 1 : 2) &&
-		    g_mime_internet_address_list_get_address (selected, 0) == left)
+		    g_mime_internet_address_list_get_address (selected, 0) == GMIME_INTERNET_ADDRESS (left))
 			testsuite_check_passed ();
 		else
 			testsuite_check_failed ("unexpected deduplication");
@@ -3398,7 +3400,7 @@ test_message_recipients (void)
 	g_mime_header_list_append (headers, "To", "Ordinary <ordinary@example.com>", NULL);
 	sender = g_mime_mailbox_address_new (NULL, "", &error);
 	g_assert_no_error (error);
-	g_mime_internet_address_list_add (g_mime_message_get_resent_sender (message), sender);
+	g_mime_internet_address_list_add (g_mime_message_get_resent_sender (message), GMIME_INTERNET_ADDRESS (sender));
 	selected = g_mime_message_get_recipients (message, FALSE);
 	check (!g_mime_internet_address_list_length (selected), "an assigned empty mailbox still activates resent recipient selection");
 	g_object_unref (selected);
@@ -11883,9 +11885,9 @@ test_address_commas (void)
 				g_object_unref (list);
 			}
 			list = g_mime_internet_address_list_new ();
-			address = g_mime_mailbox_address_new ("", "seed@example.com", NULL);
-			g_mime_internet_address_list_add (list, address);
-			g_object_unref (address);
+			GMimeMailboxAddress *mailbox = g_mime_mailbox_address_new ("", "seed@example.com", NULL);
+			g_mime_internet_address_list_add (list, GMIME_INTERNET_ADDRESS (mailbox));
+			g_object_unref (mailbox);
 			g_mime_internet_address_list_append_parse (list, options, cases[i].text);
 			check (g_mime_internet_address_list_length (list) == cases[i].count + 1,
 			       "append parsing honors independent address options");

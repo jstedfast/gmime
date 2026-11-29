@@ -494,7 +494,7 @@ _g_mime_autocrypt_header_from_header (GMimeHeader *header, GMimeAutocryptHeaderK
 gboolean
 g_mime_autocrypt_header_set_address_from_string (GMimeAutocryptHeader *ah, const char *address, GError **error)
 {
-	GMimeInternetAddress *mailbox;
+	GMimeMailboxAddress *mailbox;
 	char *encoded;
 
 	g_return_val_if_fail (GMIME_IS_AUTOCRYPT_HEADER (ah), FALSE);
@@ -502,8 +502,8 @@ g_mime_autocrypt_header_set_address_from_string (GMimeAutocryptHeader *ah, const
 	if (!(mailbox = g_mime_mailbox_address_new (NULL, address, error)))
 		return FALSE;
 
-	if (strcmp (address, g_mime_mailbox_address_get_addrspec (GMIME_MAILBOX_ADDRESS (mailbox))) ||
-	    !(encoded = encode_autocrypt_address (GMIME_MAILBOX_ADDRESS (mailbox)))) {
+	if (strcmp (address, g_mime_mailbox_address_get_addrspec (mailbox)) ||
+	    !(encoded = encode_autocrypt_address (mailbox))) {
 		g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR, "Invalid Autocrypt addr-spec");
 		g_object_unref (mailbox);
 		return FALSE;
@@ -514,7 +514,7 @@ g_mime_autocrypt_header_set_address_from_string (GMimeAutocryptHeader *ah, const
 	if (ah->address)
 		g_object_unref (ah->address);
 	
-	ah->address = GMIME_MAILBOX_ADDRESS (mailbox);
+	ah->address = mailbox;
 
 	return TRUE;
 }

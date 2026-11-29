@@ -48,7 +48,7 @@ G_GNUC_INTERNAL void _g_mime_internet_address_append_name (GString *str, size_t 
 G_GNUC_INTERNAL void _g_mime_internet_address_list_to_string (const GMimeInternetAddressList *list,
 							    GMimeFormatOptions *options, guint32 flags,
 							    size_t *linelen, GString *str);
-G_GNUC_INTERNAL GMimeInternetAddress *_g_mime_mailbox_address_new (const char *name, const char *addr, int at,
+G_GNUC_INTERNAL GMimeMailboxAddress *_g_mime_mailbox_address_new (const char *name, const char *addr, int at,
 								 GMimeDomainList *route);
 G_GNUC_INTERNAL char *_g_mime_mailbox_address_get_hashable_addrspec (GMimeMailboxAddress *mailbox);
 G_GNUC_INTERNAL gboolean _g_mime_internet_address_parse_addrspec (const char **in, const char *end, const char *sentinels,

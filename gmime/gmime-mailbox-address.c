@@ -116,7 +116,7 @@ g_mime_mailbox_address_finalize (GObject *object)
 	G_OBJECT_CLASS (mailbox_parent_class)->finalize (object);
 }
 
-GMimeInternetAddress *
+GMimeMailboxAddress *
 _g_mime_mailbox_address_new (const char *name, const char *addr, int at, GMimeDomainList *route)
 {
 	GMimeMailboxAddressPrivate *priv;
@@ -138,7 +138,7 @@ _g_mime_mailbox_address_new (const char *name, const char *addr, int at, GMimeDo
 
 	_g_mime_internet_address_set_name ((GMimeInternetAddress *) mailbox, name);
 
-	return (GMimeInternetAddress *) mailbox;
+	return mailbox;
 }
 
 static GMimeInternetAddress *
@@ -151,7 +151,7 @@ mailbox_clone (GMimeInternetAddress *ia)
 	GMimeInternetAddressPrivate *clone_priv;
 	GMimeInternetAddress *clone;
 
-	clone = _g_mime_mailbox_address_new (ia_priv->name, mailbox_priv->addrspec, mailbox_priv->at, route);
+	clone = GMIME_INTERNET_ADDRESS (_g_mime_mailbox_address_new (ia_priv->name, mailbox_priv->addrspec, mailbox_priv->at, route));
 	clone_priv = _g_mime_internet_address_get_private (clone);
 
 	clone_priv->charset = g_strdup (ia_priv->charset);
@@ -209,7 +209,7 @@ parse_mailbox_addr (const char *addr, char **parsed, int *at, GError **error)
  * @addr: person's address
  * @error: (nullable): return location for a #GError
  *
- * Creates a new #GMimeInternetAddress object with the specified @name and
+ * Creates a new #GMimeMailboxAddress object with the specified @name and
  * @addr. Leading and trailing Unicode whitespace is removed from @name.
  *
  * The complete @addr must be a valid addr-spec or an empty string. The
@@ -219,10 +219,10 @@ parse_mailbox_addr (const char *addr, char **parsed, int *at, GError **error)
  *
  * Note: The @name string should be in UTF-8.
  **/
-GMimeInternetAddress *
+GMimeMailboxAddress *
 g_mime_mailbox_address_new (const char *name, const char *addr, GError **error)
 {
-	GMimeInternetAddress *mailbox;
+	GMimeMailboxAddress *mailbox;
 	char *parsed;
 	int at;
 
@@ -543,10 +543,10 @@ g_mime_mailbox_address_decode_addrspec (const char *addr)
  *
  * Returns: (nullable) (transfer full): exactly one mailbox, or %NULL on error.
  **/
-GMimeInternetAddress *
+GMimeMailboxAddress *
 g_mime_mailbox_address_parse (GMimeParserOptions *options, const char *str, gssize length, GError **error)
 {
-	return _g_mime_internet_address_parse (options, str, length, GMIME_TYPE_MAILBOX_ADDRESS, error);
+	return GMIME_MAILBOX_ADDRESS (_g_mime_internet_address_parse (options, str, length, GMIME_TYPE_MAILBOX_ADDRESS, error));
 }
 
 

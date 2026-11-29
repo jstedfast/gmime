@@ -115,6 +115,10 @@ GMime type macro from unrelated GObject or application identifiers.
 ### Address construction, equality, and ownership
 
 `g_mime_mailbox_address_new()` now takes a trailing `GError **`.
+The mailbox and group constructors and parsers return `GMimeMailboxAddress *`
+and `GMimeGroupAddress *`, respectively. Use `GMIME_INTERNET_ADDRESS()` when
+passing their results to a base-class API. `g_mime_internet_address_parse()`
+still returns `GMimeInternetAddress *` and accepts either kind.
 `g_mime_mailbox_address_set_addrspec()`, `g_mime_message_add_mailbox()`, and
 `g_mime_autocrypt_header_set_address_from_string()` return `gboolean` and
 take `GError **`; invalid addresses leave existing state unchanged.

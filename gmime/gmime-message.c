@@ -1536,18 +1536,18 @@ gboolean
 g_mime_message_add_mailbox (GMimeMessage *message, GMimeAddressType type, const char *name, const char *addr, GError **error)
 {
 	GMimeInternetAddressList *addrlist;
-	GMimeInternetAddress *ia;
+	GMimeMailboxAddress *mailbox;
 	
 	g_return_val_if_fail (GMIME_IS_MESSAGE (message), FALSE);
 	g_return_val_if_fail (type >= 0 && type < N_ADDRESS_TYPES, FALSE);
 	g_return_val_if_fail (addr != NULL, FALSE);
 	
-	if (!(ia = g_mime_mailbox_address_new (name, addr, error)))
+	if (!(mailbox = g_mime_mailbox_address_new (name, addr, error)))
 		return FALSE;
 
 	addrlist = message_get_addresses (message, type);
-	g_mime_internet_address_list_add (addrlist, ia);
-	g_object_unref (ia);
+	g_mime_internet_address_list_add (addrlist, (GMimeInternetAddress *) mailbox);
+	g_object_unref (mailbox);
 
 	return TRUE;
 }

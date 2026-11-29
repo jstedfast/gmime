@@ -599,25 +599,25 @@ binary_string (GMimeTnefPropertySet *props, GMimeTnefPropertyTag tag)
 	return n && g_utf8_validate (data, n, NULL) ? g_strndup (data, n) : NULL;
 }
 
-static GMimeInternetAddress *
-mailbox (Conversion *ctx, GMimeTnefPropertySet *props, const char *name, const char *type,
-	 const char *email, const char *smtp, GMimeTnefPropertyTag search_tag)
+static GMimeMailboxAddress *
+extract_mailbox (Conversion *ctx, GMimeTnefPropertySet *props, const char *name, const char *type,
+		 const char *email, const char *smtp, GMimeTnefPropertyTag search_tag)
 {
 	gboolean internet = !type || !*type || !g_ascii_strcasecmp (type, "SMTP");
 	const char *addr = internet && email && *email ? email : smtp;
 	char *key = binary_string (props, search_tag);
-	GMimeInternetAddress *ia = NULL;
+	GMimeMailboxAddress *mailbox = NULL;
 
 	if ((!addr || !*addr) && internet && key && !g_ascii_strncasecmp (key, "SMTP:", 5))
 		addr = key + 5;
 
 	if (addr && *addr && !strpbrk (addr, "\r\n"))
-		ia = g_mime_mailbox_address_parse (NULL, addr, -1, NULL);
+		mailbox = g_mime_mailbox_address_parse (NULL, addr, -1, NULL);
 
-	if (ia && name && *name && !strpbrk (name, "\r\n"))
-		g_mime_internet_address_set_name (ia, name);
+	if (mailbox && name && *name && !strpbrk (name, "\r\n"))
+		g_mime_internet_address_set_name (GMIME_INTERNET_ADDRESS (mailbox), name);
 
-	if (!ia && (email || smtp || name || key)) {
+	if (!mailbox && (email || smtp || name || key)) {
 		char *detail = g_strdup_printf ("No Internet mailbox could be recovered for %s.",
 			name ? name : email ? email : smtp ? smtp : key);
 
@@ -627,7 +627,7 @@ mailbox (Conversion *ctx, GMimeTnefPropertySet *props, const char *name, const c
 
 	g_free (key);
 
-	return ia;
+	return mailbox;
 }
 
 static void
@@ -635,27 +635,27 @@ add_addresses (Conversion *ctx, GMimeMessage *message)
 {
 	guint i, n = g_mime_tnef_message_get_recipient_count (ctx->tnef);
 	GMimeTnefPropertySet *props = ctx->props;
-	GMimeInternetAddress *from, *sender;
+	GMimeMailboxAddress *from, *sender;
 
 #define STR(name) string_prop (props, TAG (name))
-	from = mailbox (ctx, props, STR (SENT_REPRESENTING_NAME_W), STR (SENT_REPRESENTING_ADDRTYPE_W),
-			STR (SENT_REPRESENTING_EMAIL_ADDRESS_W), NULL, TAG (SENT_REPRESENTING_SEARCH_KEY));
-	sender = mailbox (ctx, props, STR (SENDER_NAME_W), STR (SENDER_ADDRTYPE_W), STR (SENDER_EMAIL_ADDRESS_W),
-			  STR (SENDER_SMTP_ADDRESS_W), TAG (SENDER_SEARCH_KEY));
+	from = extract_mailbox (ctx, props, STR (SENT_REPRESENTING_NAME_W), STR (SENT_REPRESENTING_ADDRTYPE_W),
+				STR (SENT_REPRESENTING_EMAIL_ADDRESS_W), NULL, TAG (SENT_REPRESENTING_SEARCH_KEY));
+	sender = extract_mailbox (ctx, props, STR (SENDER_NAME_W), STR (SENDER_ADDRTYPE_W), STR (SENDER_EMAIL_ADDRESS_W),
+				  STR (SENDER_SMTP_ADDRESS_W), TAG (SENDER_SEARCH_KEY));
 
 	if (from || sender)
-		g_mime_internet_address_list_add (g_mime_message_get_from (message), from ? from : sender);
+		g_mime_internet_address_list_add (g_mime_message_get_from (message), GMIME_INTERNET_ADDRESS (from ? from : sender));
 
-	if (from && sender && g_ascii_strcasecmp (g_mime_mailbox_address_get_addrspec (GMIME_MAILBOX_ADDRESS (from)),
-						   g_mime_mailbox_address_get_addrspec (GMIME_MAILBOX_ADDRESS (sender))))
-		g_mime_internet_address_list_add (g_mime_message_get_sender (message), sender);
+	if (from && sender && g_ascii_strcasecmp (g_mime_mailbox_address_get_addrspec (from),
+						   g_mime_mailbox_address_get_addrspec (sender)))
+		g_mime_internet_address_list_add (g_mime_message_get_sender (message), GMIME_INTERNET_ADDRESS (sender));
 
 	g_clear_object (&from);
 	g_clear_object (&sender);
 
 	for (i = 0; i < n; i++) {
 		GMimeTnefRecipient *recipient = g_mime_tnef_message_get_recipient (ctx->tnef, i);
-		GMimeInternetAddress *ia;
+		GMimeMailboxAddress *mailbox;
 		GMimeAddressType dest;
 
 		switch (g_mime_tnef_recipient_get_recipient_type (recipient)) {
@@ -666,22 +666,23 @@ add_addresses (Conversion *ctx, GMimeMessage *message)
 		}
 
 		props = g_mime_tnef_recipient_get_properties (recipient);
-		ia = mailbox (ctx, props, g_mime_tnef_recipient_get_display_name (recipient), g_mime_tnef_recipient_get_address_type (recipient),
-			      STR (EMAIL_ADDRESS_W), STR (SMTP_ADDRESS_W), TAG (SEARCH_KEY));
+		mailbox = extract_mailbox (ctx, props, g_mime_tnef_recipient_get_display_name (recipient),
+					   g_mime_tnef_recipient_get_address_type (recipient), STR (EMAIL_ADDRESS_W),
+					   STR (SMTP_ADDRESS_W), TAG (SEARCH_KEY));
 
-		if (ia) {
-			g_mime_internet_address_list_add (g_mime_message_get_addresses (message, dest), ia);
-			g_object_unref (ia);
+		if (mailbox) {
+			g_mime_internet_address_list_add (g_mime_message_get_addresses (message, dest), GMIME_INTERNET_ADDRESS (mailbox));
+			g_object_unref (mailbox);
 		}
 	}
 
 	if (!n) {
-		GMimeInternetAddress *ia = mailbox (ctx, props, STR (RECEIVED_BY_NAME_W), STR (RECEIVED_BY_ADDRTYPE_W),
-						    STR (RECEIVED_BY_EMAIL_ADDRESS_W), NULL, TAG (RECEIVED_BY_SEARCH_KEY));
+		GMimeMailboxAddress *mailbox = extract_mailbox (ctx, props, STR (RECEIVED_BY_NAME_W), STR (RECEIVED_BY_ADDRTYPE_W),
+								STR (RECEIVED_BY_EMAIL_ADDRESS_W), NULL, TAG (RECEIVED_BY_SEARCH_KEY));
 
-		if (ia) {
-			g_mime_internet_address_list_add (g_mime_message_get_to (message), ia);
-			g_object_unref (ia);
+		if (mailbox) {
+			g_mime_internet_address_list_add (g_mime_message_get_to (message), GMIME_INTERNET_ADDRESS (mailbox));
+			g_object_unref (mailbox);
 		}
 	}
 }

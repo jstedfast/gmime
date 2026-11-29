@@ -252,7 +252,7 @@ validate_domain (const char *value)
 static gboolean
 validate_value (GMimeReceivedClauseId id, const char *value, GError **error)
 {
-	GMimeInternetAddress *mailbox;
+	GMimeMailboxAddress *mailbox;
 	const unsigned char *p;
 	const char *end, *inend;
 	gboolean valid;

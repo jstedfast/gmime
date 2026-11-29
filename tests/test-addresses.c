@@ -128,7 +128,7 @@ test_domain_whitespace (void)
 	g_mime_domain_list_add (list, "");
 	g_mime_domain_list_add (list, "last.example");
 	for (i = 0; i < G_N_ELEMENTS (whitespace); i++) {
-		GMimeInternetAddress *address;
+		GMimeMailboxAddress *address;
 		GMimeDomainList *parsed;
 		GError *error = NULL;
 		char buffer[7] = { 0 };
@@ -182,7 +182,7 @@ test_domain_whitespace (void)
 
 		text = g_strconcat ("<@first.example,@", buffer, ",@last.example:user@example.com>", NULL);
 		address = g_mime_mailbox_address_parse (NULL, text, -1, &error);
-		parsed = address ? g_mime_mailbox_address_get_route (GMIME_MAILBOX_ADDRESS (address)) : NULL;
+		parsed = address ? g_mime_mailbox_address_get_route (address) : NULL;
 		testsuite_check ("Mailbox source-route parser whitespace U+%04X", whitespace[i]);
 		if (valid ? parsed && error == NULL && g_mime_domain_list_length (parsed) == 3 &&
 		    !strcmp (g_mime_domain_list_get_domain (parsed, 1), buffer) :
@@ -191,9 +191,9 @@ test_domain_whitespace (void)
 		else
 			testsuite_check_failed ("unexpected mailbox route or error");
 		if (address) {
-			check_string (g_mime_internet_address_to_string (address, NULL, FALSE), text,
+			check_string (g_mime_internet_address_to_string (GMIME_INTERNET_ADDRESS (address), NULL, FALSE), text,
 				      "mailbox display formatting retains Unicode-only route domains");
-			check_string (g_mime_internet_address_to_string (address, NULL, TRUE), text,
+			check_string (g_mime_internet_address_to_string (GMIME_INTERNET_ADDRESS (address), NULL, TRUE), text,
 				      "mailbox transport formatting retains Unicode-only route domains");
 		}
 		g_clear_object (&address);
@@ -218,25 +218,23 @@ test_mailboxes (void)
 		"not an address", "user@", "user@example.com garbage", "user@example.com,other@example.com",
 		"Name <user@example.com>", "\"bad\nlocal\"@example.com", "a..b@example.com", "a.@example.com"
 	};
-	GMimeInternetAddress *ia;
 	GMimeMailboxAddress *mailbox;
 	GMimeFormatOptions *options = g_mime_format_options_new ();
 	GError *error = NULL;
 	const char *raw;
 	guint i;
 
-	ia = g_mime_mailbox_address_new (" \302\240J\303\266rg ", "\"local@part\" (local) @ xn--mnich-kva.example (domain)", &error);
-	check (ia != NULL && error == NULL, "construct a fully consumed mailbox without IDN decoding");
-	if (!ia)
+	mailbox = g_mime_mailbox_address_new (" \302\240J\303\266rg ", "\"local@part\" (local) @ xn--mnich-kva.example (domain)", &error);
+	check (mailbox != NULL && error == NULL, "construct a fully consumed mailbox without IDN decoding");
+	if (!mailbox)
 		goto done;
-	mailbox = GMIME_MAILBOX_ADDRESS (ia);
 	check_string (g_mime_mailbox_address_get_local_part (mailbox), "\"local@part\"", "local part uses the parsed at-sign");
 	check (!strcmp (g_mime_mailbox_address_get_raw_domain (mailbox), "xn--mnich-kva.example"), "stored mailbox domain");
 	check (!g_mime_mailbox_address_is_international (mailbox), "an ASCII A-label is not international");
-	check_string (g_mime_internet_address_to_string (ia, NULL, FALSE),
+	check_string (g_mime_internet_address_to_string (GMIME_INTERNET_ADDRESS (mailbox), NULL, FALSE),
 		      "\302\240J\303\266rg <\"local@part\"@xn--mnich-kva.example>", "display mailbox preserves Unicode name padding and A-labels");
 	g_mime_format_options_set_allow_international (options, TRUE);
-	check_string (g_mime_internet_address_to_string (ia, options, TRUE),
+	check_string (g_mime_internet_address_to_string (GMIME_INTERNET_ADDRESS (mailbox), options, TRUE),
 		      "\302\240J\303\266rg <\"local@part\"@xn--mnich-kva.example>", "international mailbox transport preserves Unicode name padding and A-labels");
 	raw = g_mime_mailbox_address_get_addrspec (mailbox);
 	for (i = 0; i < G_N_ELEMENTS (invalid); i++) {
@@ -256,7 +254,7 @@ test_mailboxes (void)
 	check (g_mime_mailbox_address_set_addrspec (mailbox, "local", &error) &&
 	       g_mime_mailbox_address_is_international (mailbox), "international route affects a nonempty mailbox");
 	check (!strcmp (g_mime_mailbox_address_get_raw_domain (mailbox), ""), "domainless mailbox has an empty domain");
-	g_object_unref (ia);
+	g_object_unref (mailbox);
 	check_string (g_mime_mailbox_address_encode_addrspec ("a\\@b@xn--mnich-kva.example"),
 		      "a%40b@xn--mnich-kva.example", "IDN helpers use looser escaped-at parsing");
 	check_string (g_mime_mailbox_address_decode_addrspec ("a@xn--a"), "a@xn--a",
@@ -293,19 +291,17 @@ test_idn_accessors (void)
 		{ "user@[xn--literal]", "user@[xn--literal]", "user@[xn--literal]" },
 		{ "user@[IPv6:::1]", "user@[IPv6:::1]", "user@[IPv6:::1]" }
 	};
-	GMimeInternetAddress *address, *parsed;
-	GMimeMailboxAddress *mailbox;
+	GMimeMailboxAddress *mailbox, *parsed;
 	GMimeFormatOptions *options = g_mime_format_options_new ();
 	const char *at, *raw;
 	guint i;
 
 	g_mime_format_options_set_allow_international (options, TRUE);
 	for (i = 0; i < G_N_ELEMENTS (cases); i++) {
-		address = g_mime_mailbox_address_new (NULL, cases[i].raw, NULL);
-		check (address != NULL, "construct mailbox preserving its IDN representation");
-		if (!address)
+		mailbox = g_mime_mailbox_address_new (NULL, cases[i].raw, NULL);
+		check (mailbox != NULL, "construct mailbox preserving its IDN representation");
+		if (!mailbox)
 			continue;
-		mailbox = GMIME_MAILBOX_ADDRESS (address);
 		at = strrchr (cases[i].raw, '@');
 		check (!strcmp (g_mime_mailbox_address_get_addrspec (mailbox), cases[i].raw) &&
 		       !strcmp (g_mime_mailbox_address_get_raw_domain (mailbox), at ? at + 1 : ""),
@@ -320,33 +316,33 @@ test_idn_accessors (void)
 		check (raw == g_mime_mailbox_address_get_addrspec (mailbox) && !strcmp (raw, cases[i].raw),
 		       "IDN accessors do not mutate the mailbox");
 		if (at)
-			check_string (g_mime_internet_address_to_string (address, NULL, TRUE), cases[i].encoded,
+			check_string (g_mime_internet_address_to_string (GMIME_INTERNET_ADDRESS (mailbox), NULL, TRUE), cases[i].encoded,
 				      "transport formatting explicitly encodes the domain");
 		if (at) {
 			parsed = g_mime_mailbox_address_parse (NULL, cases[i].raw, -1, NULL);
-			check (parsed && !strcmp (g_mime_mailbox_address_get_addrspec (GMIME_MAILBOX_ADDRESS (parsed)), cases[i].raw),
+			check (parsed && !strcmp (g_mime_mailbox_address_get_addrspec (parsed), cases[i].raw),
 			       "parsed mailboxes preserve IDN representation");
 			g_clear_object (&parsed);
 		}
-		g_object_unref (address);
+		g_object_unref (mailbox);
 	}
-	address = g_mime_mailbox_address_new (NULL, "a@xn--mnich-kva.example", NULL);
+	mailbox = g_mime_mailbox_address_new (NULL, "a@xn--mnich-kva.example", NULL);
 	parsed = g_mime_mailbox_address_new (NULL, "a@m\303\274nich.example", NULL);
-	check (!g_mime_internet_address_equal (address, parsed), "mailbox equality distinguishes A-label and Unicode domains");
-	check_string (g_mime_internet_address_to_string (address, options, TRUE), "a@xn--mnich-kva.example",
+	check (!g_mime_internet_address_equal (GMIME_INTERNET_ADDRESS (mailbox), GMIME_INTERNET_ADDRESS (parsed)),
+	       "mailbox equality distinguishes A-label and Unicode domains");
+	check_string (g_mime_internet_address_to_string (GMIME_INTERNET_ADDRESS (mailbox), options, TRUE), "a@xn--mnich-kva.example",
 		      "international transport preserves A-labels");
-	check_string (g_mime_internet_address_to_string (parsed, options, TRUE), "a@m\303\274nich.example",
+	check_string (g_mime_internet_address_to_string (GMIME_INTERNET_ADDRESS (parsed), options, TRUE), "a@m\303\274nich.example",
 		      "international transport preserves Unicode domains");
-	mailbox = GMIME_MAILBOX_ADDRESS (address);
 	check (g_mime_mailbox_address_set_addrspec (mailbox, "a@b\303\274cher.example", NULL),
 	       "update the stored domain");
 	check_string (g_mime_mailbox_address_get_address (mailbox, TRUE), "a@xn--bcher-kva.example",
 		      "encoding reads the updated domain");
-	check_string (g_mime_internet_address_to_string (address, NULL, TRUE), "a@xn--bcher-kva.example",
+	check_string (g_mime_internet_address_to_string (GMIME_INTERNET_ADDRESS (mailbox), NULL, TRUE), "a@xn--bcher-kva.example",
 		      "transport formatting reads the updated domain");
 	check_string (g_mime_mailbox_address_get_address (mailbox, FALSE), "a@b\303\274cher.example",
 		      "decoding reads the updated domain");
-	g_object_unref (address);
+	g_object_unref (mailbox);
 	g_object_unref (parsed);
 	g_mime_format_options_unref (options);
 }
@@ -434,7 +430,8 @@ test_ordering (void)
 		{ "User", "user", -1 }, { "", "", 0 },
 		{ "a@[IPv6:ABCD::1]", "a@[ipv6:abcd::1]", 0 }
 	};
-	GMimeInternetAddress *left, *right;
+	GMimeMailboxAddress *left, *right;
+	GMimeGroupAddress *group;
 	GMimeInternetAddressList *list, *other;
 	guint i;
 	int result;
@@ -442,7 +439,7 @@ test_ordering (void)
 	for (i = 0; i < G_N_ELEMENTS (names); i++) {
 		left = g_mime_mailbox_address_new (names[i].left, "a@example.com", NULL);
 		right = g_mime_mailbox_address_new (names[i].right, "a@example.com", NULL);
-		result = g_mime_internet_address_compare (left, right);
+		result = g_mime_internet_address_compare (GMIME_INTERNET_ADDRESS (left), GMIME_INTERNET_ADDRESS (right));
 		check (((result > 0) - (result < 0)) == names[i].sign, "case-sensitive UTF-8 name ordering");
 		g_object_unref (left);
 		g_object_unref (right);
@@ -452,24 +449,24 @@ test_ordering (void)
 		right = g_mime_mailbox_address_new ("same", addresses[i].right, NULL);
 		g_assert_nonnull (left);
 		g_assert_nonnull (right);
-		result = g_mime_internet_address_compare (left, right);
+		result = g_mime_internet_address_compare (GMIME_INTERNET_ADDRESS (left), GMIME_INTERNET_ADDRESS (right));
 		check (((result > 0) - (result < 0)) == addresses[i].sign,
 		       "mailbox ordering preserves local-part case and canonicalizes IDN domains");
-		result = g_mime_internet_address_compare (right, left);
+		result = g_mime_internet_address_compare (GMIME_INTERNET_ADDRESS (right), GMIME_INTERNET_ADDRESS (left));
 		check (((result > 0) - (result < 0)) == -addresses[i].sign, "mailbox ordering is antisymmetric");
-		check (g_mime_internet_address_compare (left, left) == 0, "mailbox ordering is reflexive");
+		check (g_mime_internet_address_compare (GMIME_INTERNET_ADDRESS (left), GMIME_INTERNET_ADDRESS (left)) == 0, "mailbox ordering is reflexive");
 		g_object_unref (left);
 		g_object_unref (right);
 	}
 	left = g_mime_mailbox_address_new ("same", "a@EXAMPLE.COM", NULL);
 	right = g_mime_mailbox_address_new ("same", "a@example.com", NULL);
-	check (g_mime_internet_address_compare (left, right) == 0, "domain case does not affect mailbox ordering");
-	check (!g_mime_internet_address_equal (left, right), "ordering equality is not value equality");
+	check (g_mime_internet_address_compare (GMIME_INTERNET_ADDRESS (left), GMIME_INTERNET_ADDRESS (right)) == 0, "domain case does not affect mailbox ordering");
+	check (!g_mime_internet_address_equal (GMIME_INTERNET_ADDRESS (left), GMIME_INTERNET_ADDRESS (right)), "ordering equality is not value equality");
 	g_object_unref (right);
-	right = g_mime_group_address_new ("same");
-	check (g_mime_internet_address_compare (left, right) < 0, "equal-name mailboxes sort before groups");
+	group = g_mime_group_address_new ("same");
+	check (g_mime_internet_address_compare (GMIME_INTERNET_ADDRESS (left), GMIME_INTERNET_ADDRESS (group)) < 0, "equal-name mailboxes sort before groups");
 	g_object_unref (left);
-	g_object_unref (right);
+	g_object_unref (group);
 	list = g_mime_internet_address_list_parse_full (NULL, "a@example.com", -1, NULL);
 	other = g_mime_internet_address_list_parse_full (NULL, "a@example.com, b@example.com", -1, NULL);
 	check (g_mime_internet_address_list_compare (list, other) < 0, "list ordering uses length after equal prefixes");
@@ -554,6 +551,8 @@ test_parsing (void)
 	GMimeInternetAddressList *list;
 	GMimeInternetAddress *address;
 	GError *error = NULL;
+	GMimeMailboxAddress *mailbox;
+	GMimeGroupAddress *group;
 	const char bounded[] = { 'a', '@', 'b', '!', '!' };
 	const char nul[] = { 'a', '@', 'b', '\0', ',', 'x', '@', 'y' };
 	guint i, strict, mode;
@@ -577,11 +576,11 @@ test_parsing (void)
 	address = g_mime_internet_address_parse (NULL, bounded, 3, &error);
 	check (address != NULL && error == NULL, "single-address parsing honors exact nonterminated length");
 	g_clear_object (&address);
-	address = g_mime_mailbox_address_parse (NULL, "Team: a@example.com;", -1, &error);
-	check (address == NULL && error != NULL, "mailbox parser rejects groups");
+	mailbox = g_mime_mailbox_address_parse (NULL, "Team: a@example.com;", -1, &error);
+	check (mailbox == NULL && error != NULL, "mailbox parser rejects groups");
 	g_clear_error (&error);
-	address = g_mime_group_address_parse (NULL, "a@example.com", -1, &error);
-	check (address == NULL && error != NULL, "group parser rejects mailboxes");
+	group = g_mime_group_address_parse (NULL, "a@example.com", -1, &error);
+	check (group == NULL && error != NULL, "group parser rejects mailboxes");
 	g_clear_error (&error);
 	address = g_mime_internet_address_parse (NULL, "a@example.com, b@example.com", -1, &error);
 	check (address == NULL && error != NULL, "single-address parser rejects extra addresses");
@@ -590,25 +589,25 @@ test_parsing (void)
 	check (address == NULL && error != NULL, "bounded address parsing rejects embedded NUL");
 	g_clear_error (&error);
 	g_mime_parser_options_set_max_address_group_depth (options, 1);
-	address = g_mime_group_address_parse (options, "Outer: Inner: a@example.com;;", -1, &error);
-	check (address == NULL && error != NULL, "checked parser enforces group depth");
+	group = g_mime_group_address_parse (options, "Outer: Inner: a@example.com;;", -1, &error);
+	check (group == NULL && error != NULL, "checked parser enforces group depth");
 	g_clear_error (&error);
 	g_mime_parser_options_set_address_compliance_mode (options, GMIME_RFC_COMPLIANCE_LOOSER);
-	address = g_mime_mailbox_address_parse (options, "<a\\@b..@example.com>", -1, &error);
-	check (address != NULL && error == NULL, "looser compliance accepts escaped-at and trailing dots");
-	if (address)
-		check_string (g_strdup (g_mime_mailbox_address_get_addrspec (GMIME_MAILBOX_ADDRESS (address))),
+	mailbox = g_mime_mailbox_address_parse (options, "<a\\@b..@example.com>", -1, &error);
+	check (mailbox != NULL && error == NULL, "looser compliance accepts escaped-at and trailing dots");
+	if (mailbox)
+		check_string (g_strdup (g_mime_mailbox_address_get_addrspec (mailbox)),
 			      "a%40b..@example.com", "looser local part normalization");
-	g_clear_object (&address);
+	g_clear_object (&mailbox);
 	for (i = 0; i < G_N_ELEMENTS (looser); i++) {
 		for (mode = 0; mode < 3; mode++) {
 			g_mime_parser_options_set_address_compliance_mode (options,
 				mode == 0 ? GMIME_RFC_COMPLIANCE_STRICT :
 				mode == 1 ? GMIME_RFC_COMPLIANCE_LOOSE : GMIME_RFC_COMPLIANCE_LOOSER);
-			address = g_mime_mailbox_address_parse (options, looser[i], -1, &error);
-			check ((address != NULL) == (mode == 2) && (error != NULL) == (mode != 2),
+			mailbox = g_mime_mailbox_address_parse (options, looser[i], -1, &error);
+			check ((mailbox != NULL) == (mode == 2) && (error != NULL) == (mode != 2),
 			       "looser local-part extensions are gated by compliance mode");
-			g_clear_object (&address);
+			g_clear_object (&mailbox);
 			g_clear_error (&error);
 		}
 	}
@@ -690,6 +689,16 @@ check_slice_result (char *actual, char *expected, GError **error, GError **expec
 	g_free (expected);
 }
 
+static GMimeInternetAddress *
+parse_address_kind (GType type, GMimeParserOptions *options, const char *text, gssize length, GError **error)
+{
+	if (type == GMIME_TYPE_MAILBOX_ADDRESS)
+		return GMIME_INTERNET_ADDRESS (g_mime_mailbox_address_parse (options, text, length, error));
+	if (type == GMIME_TYPE_GROUP_ADDRESS)
+		return GMIME_INTERNET_ADDRESS (g_mime_group_address_parse (options, text, length, error));
+	return g_mime_internet_address_parse (options, text, length, error);
+}
+
 static void
 test_bounded_parsing (void)
 {
@@ -701,9 +710,7 @@ test_bounded_parsing (void)
 		"\"Display \303\251\" <a@b>", "\377@b", "@one,,@two.", "\"",
 		" ", "a (unterminated\\", "=?utf-8?q?Name?= <a@b>"
 	};
-	static GMimeInternetAddress *(*parsers[]) (GMimeParserOptions *, const char *, gssize, GError **) = {
-		g_mime_internet_address_parse, g_mime_mailbox_address_parse, g_mime_group_address_parse
-	};
+	const GType types[] = { GMIME_TYPE_INTERNET_ADDRESS, GMIME_TYPE_MAILBOX_ADDRESS, GMIME_TYPE_GROUP_ADDRESS };
 	GMimeParserOptions *options = g_mime_parser_options_new ();
 	GString *warnings = g_string_new (NULL);
 	GError *error = NULL, *expected_error = NULL;
@@ -738,14 +745,14 @@ test_bounded_parsing (void)
 				check_slice_result (actual, expected, &error, &expected_error, warnings, expected_warnings);
 				g_free (expected_warnings);
 
-				for (parser = 0; parser < G_N_ELEMENTS (parsers); parser++) {
+				for (parser = 0; parser < G_N_ELEMENTS (types); parser++) {
 					g_string_truncate (warnings, 0);
-					address = parsers[parser] (options, terminated, -1, &expected_error);
+					address = parse_address_kind (types[parser], options, terminated, -1, &expected_error);
 					expected = address ? g_mime_internet_address_to_string (address, NULL, FALSE) : NULL;
 					g_clear_object (&address);
 					expected_warnings = g_strdup (warnings->str);
 					g_string_truncate (warnings, 0);
-					address = parsers[parser] (options, slice, length, &error);
+					address = parse_address_kind (types[parser], options, slice, length, &error);
 					actual = address ? g_mime_internet_address_to_string (address, NULL, FALSE) : NULL;
 					g_clear_object (&address);
 					check_slice_result (actual, expected, &error, &expected_error, warnings, expected_warnings);
@@ -867,20 +874,20 @@ static void
 test_international_formatting (void)
 {
 	GMimeFormatOptions *options = g_mime_format_options_new ();
-	GMimeInternetAddress *address = g_mime_mailbox_address_new ("A \"B\" C", "a@example.com", NULL);
+	GMimeMailboxAddress *address = g_mime_mailbox_address_new ("A \"B\" C", "a@example.com", NULL);
 	GMimeHeaderList *headers = g_mime_header_list_new (NULL);
 	GMimeHeader *header;
 
 	g_mime_format_options_set_allow_international (options, TRUE);
 	g_mime_format_options_set_max_line_length (options, 61);
-	check_string (g_mime_internet_address_to_string (address, options, TRUE),
+	check_string (g_mime_internet_address_to_string (GMIME_INTERNET_ADDRESS (address), options, TRUE),
 		      "\"A \\\"B\\\" C\" <a@example.com>", "international phrases escape embedded quotes");
-	g_mime_internet_address_set_name (address, "A\\B");
-	check_string (g_mime_internet_address_to_string (address, options, TRUE),
+	g_mime_internet_address_set_name (GMIME_INTERNET_ADDRESS (address), "A\\B");
+	check_string (g_mime_internet_address_to_string (GMIME_INTERNET_ADDRESS (address), options, TRUE),
 		      "\"A\\\\B\" <a@example.com>", "international phrases escape backslashes");
 	g_object_unref (address);
 	address = g_mime_mailbox_address_new ("Jos\303\251", "a@example.com", NULL);
-	check_string (g_mime_internet_address_to_string (address, NULL, TRUE),
+	check_string (g_mime_internet_address_to_string (GMIME_INTERNET_ADDRESS (address), NULL, TRUE),
 		      "=?utf-8?b?Sm9zw6k=?= <a@example.com>", "default address name charset is UTF-8");
 	g_mime_header_list_append (headers, "From", "", NULL);
 	header = g_mime_header_list_get_header_at (headers, 0);

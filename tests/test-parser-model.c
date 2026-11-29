@@ -1644,14 +1644,14 @@ test_lazy_message_metadata (void)
 		for (type = 0; type < G_N_ELEMENTS (address_names); type++) {
 			GMimeInternetAddressList *list = g_mime_message_get_addresses (message, type);
 			GMimeHeader *header = g_mime_header_list_get_header (headers, address_names[type]);
-			GMimeInternetAddress *mailbox;
+			GMimeMailboxAddress *mailbox;
 
 			testsuite_header_set_raw_text (header, " changed@example.com\r\n");
 			g_assert_cmpuint (g_mime_internet_address_list_length (list), ==, 0);
 			g_assert_cmpuint (priv->lazy_loaded & (1u << type), ==, 0);
 			mailbox = g_mime_mailbox_address_new ("New", "new@example.com", &error);
 			g_assert_no_error (error);
-			g_mime_internet_address_list_add (list, mailbox);
+			g_mime_internet_address_list_add (list, GMIME_INTERNET_ADDRESS (mailbox));
 			g_object_unref (mailbox);
 			g_assert_true (g_mime_message_get_addresses (message, type) == list);
 			g_assert_cmpuint (g_mime_internet_address_list_length (list), ==, 1);

@@ -54,16 +54,16 @@ group_clone (GMimeInternetAddress *ia)
 	GMimeGroupAddressPrivate *group_priv = _g_mime_group_address_get_private (GMIME_GROUP_ADDRESS (ia));
 	GMimeInternetAddressList *members = g_mime_internet_address_list_clone (group_priv->members);
 	GMimeInternetAddressPrivate *ia_priv = _g_mime_internet_address_get_private (ia);
-	GMimeInternetAddress *clone = g_mime_group_address_new (ia_priv->name);
+	GMimeGroupAddress *clone = g_mime_group_address_new (ia_priv->name);
 	GMimeInternetAddressPrivate *clone_priv;
 
-	g_mime_group_address_set_members (GMIME_GROUP_ADDRESS (clone), members);
-	clone_priv = _g_mime_internet_address_get_private (clone);
+	g_mime_group_address_set_members (clone, members);
+	clone_priv = _g_mime_internet_address_get_private (GMIME_INTERNET_ADDRESS (clone));
 
 	clone_priv->charset = g_strdup (ia_priv->charset);
 	g_object_unref (members);
 
-	return clone;
+	return GMIME_INTERNET_ADDRESS (clone);
 }
 
 static gboolean
@@ -152,15 +152,15 @@ g_mime_group_address_finalize (GObject *object)
  *
  * Note: The @name string should be in UTF-8.
  **/
-GMimeInternetAddress *
+GMimeGroupAddress *
 g_mime_group_address_new (const char *name)
 {
-	GMimeInternetAddress *group;
+	GMimeGroupAddress *group;
 
 	g_return_val_if_fail (name == NULL || g_utf8_validate (name, -1, NULL), NULL);
 
 	group = g_object_new (GMIME_TYPE_GROUP_ADDRESS, NULL);
-	_g_mime_internet_address_set_name (group, name);
+	_g_mime_internet_address_set_name ((GMimeInternetAddress *) group, name);
 
 	return group;
 }
@@ -174,10 +174,12 @@ g_mime_group_address_new (const char *name)
  *
  * Returns: (nullable) (transfer full): exactly one group, or %NULL on error.
  **/
-GMimeInternetAddress *
+GMimeGroupAddress *
 g_mime_group_address_parse (GMimeParserOptions *options, const char *str, gssize length, GError **error)
 {
-	return _g_mime_internet_address_parse (options, str, length, GMIME_TYPE_GROUP_ADDRESS, error);
+	GMimeInternetAddress *address = _g_mime_internet_address_parse (options, str, length, GMIME_TYPE_GROUP_ADDRESS, error);
+
+	return GMIME_GROUP_ADDRESS (address);
 }
 
 
@@ -203,6 +205,7 @@ g_mime_group_address_set_members (GMimeGroupAddress *group, GMimeInternetAddress
 		return;
 
 	g_object_ref (members);
+
 	if (group_priv->members) {
 		g_mime_event_remove (group_priv->members->changed, (GMimeEventCallback) members_changed, group);
 		g_object_unref (group_priv->members);

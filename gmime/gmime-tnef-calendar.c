@@ -186,8 +186,8 @@ mailbox (const char *type, const char *email, const char *smtp, const GValue *ke
 {
 	gboolean is_smtp = !type || !*type || !g_ascii_strcasecmp (type, "SMTP");
 	const char *candidate = is_smtp && email && *email ? email : smtp;
-	GMimeInternetAddress *mailbox_address;
 	char *result = NULL, *allocated = NULL;
+	GMimeMailboxAddress *mailbox;
 
 	if ((!candidate || !*candidate) && is_smtp) {
 		GBytes *key_bytes = get_bytes (key);
@@ -199,8 +199,8 @@ mailbox (const char *type, const char *email, const char *smtp, const GValue *ke
 		candidate = candidate && !g_ascii_strncasecmp (candidate, "SMTP:", 5) ? candidate + 5 : NULL;
 	}
 
-	if (candidate && *candidate && !strpbrk (candidate, "\r\n") && (mailbox_address = g_mime_mailbox_address_parse (NULL, candidate, -1, NULL))) {
-		const char *addr = g_mime_mailbox_address_get_addrspec (GMIME_MAILBOX_ADDRESS (mailbox_address));
+	if (candidate && *candidate && !strpbrk (candidate, "\r\n") && (mailbox = g_mime_mailbox_address_parse (NULL, candidate, -1, NULL))) {
+		const char *addr = g_mime_mailbox_address_get_addrspec (mailbox);
 
 		if (addr && strchr (addr, '@')) {
 			char *escaped = g_uri_escape_string (addr, "@!$'()*+-._~", FALSE);
@@ -209,7 +209,7 @@ mailbox (const char *type, const char *email, const char *smtp, const GValue *ke
 			g_free (escaped);
 		}
 
-		g_object_unref (mailbox_address);
+		g_object_unref (mailbox);
 	}
 
 	g_free (allocated);
