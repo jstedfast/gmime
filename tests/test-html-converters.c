@@ -565,6 +565,22 @@ test_unwrap_noscript_moved_anchor (void)
 }
 
 static void
+test_unwrap_noscript_between_list_items (void)
+{
+	GMimeTextConverter *converter = g_mime_html_to_html_new ();
+	const char *input = "<a><dt><noscript><dd><div><div><div><div><div><div><p></a><p>";
+	const char *expected = "<a><dt><dd><div><div><div><div><div><div><p></a></a><p>";
+
+	/* The dd closes the dt across the omitted wrapper. The first end tag
+	 * moves the anchor across eight blocks; the next paragraph closes it. */
+	check (converter, input, expected);
+	check (converter, expected, expected);
+	g_mime_html_to_html_set_no_script_handling (GMIME_HTML_TO_HTML (converter), GMIME_HTML_NO_SCRIPT_HANDLING_SCRIPTING_DISABLED);
+	check (converter, input, input);
+	g_object_unref (converter);
+}
+
+static void
 test_anchor_moves_across_folded_blocks_at_depth_limit (void)
 {
 	static const struct { guint blocks; const char *end_tags; } cases[] = {
@@ -1024,6 +1040,7 @@ main (int argc, char **argv)
 	g_test_add_func ("/html-converters/paragraph-closes-anchor-after-blocks", test_paragraph_closes_anchor_after_blocks);
 	g_test_add_func ("/html-converters/anchor-moves-across-folded-blocks-at-depth-limit", test_anchor_moves_across_folded_blocks_at_depth_limit);
 	g_test_add_func ("/html-converters/unwrap-noscript-moved-anchor", test_unwrap_noscript_moved_anchor);
+	g_test_add_func ("/html-converters/unwrap-noscript-between-list-items", test_unwrap_noscript_between_list_items);
 	g_test_add_func ("/html-converters/paragraph-deleted-anchor", test_paragraph_deleted_anchor);
 	g_test_add_func ("/html-converters/fragments", test_fragments);
 	g_test_add_func ("/html-converters/filter", test_html_filter);

@@ -213,6 +213,10 @@ static ElementFlags
 get_html_flags (HtmlTree *tree, GMimeHtmlTagId id, const char *name)
 {
 	switch (id) {
+	case GMIME_HTML_TAG_NO_SCRIPT:
+		/* An omitted wrapper cannot prevent the next li, dd or dt from
+		 * implicitly closing the previous item in the emitted HTML. */
+		return tree->unwrap_noscript ? F_Special : F_Special | F_ListItemStop;
 	case GMIME_HTML_TAG_APPLET:
 	case GMIME_HTML_TAG_CAPTION:
 	case GMIME_HTML_TAG_MARQUEE:
@@ -280,7 +284,6 @@ get_html_flags (HtmlTree *tree, GMimeHtmlTagId id, const char *name)
 	case GMIME_HTML_TAG_NAV:
 	case GMIME_HTML_TAG_NO_EMBED:
 	case GMIME_HTML_TAG_NO_FRAMES:
-	case GMIME_HTML_TAG_NO_SCRIPT:
 	case GMIME_HTML_TAG_PARAM:
 	case GMIME_HTML_TAG_PLAIN_TEXT:
 	case GMIME_HTML_TAG_PRE:
