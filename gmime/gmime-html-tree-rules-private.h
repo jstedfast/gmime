@@ -33,7 +33,6 @@ static void insert_implied_body (HtmlTree *tree);
 static gboolean in_scope (HtmlTree *tree, int index, int boundary);
 static void generate_implied_end_tags (HtmlTree *tree);
 static gboolean has_implied_end_tag (HtmlTree *tree, Entry entry);
-static gboolean is_heading (HtmlTree *tree, GMimeHtmlTagId id);
 static ElementFlags get_html_flags (HtmlTree *tree, GMimeHtmlTagId id, const char *name);
 static ElementFlags get_foreign_flags (HtmlTree *tree, GMimeHtmlNamespace ns, GMimeHtmlToken *tag);
 static gboolean is_foreign_content_breakout (HtmlTree *tree, GMimeHtmlToken *tag);
@@ -201,12 +200,6 @@ has_implied_end_tag (HtmlTree *tree, Entry entry)
 	default:
 		return FALSE;
 	}
-}
-
-static gboolean
-is_heading (HtmlTree *tree, GMimeHtmlTagId id)
-{
-	return id >= GMIME_HTML_TAG_H1 && id <= GMIME_HTML_TAG_H6;
 }
 
 static ElementFlags
@@ -872,10 +865,14 @@ process_html_start_tag (HtmlTree *tree, GMimeHtmlToken *tag, InsertionMode entry
 	case GMIME_HTML_TAG_H6:
 		close_p_in_button_scope (tree);
 
-		if (stack_count (tree) > 0 &&
-		    stack_entry (tree, stack_count (tree) - 1)->Namespace == GMIME_HTML_NAMESPACE_HTML &&
-		    is_heading (tree, stack_entry (tree, stack_count (tree) - 1)->Id))
-			pop_through (tree, (stack_count (tree) - 1));
+		/* Consecutive omitted noscript wrappers fold into one stack entry
+		 * and do not separate the headings in the output. */
+		index = stack_count (tree) - 1;
+		if (tree->unwrap_noscript && stack_is_top_html (tree, GMIME_HTML_TAG_NO_SCRIPT))
+			index--;
+
+		if (index >= 0 && index == stack_top (tree)->PrevHeading)
+			pop_through (tree, index);
 
 		push_html (tree, tag);
 		return;
