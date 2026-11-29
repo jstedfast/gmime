@@ -291,6 +291,12 @@ have changed.
 directly to `g_mime_stream_cat_add_source()` or `g_mime_stream_filter_add()`;
 use `GMIME_STREAM()` when passing them to generic stream APIs.
 
+`g_mime_stream_filter_add()` no longer returns an ID. If you need to remove
+a filter later, keep the filter object rather than an integer ID and pass it
+to `g_mime_stream_filter_remove(stream, filter)`. This removes the first
+occurrence and returns `FALSE` if the filter was not found. It replaces both
+the old ID-based `remove()` and the object-based `remove_filter()`.
+
 Streams retain reference-counted lifetime rules.
 `g_mime_stream_close()` does not unref the wrapper, and an extra
 reference does not prevent another caller from explicitly closing a shared

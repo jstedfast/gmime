@@ -46,10 +46,14 @@ GMimeStreamFilter *g_mime_stream_filter_new (GMimeStream *stream);
 
 GMimeStream *g_mime_stream_filter_get_source (GMimeStreamFilter *stream);
 
-int g_mime_stream_filter_add (GMimeStreamFilter *stream, GMimeFilter *filter);
+void g_mime_stream_filter_add (GMimeStreamFilter *stream, GMimeFilter *filter);
+void g_mime_stream_filter_insert (GMimeStreamFilter *stream, int index, GMimeFilter *filter);
 gboolean g_mime_stream_filter_contains (GMimeStreamFilter *stream, GMimeFilter *filter);
-gboolean g_mime_stream_filter_remove_filter (GMimeStreamFilter *stream, GMimeFilter *filter);
-void g_mime_stream_filter_remove (GMimeStreamFilter *stream, int id);
+int g_mime_stream_filter_index_of (GMimeStreamFilter *stream, GMimeFilter *filter);
+gboolean g_mime_stream_filter_remove (GMimeStreamFilter *stream, GMimeFilter *filter);
+GMimeFilter *g_mime_stream_filter_remove_at (GMimeStreamFilter *stream, int index);
+GMimeFilter *g_mime_stream_filter_get_filter (GMimeStreamFilter *stream, int index);
+int g_mime_stream_filter_get_count (GMimeStreamFilter *stream);
 
 void g_mime_stream_filter_set_owner (GMimeStreamFilter *stream, gboolean owner);
 gboolean g_mime_stream_filter_get_owner (GMimeStreamFilter *stream);

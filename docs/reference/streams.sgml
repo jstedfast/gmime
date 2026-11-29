@@ -225,9 +225,11 @@
     (un)compressed.</para>
 
     <para>Filter membership is checked by instance identity. Removing
-    a filter instance removes its first occurrence; the existing ID-based
-    removal identifies a particular occurrence. Duplicate entries each
-    retain a reference. The source accessor returns a borrowed stream.
+    a filter instance removes its first occurrence. Duplicate entries each
+    retain a reference. Indices are zero-based and shift when filters are
+    inserted or removed. Inserting at the count appends. Looking up a filter
+    by index borrows it; removing it by index transfers its reference to
+    the caller. The source accessor returns a borrowed stream.
     Avoid changing the chain or manipulating the source while filtered
     output is buffered.</para>
 

@@ -61,18 +61,11 @@
 #define READ_PAD (64)		/* bytes padded before buffer */
 #define READ_SIZE (4096)
 
-struct _filter {
-	struct _filter *next;
-	GMimeFilter *filter;
-	int id;
-};
-
 struct _GMimeStreamFilterPrivate {
 	GMimeStream *source;
 	gboolean owner;
 
-	struct _filter *filters;
-	int filterid;		/* next filter id */
+	GPtrArray *filters;
 	
 	char *realbuffer;	/* buffer - READ_PAD */
 	char *buffer;		/* READ_SIZE bytes */
@@ -144,8 +137,7 @@ g_mime_stream_filter_init (GMimeStreamFilter *stream)
 
 	priv->source = NULL;
 	priv->owner = FALSE;
-	priv->filters = NULL;
-	priv->filterid = 0;
+	priv->filters = g_ptr_array_new_with_free_func (g_object_unref);
 	priv->realbuffer = g_malloc (READ_SIZE + READ_PAD);
 	priv->buffer = priv->realbuffer + READ_PAD;
 	priv->last_was_read = FALSE;
@@ -160,15 +152,8 @@ g_mime_stream_filter_finalize (GObject *object)
 {
 	GMimeStreamFilter *filter = (GMimeStreamFilter *) object;
 	GMimeStreamFilterPrivate *priv = _g_mime_stream_filter_get_private (filter);
-	struct _filter *node, *next;
-	
-	node = priv->filters;
-	while (node) {
-		next = node->next;
-		g_object_unref (node->filter);
-		g_free (node);
-		node = next;
-	}
+
+	g_ptr_array_unref (priv->filters);
 	
 	g_free (priv->realbuffer);
 	
@@ -184,8 +169,8 @@ stream_read (GMimeStream *stream, char *buf, size_t n)
 {
 	GMimeStreamFilter *filter = (GMimeStreamFilter *) stream;
 	GMimeStreamFilterPrivate *priv = _g_mime_stream_filter_get_private (filter);
-	struct _filter *node;
 	ssize_t nread;
+	guint i;
 	
 	priv->last_was_read = TRUE;
 	
@@ -206,13 +191,11 @@ stream_read (GMimeStream *stream, char *buf, size_t n)
 				/* At EOF, flush any data buffered by the filters once. */
 				priv->filtered = priv->buffer;
 				priv->filteredlen = 0;
-				node = priv->filters;
 				
-				while (node != NULL) {
-					g_mime_filter_complete (node->filter, priv->filtered, priv->filteredlen,
+				for (i = 0; i < priv->filters->len; i++) {
+					g_mime_filter_complete (priv->filters->pdata[i], priv->filtered, priv->filteredlen,
 								presize, &priv->filtered, &priv->filteredlen,
 								&presize);
-					node = node->next;
 				}
 				
 				nread = priv->filteredlen;
@@ -224,13 +207,10 @@ stream_read (GMimeStream *stream, char *buf, size_t n)
 		} else {
 			priv->filtered = priv->buffer;
 			priv->filteredlen = nread;
-			node = priv->filters;
 			
-			while (node != NULL) {
-				g_mime_filter_filter (node->filter, priv->filtered, priv->filteredlen, presize,
+			for (i = 0; i < priv->filters->len; i++) {
+				g_mime_filter_filter (priv->filters->pdata[i], priv->filtered, priv->filteredlen, presize,
 						      &priv->filtered, &priv->filteredlen, &presize);
-				
-				node = node->next;
 			}
 		}
 	}
@@ -288,8 +268,8 @@ stream_write (GMimeStream *stream, const char *buf, size_t n)
 	GMimeStreamFilterPrivate *priv = _g_mime_stream_filter_get_private (filter);
 	char *buffer = (char *) buf;
 	ssize_t nwritten = n;
-	struct _filter *node;
 	size_t presize;
+	guint i;
 	
 	/* Do not overwrite a filter's retained completion buffer with new input
 	 * until a previous failed flush has finished writing it. */
@@ -299,13 +279,10 @@ stream_write (GMimeStream *stream, const char *buf, size_t n)
 	priv->last_was_read = FALSE;
 	priv->flushed = FALSE;
 	
-	node = priv->filters;
 	presize = 0;
 
-	while (node != NULL) {
-		g_mime_filter_filter (node->filter, buffer, n, presize, &buffer, &n, &presize);
-		node = node->next;
-	}
+	for (i = 0; i < priv->filters->len; i++)
+		g_mime_filter_filter (priv->filters->pdata[i], buffer, n, presize, &buffer, &n, &presize);
 	
 	if (write_filtered (filter, &buffer, &n) == -1)
 		return -1;
@@ -319,8 +296,8 @@ stream_flush (GMimeStream *stream)
 {
 	GMimeStreamFilter *filter = (GMimeStreamFilter *) stream;
 	GMimeStreamFilterPrivate *priv = _g_mime_stream_filter_get_private (filter);
-	struct _filter *node;
 	size_t presize;
+	guint i;
 	
 	if (priv->last_was_read) {
 		/* no-op */
@@ -331,12 +308,10 @@ stream_flush (GMimeStream *stream)
 		priv->filtered = "";
 		priv->filteredlen = 0;
 		presize = 0;
-		node = priv->filters;
 
-		while (node != NULL) {
-			g_mime_filter_complete (node->filter, priv->filtered, priv->filteredlen, presize,
+		for (i = 0; i < priv->filters->len; i++) {
+			g_mime_filter_complete (priv->filters->pdata[i], priv->filtered, priv->filteredlen, presize,
 						&priv->filtered, &priv->filteredlen, &presize);
-			node = node->next;
 		}
 
 		/* Completion changes filter state. Keep its output for retries
@@ -379,7 +354,7 @@ stream_reset (GMimeStream *stream)
 {
 	GMimeStreamFilter *filter = (GMimeStreamFilter *) stream;
 	GMimeStreamFilterPrivate *priv = _g_mime_stream_filter_get_private (filter);
-	struct _filter *node;
+	guint i;
 	
 	if (g_mime_stream_reset (priv->source) == -1)
 		return -1;
@@ -390,12 +365,8 @@ stream_reset (GMimeStream *stream)
 	priv->last_was_read = FALSE;
 	priv->written = 0;
 	
-	/* and reset filters */
-	node = priv->filters;
-	while (node != NULL) {
-		g_mime_filter_reset (node->filter);
-		node = node->next;
-	}
+	for (i = 0; i < priv->filters->len; i++)
+		g_mime_filter_reset (priv->filters->pdata[i]);
 	
 	return 0;
 }
@@ -427,6 +398,7 @@ stream_substream (GMimeStream *stream, gint64 start, gint64 end)
 	GMimeStreamFilterPrivate *sub_priv;
 	GMimeStreamFilter *filter = (GMimeStreamFilter *) stream;
 	GMimeStreamFilter *sub;
+	guint i;
 	
 	sub = g_object_new (GMIME_TYPE_STREAM_FILTER, NULL);
 
@@ -436,29 +408,8 @@ stream_substream (GMimeStream *stream, gint64 start, gint64 end)
 	sub_priv->source = filter_priv->source;
 	g_object_ref (sub_priv->source);
 	
-	if (filter_priv->filters) {
-		struct _filter *node, *sub_node = NULL;
-		
-		node = filter_priv->filters;
-		while (node) {
-			struct _filter *copy = g_new (struct _filter, 1);
-			copy->filter = g_mime_filter_copy (node->filter);
-			copy->id = node->id;
-			
-			if (sub_node) {
-				sub_node->next = copy;
-				sub_node = copy;
-			} else {
-				sub_node = sub_priv->filters = copy;
-			}
-			
-			node = node->next;
-		}
-		
-		sub_node->next = NULL;
-		
-		sub_priv->filterid = filter_priv->filterid;
-	}
+	for (i = 0; i < filter_priv->filters->len; i++)
+		g_ptr_array_add (sub_priv->filters, g_mime_filter_copy (filter_priv->filters->pdata[i]));
 
 	g_mime_stream_construct ((GMimeStream *) sub, start, end);
 	
@@ -531,34 +482,42 @@ g_mime_stream_filter_get_source (GMimeStreamFilter *stream)
  * Adds @filter to @stream. Filters are applied in the same order in
  * which they are added. The same filter can be added more than once;
  * each occurrence retains its own reference.
- *
- * Returns: an id for the filter.
  **/
-int
+void
 g_mime_stream_filter_add (GMimeStreamFilter *stream, GMimeFilter *filter)
 {
 	GMimeStreamFilterPrivate *priv;
-	struct _filter **link, *node;
 	
-	g_return_val_if_fail (GMIME_IS_STREAM_FILTER (stream), -1);
-	g_return_val_if_fail (GMIME_IS_FILTER (filter), -1);
-	
-	g_object_ref (filter);
+	g_return_if_fail (GMIME_IS_STREAM_FILTER (stream));
+	g_return_if_fail (GMIME_IS_FILTER (filter));
 	
 	priv = _g_mime_stream_filter_get_private (stream);
-	
-	node = g_new (struct _filter, 1);
-	node->next = NULL;
-	node->filter = filter;
-	node->id = priv->filterid++;
-	
-	link = &priv->filters;
-	while (*link)
-		link = &(*link)->next;
+	g_ptr_array_add (priv->filters, g_object_ref (filter));
+}
 
-	*link = node;
-	
-	return node->id;
+/**
+ * g_mime_stream_filter_insert:
+ * @stream: a #GMimeStreamFilter
+ * @index: zero-based insertion position, up to and including the filter count
+ * @filter: a #GMimeFilter
+ *
+ * Inserts a reference to @filter before the entry at @index, or appends it
+ * if @index equals the count. Do not modify the chain while filtered output
+ * is buffered.
+ **/
+void
+g_mime_stream_filter_insert (GMimeStreamFilter *stream, int index, GMimeFilter *filter)
+{
+	GMimeStreamFilterPrivate *priv;
+
+	g_return_if_fail (GMIME_IS_STREAM_FILTER (stream));
+	g_return_if_fail (GMIME_IS_FILTER (filter));
+
+	priv = _g_mime_stream_filter_get_private (stream);
+
+	g_return_if_fail (index >= 0 && (guint) index <= priv->filters->len);
+
+	g_ptr_array_insert (priv->filters, index, g_object_ref (filter));
 }
 
 
@@ -574,35 +533,33 @@ g_mime_stream_filter_add (GMimeStreamFilter *stream, GMimeFilter *filter)
 gboolean
 g_mime_stream_filter_contains (GMimeStreamFilter *stream, GMimeFilter *filter)
 {
-	GMimeStreamFilterPrivate *stream_priv;
-	struct _filter *node;
-
-	g_return_val_if_fail (GMIME_IS_STREAM_FILTER (stream), FALSE);
-	g_return_val_if_fail (GMIME_IS_FILTER (filter), FALSE);
-
-	stream_priv = _g_mime_stream_filter_get_private (stream);
-
-	for (node = stream_priv->filters; node; node = node->next) {
-		if (node->filter == filter)
-			return TRUE;
-	}
-
-	return FALSE;
-}
-
-static void
-remove_filter (struct _filter **link)
-{
-	struct _filter *node = *link;
-
-	/* Unlink before releasing the reference so finalizers see the updated chain. */
-	*link = node->next;
-	g_object_unref (node->filter);
-	g_free (node);
+	return g_mime_stream_filter_index_of (stream, filter) != -1;
 }
 
 /**
- * g_mime_stream_filter_remove_filter:
+ * g_mime_stream_filter_index_of:
+ * @stream: a #GMimeStreamFilter
+ * @filter: a #GMimeFilter
+ *
+ * Returns: the zero-based index of the first occurrence of @filter,
+ * compared by identity, or -1 if it is not present.
+ **/
+int
+g_mime_stream_filter_index_of (GMimeStreamFilter *stream, GMimeFilter *filter)
+{
+	GMimeStreamFilterPrivate *stream_priv;
+	guint index;
+
+	g_return_val_if_fail (GMIME_IS_STREAM_FILTER (stream), -1);
+	g_return_val_if_fail (GMIME_IS_FILTER (filter), -1);
+
+	stream_priv = _g_mime_stream_filter_get_private (stream);
+
+	return g_ptr_array_find (stream_priv->filters, filter, &index) ? (int) index : -1;
+}
+
+/**
+ * g_mime_stream_filter_remove:
  * @stream: a #GMimeStreamFilter
  * @filter: a #GMimeFilter
  *
@@ -615,60 +572,84 @@ remove_filter (struct _filter **link)
  * Returns: %TRUE if an occurrence was removed or %FALSE if not found.
  **/
 gboolean
-g_mime_stream_filter_remove_filter (GMimeStreamFilter *stream, GMimeFilter *filter)
+g_mime_stream_filter_remove (GMimeStreamFilter *stream, GMimeFilter *filter)
 {
 	GMimeStreamFilterPrivate *stream_priv;
-	struct _filter **link;
+	guint index;
 
 	g_return_val_if_fail (GMIME_IS_STREAM_FILTER (stream), FALSE);
 	g_return_val_if_fail (GMIME_IS_FILTER (filter), FALSE);
 
 	stream_priv = _g_mime_stream_filter_get_private (stream);
 
-	for (link = &stream_priv->filters; *link; link = &(*link)->next) {
-		if ((*link)->filter == filter) {
-			/* Duplicates are independent entries; remove only the first one. */
-			remove_filter (link);
-			return TRUE;
-		}
-	}
+	if (!g_ptr_array_find (stream_priv->filters, filter, &index))
+		return FALSE;
 
-	return FALSE;
+	/* Detach before unref: a finalizer may modify the chain. */
+	g_object_unref (g_ptr_array_steal_index (stream_priv->filters, index));
+
+	return TRUE;
 }
 
 
 /**
- * g_mime_stream_filter_remove:
+ * g_mime_stream_filter_remove_at:
  * @stream: a #GMimeStreamFilter
- * @id: filter id
+ * @index: zero-based position of an existing filter
  *
- * Removes a filter from the stream based on the id returned from
- * g_mime_stream_filter_add(). Other occurrences of the same filter are
- * unaffected. An unknown id does nothing.
- *
+ * Removes the entry at @index. Later entries shift down by one.
  * Do not modify the chain while filtered output is buffered.
+ *
+ * Returns: (transfer full): the removed filter.
  **/
-void
-g_mime_stream_filter_remove (GMimeStreamFilter *stream, int id)
+GMimeFilter *
+g_mime_stream_filter_remove_at (GMimeStreamFilter *stream, int index)
 {
-	GMimeStreamFilterPrivate *stream_priv;
-	struct _filter **link;
-	
-	g_return_if_fail (GMIME_IS_STREAM_FILTER (stream));
-	
-	if (id == -1)
-		return;
-	
-	stream_priv = _g_mime_stream_filter_get_private (stream);
+	GMimeStreamFilterPrivate *priv;
 
-	for (link = &stream_priv->filters; *link; link = &(*link)->next) {
-		if ((*link)->id == id) {
-			remove_filter (link);
-			return;
-		}
-	}
+	g_return_val_if_fail (GMIME_IS_STREAM_FILTER (stream), NULL);
+
+	priv = _g_mime_stream_filter_get_private (stream);
+
+	g_return_val_if_fail (index >= 0 && (guint) index < priv->filters->len, NULL);
+
+	return g_ptr_array_steal_index (priv->filters, index);
 }
 
+/**
+ * g_mime_stream_filter_get_filter:
+ * @stream: a #GMimeStreamFilter
+ * @index: zero-based position of an existing filter
+ *
+ * Returns: (transfer none): the filter at @index.
+ **/
+GMimeFilter *
+g_mime_stream_filter_get_filter (GMimeStreamFilter *stream, int index)
+{
+	GMimeStreamFilterPrivate *priv;
+
+	g_return_val_if_fail (GMIME_IS_STREAM_FILTER (stream), NULL);
+
+	priv = _g_mime_stream_filter_get_private (stream);
+
+	g_return_val_if_fail (index >= 0 && (guint) index < priv->filters->len, NULL);
+
+	return priv->filters->pdata[index];
+}
+
+/**
+ * g_mime_stream_filter_get_count:
+ * @stream: a #GMimeStreamFilter
+ *
+ * Returns: the number of entries in the filter chain, including duplicates.
+ **/
+int
+g_mime_stream_filter_get_count (GMimeStreamFilter *stream)
+{
+	g_return_val_if_fail (GMIME_IS_STREAM_FILTER (stream), -1);
+
+	return _g_mime_stream_filter_get_private (stream)->filters->len;
+}
 
 /**
  * g_mime_stream_filter_set_owner:

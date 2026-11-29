@@ -163,6 +163,7 @@ test_filter_substream_bounds (void)
 			child = g_mime_stream_substream (GMIME_STREAM (parent), bounds[j][0], bounds[j][1]);
 			g_assert_nonnull (child);
 			g_assert_true (GMIME_IS_STREAM_FILTER (child));
+			g_assert_cmpint (g_mime_stream_filter_get_count (GMIME_STREAM_FILTER (child)), ==, i);
 			expected_end = bounds[j][1] == -1 ? 14 : bounds[j][1];
 			g_mime_stream_get_bounds (child, &start, &end);
 			g_assert_cmpint (start, ==, bounds[j][0]);
