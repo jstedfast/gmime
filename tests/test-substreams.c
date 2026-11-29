@@ -47,6 +47,7 @@ new_fs_stream (const char *data, size_t length, char **path)
 	g_assert_no_error (error);
 	g_assert_cmpint (fd, >=, 0);
 	stream = g_mime_stream_fs_new (fd);
+	g_assert_cmpint (g_mime_stream_fs_get_fd (GMIME_STREAM_FS (stream)), ==, fd);
 	g_assert_cmpint (g_mime_stream_write (stream, data, length), ==, length);
 	g_assert_cmpint (g_mime_stream_reset (stream), ==, 0);
 
@@ -75,6 +76,7 @@ new_file_stream (const char *data, size_t length, char **path)
 	fp = fdopen (fd, "w+b");
 	g_assert_nonnull (fp);
 	stream = g_mime_stream_file_new (fp);
+	g_assert_true (g_mime_stream_file_get_file (GMIME_STREAM_FILE (stream)) == fp);
 	g_assert_cmpint (g_mime_stream_write (stream, data, length), ==, length);
 	g_assert_cmpint (g_mime_stream_reset (stream), ==, 0);
 
@@ -701,7 +703,11 @@ test_fs_substream_errors (void)
 	g_assert_cmpint (g_mime_stream_tell (child), ==, G_MAXINT64 - 1);
 	g_assert_cmpint (lseek (fd, 0, SEEK_CUR), ==, physical);
 	g_assert_false (g_mime_stream_fs_get_owner (GMIME_STREAM_FS (child)));
+	g_assert_cmpint (g_mime_stream_fs_get_fd (GMIME_STREAM_FS (child)), ==, fd);
 	g_assert_cmpint (g_mime_stream_close (child), ==, 0);
+	errno = 0;
+	g_assert_cmpint (g_mime_stream_fs_get_fd (GMIME_STREAM_FS (child)), ==, -1);
+	g_assert_cmpint (errno, ==, EBADF);
 	g_object_unref (child);
 	if (sizeof (off_t) < sizeof (gint64)) {
 		errno = 0;
@@ -756,7 +762,6 @@ test_fs_substream_errors (void)
 static void
 test_file_substream_reads (void)
 {
-	GMimeStreamFilePrivate *parent_priv;
 	GMimeStreamPrivate *nested_priv;
 	GMimeStream *parent, *child, *nested, *tail, *empty;
 	char *path, buffer[16];
@@ -765,10 +770,9 @@ test_file_substream_reads (void)
 
 	testsuite_check ("Buffered views clip reads and retain EOF independently of shared stdio flags");
 	parent = new_file_stream ("0123456789", 10, &path);
-	parent_priv = _g_mime_stream_file_get_private (GMIME_STREAM_FILE (parent));
-
-	fp = parent_priv->fp;
+	fp = g_mime_stream_file_get_file (GMIME_STREAM_FILE (parent));
 	child = g_mime_stream_substream (parent, 2, 6);
+	g_assert_true (g_mime_stream_file_get_file (GMIME_STREAM_FILE (child)) == fp);
 	nested = g_mime_stream_substream (child, 3, -1);
 	nested_priv = _g_mime_stream_get_private (nested);
 
@@ -922,8 +926,6 @@ test_file_substream_eof_growth (void)
 static void
 test_file_substream_errors (void)
 {
-	GMimeStreamFilePrivate *parent_priv;
-	GMimeStreamFilePrivate *child_priv;
 	GMimeStream *parent, *child, *sibling;
 	char *path, buffer[8];
 	FILE *fp;
@@ -931,9 +933,7 @@ test_file_substream_errors (void)
 
 	testsuite_check ("Buffered count, stdio and closed errors preserve positions and borrowed ownership");
 	parent = new_file_stream ("abc", 3, &path);
-	parent_priv = _g_mime_stream_file_get_private (GMIME_STREAM_FILE (parent));
-
-	fp = parent_priv->fp;
+	fp = g_mime_stream_file_get_file (GMIME_STREAM_FILE (parent));
 	physical = ftell (fp);
 	errno = 0;
 	g_assert_cmpint (g_mime_stream_read (parent, buffer, (size_t) G_MAXSSIZE + 1), ==, -1);
@@ -991,9 +991,7 @@ test_file_substream_errors (void)
 	errno = 0;
 	g_assert_cmpint (g_mime_stream_close (child), ==, -1);
 	g_assert_cmpint (errno, ==, ENOSPC);
-	child_priv = _g_mime_stream_file_get_private (GMIME_STREAM_FILE (child));
-
-	g_assert_null (child_priv->fp);
+	g_assert_null (g_mime_stream_file_get_file (GMIME_STREAM_FILE (child)));
 	g_assert_cmpint (g_mime_stream_close (child), ==, 0);
 	g_object_unref (child);
 #endif
@@ -1002,9 +1000,10 @@ test_file_substream_errors (void)
 	g_assert_cmpint (g_mime_stream_length (parent), ==, -1);
 	g_assert_cmpint (errno, ==, EINVAL);
 	g_mime_stream_set_bounds (parent, 0, -1);
-	fp = parent_priv->fp;
+	fp = g_mime_stream_file_get_file (GMIME_STREAM_FILE (parent));
 	g_mime_stream_file_set_owner (GMIME_STREAM_FILE (parent), FALSE);
 	g_assert_cmpint (g_mime_stream_close (parent), ==, 0);
+	g_assert_null (g_mime_stream_file_get_file (GMIME_STREAM_FILE (parent)));
 	g_assert_cmpint (fseek (fp, 0, SEEK_SET), ==, 0);
 	g_assert_cmpint (fclose (fp), ==, 0);
 	errno = 0;

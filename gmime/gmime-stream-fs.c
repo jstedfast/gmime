@@ -495,23 +495,53 @@ static GMimeStream *
 stream_substream (GMimeStream *stream, gint64 start, gint64 end)
 {
 	GMimeStreamFsPrivate *stream_priv;
-	GMimeStreamFsPrivate *fs_priv;
 	GMimeStreamFs *fs;
 
 	if (!check_open (stream))
 		return NULL;
 
 	fs = g_object_new (GMIME_TYPE_STREAM_FS, NULL);
-	g_mime_stream_construct ((GMimeStream *) fs, start, end);
-	fs_priv = _g_mime_stream_fs_get_private (fs);
-
 	stream_priv = _g_mime_stream_fs_get_private ((GMimeStreamFs *) stream);
-
-	fs_priv->fd = stream_priv->fd;
-	fs_priv->owner = FALSE;
-	fs_priv->eos = FALSE;
+	g_mime_stream_fs_construct (fs, stream_priv->fd, start, end, FALSE);
 	
 	return (GMimeStream *) fs;
+}
+
+
+/**
+ * g_mime_stream_fs_construct:
+ * @stream: a newly allocated #GMimeStreamFs or subclass
+ * @fd: an open file descriptor
+ * @start: absolute start boundary and initial logical position
+ * @end: absolute end boundary, or -1 for no upper bound
+ * @owner: whether @stream should close @fd
+ *
+ * Initializes a filesystem stream around @fd without duplicating or seeking
+ * it. Use this in a subclass constructor or substream implementation after
+ * g_object_new(). It must not be used to replace an attached descriptor.
+ * If @owner is %FALSE, the descriptor's owner must keep it open while
+ * @stream is in use.
+ **/
+void
+g_mime_stream_fs_construct (GMimeStreamFs *stream, int fd, gint64 start, gint64 end, gboolean owner)
+{
+	GMimeStreamFsPrivate *priv;
+
+	g_return_if_fail (GMIME_IS_STREAM_FS (stream));
+	g_return_if_fail (fd >= 0);
+
+	priv = _g_mime_stream_fs_get_private (stream);
+
+	g_return_if_fail (priv->fd == -1);
+
+#ifdef G_OS_WIN32
+	_setmode (fd, O_BINARY);
+#endif
+
+	g_mime_stream_construct ((GMimeStream *) stream, start, end);
+	priv->owner = owner;
+	priv->eos = FALSE;
+	priv->fd = fd;
 }
 
 
@@ -528,9 +558,7 @@ g_mime_stream_fs_new (int fd)
 {
 	gint64 start;
 	
-#ifdef G_OS_WIN32
-	_setmode (fd, O_BINARY);
-#endif
+	g_return_val_if_fail (fd >= 0, NULL);
 	
 	if ((start = lseek (fd, (off_t) 0, SEEK_CUR)) == -1)
 		start = 0;
@@ -553,20 +581,12 @@ g_mime_stream_fs_new (int fd)
 GMimeStream *
 g_mime_stream_fs_new_with_bounds (int fd, gint64 start, gint64 end)
 {
-	GMimeStreamFsPrivate *priv;
 	GMimeStreamFs *fs;
 	
-#ifdef G_OS_WIN32
-	_setmode (fd, O_BINARY);
-#endif
+	g_return_val_if_fail (fd >= 0, NULL);
 	
 	fs = g_object_new (GMIME_TYPE_STREAM_FS, NULL);
-	g_mime_stream_construct ((GMimeStream *) fs, start, end);
-	priv = _g_mime_stream_fs_get_private (fs);
-
-	priv->owner = TRUE;
-	priv->eos = FALSE;
-	priv->fd = fd;
+	g_mime_stream_fs_construct (fs, fd, start, end, TRUE);
 	
 	return (GMimeStream *) fs;
 }
@@ -597,6 +617,33 @@ g_mime_stream_fs_open (const char *path, int flags, int mode, GError **err)
 	}
 	
 	return g_mime_stream_fs_new (fd);
+}
+
+
+/**
+ * g_mime_stream_fs_get_fd:
+ * @stream: a #GMimeStreamFs
+ *
+ * Gets the underlying descriptor without duplicating it. The descriptor is
+ * borrowed: do not close it or use it after its owner closes it. Direct I/O
+ * bypasses the stream's bounds and position tracking.
+ *
+ * Returns: the file descriptor, or -1 with errno set if none is available.
+ **/
+int
+g_mime_stream_fs_get_fd (GMimeStreamFs *stream)
+{
+	int fd;
+
+	g_return_val_if_fail (GMIME_IS_STREAM_FS (stream), -1);
+
+	fd = _g_mime_stream_fs_get_private (stream)->fd;
+	if (fd < 0) {
+		errno = EBADF;
+		return -1;
+	}
+
+	return fd;
 }
 
 

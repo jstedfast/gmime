@@ -495,23 +495,51 @@ stream_length (GMimeStream *stream)
 static GMimeStream *
 stream_substream (GMimeStream *stream, gint64 start, gint64 end)
 {
-	GMimeStreamFilePrivate *file_priv;
-	GMimeStreamFilePrivate *stream_priv;
 	GMimeStreamFile *file;
 
 	if (!check_open (stream))
 		return NULL;
 	
 	file = g_object_new (GMIME_TYPE_STREAM_FILE, NULL);
-	g_mime_stream_construct ((GMimeStream *) file, start, end);
-	file_priv = _g_mime_stream_file_get_private (file);
-
-	stream_priv = _g_mime_stream_file_get_private (((GMimeStreamFile *) stream));
-
-	file_priv->fp = stream_priv->fp;
-	file_priv->owner = FALSE;
+	g_mime_stream_file_construct (file, g_mime_stream_file_get_file ((GMimeStreamFile *) stream),
+				      start, end, FALSE);
 	
 	return (GMimeStream *) file;
+}
+
+
+/**
+ * g_mime_stream_file_construct:
+ * @stream: a newly allocated #GMimeStreamFile or subclass
+ * @fp: an open FILE pointer
+ * @start: absolute start boundary and initial logical position
+ * @end: absolute end boundary, or -1 for no upper bound
+ * @owner: whether @stream should close @fp
+ *
+ * Initializes @stream around @fp without seeking it. Use this after
+ * g_object_new() in a subclass constructor or substream implementation.
+ * It must not be used to replace an attached FILE. If @owner is %FALSE,
+ * the caller must keep @fp open while @stream is in use.
+ **/
+void
+g_mime_stream_file_construct (GMimeStreamFile *stream, FILE *fp, gint64 start, gint64 end, gboolean owner)
+{
+	GMimeStreamFilePrivate *priv;
+
+	g_return_if_fail (GMIME_IS_STREAM_FILE (stream));
+	g_return_if_fail (fp != NULL);
+
+	priv = _g_mime_stream_file_get_private (stream);
+	g_return_if_fail (priv->fp == NULL);
+
+#ifdef G_OS_WIN32
+	_setmode (_fileno (fp), O_BINARY);
+#endif
+
+	g_mime_stream_construct ((GMimeStream *) stream, start, end);
+	priv->fp = fp;
+	priv->owner = owner;
+	priv->cached_eos = FALSE;
 }
 
 
@@ -561,21 +589,12 @@ g_mime_stream_file_new (FILE *fp)
 GMimeStream *
 g_mime_stream_file_new_with_bounds (FILE *fp, gint64 start, gint64 end)
 {
-	GMimeStreamFilePrivate *priv;
 	GMimeStreamFile *file;
 	
 	g_return_val_if_fail (fp != NULL, NULL);
 	
-#ifdef G_OS_WIN32
-	_setmode (_fileno (fp), O_BINARY);
-#endif
-	
 	file = g_object_new (GMIME_TYPE_STREAM_FILE, NULL);
-	g_mime_stream_construct ((GMimeStream *) file, start, end);
-	priv = _g_mime_stream_file_get_private (file);
-
-	priv->owner = TRUE;
-	priv->fp = fp;
+	g_mime_stream_file_construct (file, fp, start, end, TRUE);
 	
 	return (GMimeStream *) file;
 }
@@ -606,6 +625,25 @@ g_mime_stream_file_open (const char *path, const char *mode, GError **err)
 	}
 	
 	return g_mime_stream_file_new (fp);
+}
+
+
+/**
+ * g_mime_stream_file_get_file:
+ * @stream: a #GMimeStreamFile
+ *
+ * Gets the underlying FILE without flushing it. Do not close the borrowed
+ * FILE or use it after its owner closes it. Direct I/O bypasses the
+ * stream's bounds and position tracking.
+ *
+ * Returns: (transfer none) (nullable): the FILE pointer, or %NULL if closed.
+ **/
+FILE *
+g_mime_stream_file_get_file (GMimeStreamFile *stream)
+{
+	g_return_val_if_fail (GMIME_IS_STREAM_FILE (stream), NULL);
+
+	return _g_mime_stream_file_get_private (stream)->fp;
 }
 
 

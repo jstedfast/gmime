@@ -278,6 +278,18 @@ Stream implementations can use `g_mime_stream_get_position()` /
 methods or seek the backend. Applications should continue to use
 `g_mime_stream_tell()` and `g_mime_stream_seek()`.
 
+For descriptor operations such as `fstat()` or file locking, replace direct
+access to `GMimeStreamFs::fd` with `g_mime_stream_fs_get_fd()`. For a
+stdio-backed stream, `g_mime_stream_file_get_file()` returns the borrowed
+`FILE *`; use `fileno()` on it if you need the descriptor.
+
+After allocating a `GMimeStreamFs` subclass with `g_object_new()`, call
+`g_mime_stream_fs_construct(stream, fd, start, end, owner)` instead of
+assigning the descriptor and owner fields and calling `g_mime_stream_construct()`.
+For a `GMimeStreamFile` subclass, use
+`g_mime_stream_file_construct(stream, fp, start, end, owner)` instead.
+Pass `FALSE` for a substream borrowing its parent's handle.
+
 The built-in concrete filters are final. Derive custom filters directly from
 `GMimeFilter`; to combine behavior, add filters to a `GMimeStreamFilter` chain.
 Filter implementations should allocate output with `g_mime_filter_set_size()`

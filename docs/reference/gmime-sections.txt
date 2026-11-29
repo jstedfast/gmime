@@ -240,8 +240,10 @@ GMIME_STREAM_CAT_GET_CLASS
 <FILE>gmime-stream-file</FILE>
 GMimeStreamFile
 g_mime_stream_file_new
+g_mime_stream_file_construct
 g_mime_stream_file_open
 g_mime_stream_file_new_with_bounds
+g_mime_stream_file_get_file
 g_mime_stream_file_get_owner
 g_mime_stream_file_set_owner
 
@@ -262,8 +264,10 @@ GMIME_STREAM_FILE_GET_CLASS
 <FILE>gmime-stream-fs</FILE>
 GMimeStreamFs
 g_mime_stream_fs_new
+g_mime_stream_fs_construct
 g_mime_stream_fs_open
 g_mime_stream_fs_new_with_bounds
+g_mime_stream_fs_get_fd
 g_mime_stream_fs_get_owner
 g_mime_stream_fs_set_owner
 
