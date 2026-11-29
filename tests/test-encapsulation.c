@@ -99,12 +99,11 @@ static void
 public_filter_filter (GMimeFilter *filter, char *input, size_t length, size_t prespace,
 		      char **output, size_t *outlen, size_t *outprespace)
 {
-	size_t capacity, i;
+	size_t i;
 
 	((PublicFilter *) filter)->calls++;
 	g_mime_filter_set_size (filter, length, FALSE);
-	*output = g_mime_filter_get_output_buffer (filter, &capacity, outprespace);
-	g_assert_cmpuint (capacity, >=, length);
+	*output = g_mime_filter_get_output_buffer (filter, NULL, outprespace);
 	for (i = 0; i < length; i++)
 		(*output)[i] = g_ascii_toupper (input[i]);
 	*outlen = length;

@@ -345,7 +345,7 @@ g_mime_filter_set_size (GMimeFilter *filter, size_t size, gboolean keep)
 /**
  * g_mime_filter_get_output_buffer:
  * @filter: a #GMimeFilter
- * @size: (out): writable capacity, excluding prespace
+ * @size: (out) (optional): writable capacity, excluding prespace
  * @prespace: (out) (optional): writable bytes preceding the returned buffer
  *
  * Gets the output buffer for use by a filter implementation. Allocate or
@@ -362,11 +362,11 @@ g_mime_filter_get_output_buffer (GMimeFilter *filter, size_t *size, size_t *pres
 	GMimeFilterPrivate *priv;
 
 	g_return_val_if_fail (GMIME_IS_FILTER (filter), NULL);
-	g_return_val_if_fail (size != NULL, NULL);
 
 	priv = _g_mime_filter_get_private (filter);
 
-	*size = priv->outsize;
+	if (size)
+		*size = priv->outsize;
 
 	if (prespace)
 		*prespace = priv->outpre;

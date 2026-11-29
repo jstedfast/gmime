@@ -294,9 +294,19 @@ The built-in concrete filters are final. Derive custom filters directly from
 `GMimeFilter`; to combine behavior, add filters to a `GMimeStreamFilter` chain.
 Filter implementations should allocate output with `g_mime_filter_set_size()`
 and obtain the writable buffer, capacity, and prespace using
-`g_mime_filter_get_output_buffer()`. Track any output cursor in the subclass's
-own private state. Rebuild all subclasses: parent instance and class layouts
-have changed.
+`g_mime_filter_get_output_buffer()`. Both capacity and prespace are optional.
+For example, a filter that copies its input can use the size it just requested:
+
+```c
+g_mime_filter_set_size (filter, length, FALSE);
+*output = g_mime_filter_get_output_buffer (filter, NULL, outprespace);
+if (length > 0)
+        memcpy (*output, input, length);
+*outlen = length;
+```
+
+Track any output cursor in the subclass's own private state. Rebuild all
+subclasses: parent instance and class layouts have changed.
 
 ### Stream ownership and explicit close
 
