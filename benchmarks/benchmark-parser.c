@@ -44,7 +44,7 @@ parse_message (gpointer data)
 	gint64 position;
 
 	/* The fixture outlives every model and stream; don't copy it into each input. */
-	g_mime_stream_mem_set_owner (GMIME_STREAM_MEM (stream), FALSE);
+	g_mime_stream_mem_set_owner ((GMimeStreamMem *) stream, FALSE);
 
 	if (test->reader) {
 		GMimeReader *reader = g_mime_reader_new_with_format (NULL, stream, test->format);
@@ -275,7 +275,7 @@ parse_validated (gpointer data)
 		GMimeMessage *message = parse_fixture (test, test->streams->pdata[i], &issues, &error);
 
 		benchmark_check (message != NULL, "parsing validation fixture", &error);
-		result += issues + g_mime_header_list_get_count (g_mime_entity_get_header_list (GMIME_ENTITY (message)));
+		result += issues + g_mime_header_list_get_count (g_mime_entity_get_header_list ((GMimeEntity *) message));
 		g_object_unref (message);
 	}
 	return result;
@@ -466,7 +466,7 @@ setup_scanner (ScannerData *test, const char *datadir, const char *scenario)
 		int h;
 
 		benchmark_check (message != NULL, "collecting raw header values", &error);
-		headers = g_mime_entity_get_header_list (GMIME_ENTITY (message));
+		headers = g_mime_entity_get_header_list ((GMimeEntity *) message);
 		for (h = 0; h < g_mime_header_list_get_count (headers); h++) {
 			GMimeHeader *header = g_mime_header_list_get_header_at (headers, h);
 			GBytes *raw = g_mime_header_get_raw_value (header);
@@ -583,7 +583,7 @@ prepare_message (gpointer data)
 	g_mime_part_set_content_encoding (test->text, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	g_mime_part_set_content_encoding (test->attachment, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 
-	benchmark_check (g_mime_entity_prepare (GMIME_ENTITY (test->message), test->constraint, &error),
+	benchmark_check (g_mime_entity_prepare ((GMimeEntity *) test->message, test->constraint, &error),
 			 "preparing message", &error);
 
 	return ((guint64) g_mime_part_get_content_encoding (test->text) << 32) |
@@ -607,6 +607,7 @@ benchmark_prepare (const char *datadir, const char *testdatadir)
 	for (i = 0; i < G_N_ELEMENTS (cases); i++) {
 		PrepareData test;
 		GMimeMultipart *multipart;
+		GMimeTextPart *text_part;
 		GMimeContent *content;
 		GMimeStream *stream;
 		GBytes *text, *image;
@@ -621,8 +622,9 @@ benchmark_prepare (const char *datadir, const char *testdatadir)
 		utf8 = g_strndup (g_bytes_get_data (text, NULL), g_bytes_get_size (text));
 
 		test.message = g_mime_message_new (FALSE);
-		test.text = GMIME_PART (g_mime_text_part_new ());
-		g_mime_text_part_set_text (GMIME_TEXT_PART (test.text), utf8);
+		text_part = g_mime_text_part_new ();
+		g_mime_text_part_set_text (text_part, utf8);
+		test.text = (GMimePart *) text_part;
 		g_free (utf8);
 
 		test.attachment = g_mime_part_new_with_type ("application", "octet-stream");
@@ -631,9 +633,9 @@ benchmark_prepare (const char *datadir, const char *testdatadir)
 		g_mime_part_set_content (test.attachment, content);
 
 		multipart = g_mime_multipart_new_with_subtype ("mixed");
-		g_mime_multipart_add (multipart, GMIME_ENTITY (test.text));
-		g_mime_multipart_add (multipart, GMIME_ENTITY (test.attachment));
-		g_mime_message_set_mime_part (test.message, GMIME_ENTITY (multipart));
+		g_mime_multipart_add (multipart, (GMimeEntity *) test.text);
+		g_mime_multipart_add (multipart, (GMimeEntity *) test.attachment);
+		g_mime_message_set_mime_part (test.message, (GMimeEntity *) multipart);
 
 		test.constraint = cases[i].constraint;
 		length = g_bytes_get_size (text) + g_bytes_get_size (image);

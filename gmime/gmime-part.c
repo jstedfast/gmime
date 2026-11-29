@@ -364,9 +364,9 @@ _g_mime_part_write_content (GMimePart *part, GMimeFormatOptions *options, GMimeS
 			g_object_unref (filter);
 		}
 		
-		nwritten = g_mime_content_decode_to_stream (priv->content, GMIME_STREAM (filtered));
+		nwritten = g_mime_content_decode_to_stream (priv->content, (GMimeStream *) filtered);
 
-		if (nwritten >= 0 && g_mime_stream_flush (GMIME_STREAM (filtered)) < 0)
+		if (nwritten >= 0 && g_mime_stream_flush ((GMimeStream *) filtered) < 0)
 			nwritten = -1;
 
 		if (nwritten >= 0)
@@ -402,9 +402,9 @@ _g_mime_part_write_content (GMimePart *part, GMimeFormatOptions *options, GMimeS
 			g_object_unref (filter);
 		}
 		
-		nwritten = g_mime_stream_write_to_stream (content, GMIME_STREAM (filtered));
+		nwritten = g_mime_stream_write_to_stream (content, (GMimeStream *) filtered);
 
-		if (nwritten >= 0 && g_mime_stream_flush (GMIME_STREAM (filtered)) < 0)
+		if (nwritten >= 0 && g_mime_stream_flush ((GMimeStream *) filtered) < 0)
 			nwritten = -1;
 
 		if (nwritten >= 0)
@@ -881,7 +881,7 @@ g_mime_part_compute_content_md5 (GMimePart *mime_part, GError **error)
 		filter = g_mime_filter_unix2dos_new (FALSE);
 		g_mime_stream_filter_add (filtered, filter);
 		g_object_unref (filter);
-		stream = GMIME_STREAM (filtered);
+		stream = (GMimeStream *) filtered;
 	}
 
 	checksum = g_checksum_new (G_CHECKSUM_MD5);
@@ -1012,7 +1012,7 @@ g_mime_part_set_content_location (GMimePart *mime_part, const char *content_loca
 {
 	g_return_if_fail (GMIME_IS_PART (mime_part));
 
-	g_mime_entity_set_content_location (GMIME_ENTITY (mime_part), content_location);
+	g_mime_entity_set_content_location ((GMimeEntity *) mime_part, content_location);
 }
 
 
@@ -1030,7 +1030,7 @@ g_mime_part_get_content_location (GMimePart *mime_part)
 {
 	g_return_val_if_fail (GMIME_IS_PART (mime_part), NULL);
 	
-	return g_mime_entity_get_content_location (GMIME_ENTITY (mime_part));
+	return g_mime_entity_get_content_location ((GMimeEntity *) mime_part);
 }
 
 
@@ -1208,11 +1208,11 @@ g_mime_part_get_best_content_encoding_with_max_line_length (GMimePart *mime_part
 	/* Use DecodeTo, not Open: custom content writers participate in this
 	 * analysis. Never select an encoding from a partially written prefix. */
 	errno = 0;
-	written = g_mime_content_decode_to_stream (priv->content, GMIME_STREAM (filtered));
+	written = g_mime_content_decode_to_stream (priv->content, (GMimeStream *) filtered);
 
 	if (written != -1) {
 		errno = 0;
-		if (g_mime_stream_flush (GMIME_STREAM (filtered)) == -1)
+		if (g_mime_stream_flush ((GMimeStream *) filtered) == -1)
 			written = -1;
 	}
 
@@ -1290,7 +1290,7 @@ g_mime_part_prepare_with_max_line_length (GMimePart *mime_part, GMimeEncodingCon
 {
 	g_return_val_if_fail (GMIME_IS_PART (mime_part), FALSE);
 
-	return g_mime_entity_prepare_with_max_line_length (GMIME_ENTITY (mime_part), constraint, max_line_length, error);
+	return g_mime_entity_prepare_with_max_line_length ((GMimeEntity *) mime_part, constraint, max_line_length, error);
 }
 
 
@@ -1637,8 +1637,8 @@ g_mime_part_get_openpgp_data (GMimePart *mime_part)
 		
 		openpgp = (GMimeFilterOpenPGP *) g_mime_filter_openpgp_new ();
 		g_mime_stream_filter_add (filtered, (GMimeFilter *) openpgp);
-		g_mime_content_decode_to_stream (priv->content, GMIME_STREAM (filtered));
-		g_mime_stream_flush (GMIME_STREAM (filtered));
+		g_mime_content_decode_to_stream (priv->content, (GMimeStream *) filtered);
+		g_mime_stream_flush ((GMimeStream *) filtered);
 		g_object_unref (filtered);
 		
 		priv->openpgp = g_mime_filter_openpgp_get_data_type (openpgp);

@@ -77,7 +77,7 @@ g_mime_uu_decoder_class_init (GMimeUUDecoderClass *klass)
 static void
 g_mime_uu_decoder_init (GMimeUUDecoder *self)
 {
-	uu_decoder_reset (GMIME_DECODER (self));
+	uu_decoder_reset ((GMimeDecoder *) self);
 }
 
 static GMimeContentEncoding
@@ -94,7 +94,7 @@ uu_decoder_clone (GMimeDecoder *decoder)
 
 	copy->state = self->state;
 
-	return GMIME_DECODER (copy);
+	return (GMimeDecoder *) copy;
 }
 
 static gsize
@@ -262,7 +262,7 @@ g_mime_uu_decoder_new (gboolean payload_only)
 	GMimeUUDecoder *decoder = g_object_new (GMIME_TYPE_UU_DECODER, NULL);
 
 	decoder->state.payload_only = payload_only;
-	uu_decoder_reset (GMIME_DECODER (decoder));
+	uu_decoder_reset ((GMimeDecoder *) decoder);
 
 	return decoder;
 }

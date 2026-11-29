@@ -69,7 +69,7 @@ g_mime_text_rfc822_headers_new (void)
 
 	headers = g_object_new (GMIME_TYPE_TEXT_RFC822_HEADERS, NULL);
 	content_type = g_mime_content_type_new ("text", "rfc822-headers");
-	g_mime_entity_set_content_type (GMIME_ENTITY (headers), content_type);
+	g_mime_entity_set_content_type ((GMimeEntity *) headers, content_type);
 	g_object_unref (content_type);
 	return headers;
 }

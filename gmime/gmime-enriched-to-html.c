@@ -111,7 +111,7 @@ enriched_limited_stream_class_init (EnrichedLimitedStreamClass *klass)
 static void
 enriched_limited_stream_init (EnrichedLimitedStream *stream)
 {
-	g_mime_stream_construct (GMIME_STREAM (stream), 0, -1);
+	g_mime_stream_construct ((GMimeStream *) stream, 0, -1);
 }
 
 typedef struct {
@@ -887,7 +887,7 @@ enriched_convert (GMimeTextConverter *base, GMimeStream *input, GMimeStream *out
 	limited->remaining = self->max_output;
 
 	enriched.options = self;
-	enriched.html = g_mime_html_writer_new (GMIME_STREAM (limited));
+	enriched.html = g_mime_html_writer_new ((GMimeStream *) limited);
 	enriched.reader.stream = input;
 	enriched.error = error;
 	enriched.pending = -1;
@@ -993,7 +993,7 @@ void
 g_mime_enriched_to_html_set_output_html_fragment (GMimeEnrichedToHtml *converter, gboolean value)
 {
 	g_return_if_fail (GMIME_IS_ENRICHED_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
 	converter->fragment = value;
 }
@@ -1028,7 +1028,7 @@ void
 g_mime_enriched_to_html_set_header_format (GMimeEnrichedToHtml *converter, GMimeHeaderFooterFormat value)
 {
 	g_return_if_fail (GMIME_IS_ENRICHED_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 	g_return_if_fail (value <= GMIME_HEADER_FOOTER_FORMAT_HTML);
 
 	converter->header_format = value;
@@ -1064,7 +1064,7 @@ void
 g_mime_enriched_to_html_set_footer_format (GMimeEnrichedToHtml *converter, GMimeHeaderFooterFormat value)
 {
 	g_return_if_fail (GMIME_IS_ENRICHED_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 	g_return_if_fail (value <= GMIME_HEADER_FOOTER_FORMAT_HTML);
 
 	converter->footer_format = value;
@@ -1100,7 +1100,7 @@ void
 g_mime_enriched_to_html_set_max_element_depth (GMimeEnrichedToHtml *converter, guint value)
 {
 	g_return_if_fail (GMIME_IS_ENRICHED_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 	g_return_if_fail (value > 0);
 
 	converter->max_depth = value;
@@ -1136,7 +1136,7 @@ void
 g_mime_enriched_to_html_set_max_parameter_length (GMimeEnrichedToHtml *converter, guint value)
 {
 	g_return_if_fail (GMIME_IS_ENRICHED_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 	g_return_if_fail (value > 0);
 
 	converter->max_parameter = value;
@@ -1172,7 +1172,7 @@ void
 g_mime_enriched_to_html_set_max_input_length (GMimeEnrichedToHtml *converter, gsize value)
 {
 	g_return_if_fail (GMIME_IS_ENRICHED_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 	g_return_if_fail (value > 0);
 
 	converter->max_input = value;
@@ -1208,7 +1208,7 @@ void
 g_mime_enriched_to_html_set_max_output_length (GMimeEnrichedToHtml *converter, gsize value)
 {
 	g_return_if_fail (GMIME_IS_ENRICHED_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 	g_return_if_fail (value > 0);
 
 	converter->max_output = value;

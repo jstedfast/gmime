@@ -121,7 +121,7 @@ message_part_prepare (GMimeEntity *object, GMimeEncodingConstraint constraint, g
 	GMimeMessagePartPrivate *priv = _g_mime_message_part_get_private (part);
 
 	return !priv->message ||
-		g_mime_entity_prepare_with_max_line_length (GMIME_ENTITY (priv->message), constraint, max_line_length, error);
+		g_mime_entity_prepare_with_max_line_length ((GMimeEntity *) priv->message, constraint, max_line_length, error);
 }
 
 

@@ -1093,7 +1093,7 @@ tnef_read_stream_class_init (TnefReadStreamClass *klass)
 static void
 tnef_read_stream_init (TnefReadStream *stream)
 {
-	g_mime_stream_construct (GMIME_STREAM (stream), 0, -1);
+	g_mime_stream_construct ((GMimeStream *) stream, 0, -1);
 }
 
 static GMimeStream *
@@ -1106,7 +1106,7 @@ open_read_stream (GMimeTnefReader *reader, gint64 end, GMimeTnefPropertyTag tag)
 	stream->end_offset = end;
 	stream->tag = tag;
 
-	return GMIME_STREAM (stream);
+	return (GMimeStream *) stream;
 }
 
 /**
@@ -1138,7 +1138,7 @@ g_mime_tnef_property_reader_finalize (GObject *object)
 	GMimeTnefPropertyReader *properties = GMIME_TNEF_PROPERTY_READER (object);
 
 	if (properties->reader)
-		g_object_remove_weak_pointer (G_OBJECT (properties->reader), (gpointer *) &properties->reader);
+		g_object_remove_weak_pointer ((GObject *) properties->reader, (gpointer *) &properties->reader);
 
 	g_clear_pointer (&properties->name, g_mime_tnef_name_id_unref);
 	g_clear_pointer (&properties->date, g_date_time_unref);
@@ -1197,7 +1197,7 @@ g_mime_tnef_reader_get_property_reader (GMimeTnefReader *reader, GError **error)
 
 	properties = g_object_new (GMIME_TYPE_TNEF_PROPERTY_READER, NULL);
 	properties->reader = reader;
-	g_object_add_weak_pointer (G_OBJECT (reader), (gpointer *) &properties->reader);
+	g_object_add_weak_pointer ((GObject *) reader, (gpointer *) &properties->reader);
 	properties->generation = reader->generation;
 	properties->is_table = reader->tag == GMIME_TNEF_ATTRIBUTE_TAG_RECIPIENT_TABLE;
 	reader->properties = properties;

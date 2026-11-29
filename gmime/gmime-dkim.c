@@ -576,7 +576,7 @@ dkim_body_stream_init (DkimBodyStream *body)
 {
 	body->sum = g_checksum_new (G_CHECKSUM_SHA256);
 
-	g_mime_stream_construct (GMIME_STREAM (body), 0, -1);
+	g_mime_stream_construct ((GMimeStream *) body, 0, -1);
 }
 
 GMimeStream *
@@ -587,7 +587,7 @@ _g_mime_dkim_body_stream_new (gboolean relaxed, guint64 remaining)
 	body->remaining = remaining;
 	body->relaxed = relaxed;
 
-	return GMIME_STREAM (body);
+	return (GMimeStream *) body;
 }
 
 gboolean
@@ -626,8 +626,8 @@ body_digest (GMimeMessage *message, gboolean relaxed, gboolean limited, guint64 
 	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
-	if (g_mime_entity_write_content_to_stream (GMIME_ENTITY (message), options, GMIME_STREAM (filtered)) == -1 ||
-	    g_mime_stream_flush (GMIME_STREAM (filtered)) == -1) {
+	if (g_mime_entity_write_content_to_stream ((GMimeEntity *) message, options, (GMimeStream *) filtered) == -1 ||
+	    g_mime_stream_flush ((GMimeStream *) filtered) == -1) {
 		int errsv = errno;
 		g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errsv), "Cannot hash MIME content: %s", g_strerror (errsv));
 	} else {
@@ -822,7 +822,7 @@ g_mime_dkim_sign (GMimeMessage *message, const char *domain, const char *selecto
 	if (!header)
 		return FALSE;
 
-	g_mime_header_list_insert_header (g_mime_entity_get_header_list (GMIME_ENTITY (message)), 0, header);
+	g_mime_header_list_insert_header (g_mime_entity_get_header_list ((GMimeEntity *) message), 0, header);
 	g_object_unref (header);
 
 	return TRUE;

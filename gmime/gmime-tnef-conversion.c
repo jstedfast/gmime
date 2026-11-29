@@ -615,7 +615,7 @@ extract_mailbox (Conversion *ctx, GMimeTnefPropertySet *props, const char *name,
 		mailbox = g_mime_mailbox_address_parse (NULL, addr, -1, NULL);
 
 	if (mailbox && name && *name && !strpbrk (name, "\r\n"))
-		g_mime_internet_address_set_name (GMIME_INTERNET_ADDRESS (mailbox), name);
+		g_mime_internet_address_set_name ((GMimeInternetAddress *) mailbox, name);
 
 	if (!mailbox && (email || smtp || name || key)) {
 		char *detail = g_strdup_printf ("No Internet mailbox could be recovered for %s.",
@@ -644,11 +644,11 @@ add_addresses (Conversion *ctx, GMimeMessage *message)
 				  STR (SENDER_SMTP_ADDRESS_W), TAG (SENDER_SEARCH_KEY));
 
 	if (from || sender)
-		g_mime_internet_address_list_add (g_mime_message_get_from (message), GMIME_INTERNET_ADDRESS (from ? from : sender));
+		g_mime_internet_address_list_add (g_mime_message_get_from (message), (GMimeInternetAddress *) (from ? from : sender));
 
 	if (from && sender && g_ascii_strcasecmp (g_mime_mailbox_address_get_addrspec (from),
 						   g_mime_mailbox_address_get_addrspec (sender)))
-		g_mime_internet_address_list_add (g_mime_message_get_sender (message), GMIME_INTERNET_ADDRESS (sender));
+		g_mime_internet_address_list_add (g_mime_message_get_sender (message), (GMimeInternetAddress *) sender);
 
 	g_clear_object (&from);
 	g_clear_object (&sender);
@@ -671,7 +671,7 @@ add_addresses (Conversion *ctx, GMimeMessage *message)
 					   STR (SMTP_ADDRESS_W), TAG (SEARCH_KEY));
 
 		if (mailbox) {
-			g_mime_internet_address_list_add (g_mime_message_get_addresses (message, dest), GMIME_INTERNET_ADDRESS (mailbox));
+			g_mime_internet_address_list_add (g_mime_message_get_addresses (message, dest), (GMimeInternetAddress *) mailbox);
 			g_object_unref (mailbox);
 		}
 	}
@@ -681,7 +681,7 @@ add_addresses (Conversion *ctx, GMimeMessage *message)
 								STR (RECEIVED_BY_EMAIL_ADDRESS_W), NULL, TAG (RECEIVED_BY_SEARCH_KEY));
 
 		if (mailbox) {
-			g_mime_internet_address_list_add (g_mime_message_get_to (message), GMIME_INTERNET_ADDRESS (mailbox));
+			g_mime_internet_address_list_add (g_mime_message_get_to (message), (GMimeInternetAddress *) mailbox);
 			g_object_unref (mailbox);
 		}
 	}
@@ -696,7 +696,7 @@ editable_headers (Conversion *ctx, GMimeMessage *message)
 	int importance = int_prop (ctx->props, TAG (IMPORTANCE), -1);
 
 	if (importance >= 0 && importance <= 2)
-		g_mime_entity_set_header (GMIME_ENTITY (message), "Importance", levels[importance], NULL);
+		g_mime_entity_set_header ((GMimeEntity *) message, "Importance", levels[importance], NULL);
 
 	if (prop && g_mime_tnef_property_get_count (prop) == 1) {
 		const GValue *value = g_mime_tnef_property_get_value (prop, 0);
@@ -705,7 +705,7 @@ editable_headers (Conversion *ctx, GMimeMessage *message)
 			const char *flag = g_value_get_string (value);
 
 			if (flag && *flag && !strpbrk (flag, "\r\n"))
-				g_mime_entity_set_header (GMIME_ENTITY (message), "X-Message-Flag", flag, NULL);
+				g_mime_entity_set_header ((GMimeEntity *) message, "X-Message-Flag", flag, NULL);
 		}
 	}
 
@@ -778,7 +778,7 @@ create_headers (Conversion *ctx, GMimeMessage *message)
 {
 	static const char *sensitivity[] = { NULL, "Personal", "Private", "Company-Confidential" };
 	static const char *priority[] = { "non-urgent", "normal", "urgent" };
-	GMimeHeaderList *headers = g_mime_entity_get_header_list (GMIME_ENTITY (message));
+	GMimeHeaderList *headers = g_mime_entity_get_header_list ((GMimeEntity *) message);
 	GDateTime *date = boxed_prop (ctx->props, TAG (CLIENT_SUBMIT_TIME), G_TYPE_DATE_TIME);
 	GMimeTnefPropertySet *props = ctx->props;
 	const char *str = STR (TRANSPORT_MESSAGE_HEADERS_W), *subject;
@@ -882,12 +882,12 @@ create_headers (Conversion *ctx, GMimeMessage *message)
 	n = int_prop (props, TAG (PRIORITY), 99);
 
 	if (n >= -1 && n <= 1)
-		g_mime_entity_set_header (GMIME_ENTITY (message), "Priority", priority[n + 1], NULL);
+		g_mime_entity_set_header ((GMimeEntity *) message, "Priority", priority[n + 1], NULL);
 
 	n = int_prop (props, TAG (SENSITIVITY), 0);
 
 	if (n >= 1 && n <= 3)
-		g_mime_entity_set_header (GMIME_ENTITY (message), "Sensitivity", sensitivity[n], NULL);
+		g_mime_entity_set_header ((GMimeEntity *) message, "Sensitivity", sensitivity[n], NULL);
 
 	editable_headers (ctx, message);
 	internet_headers (ctx, headers);
@@ -900,7 +900,7 @@ prepare_rtf (Conversion *ctx, GError **error)
 	GMimeRtfCompressionMode mode;
 	GMimeStreamFilter *filtered;
 	GMimeStream *raw;
-	GMimeFilter *filter;
+	GMimeFilterRtfCompressed *filter;
 
 	if (!body)
 		return TRUE;
@@ -909,11 +909,11 @@ prepare_rtf (Conversion *ctx, GError **error)
 	filtered = g_mime_stream_filter_new (raw);
 	g_object_unref (raw);
 
-	filter = g_mime_filter_rtf_compressed_new ();
-	g_mime_stream_filter_add (filtered, filter);
+	filter = (GMimeFilterRtfCompressed *) g_mime_filter_rtf_compressed_new ();
+	g_mime_stream_filter_add (filtered, (GMimeFilter *) filter);
 
-	ctx->rtf = copy_stream (GMIME_STREAM (filtered), error);
-	mode = g_mime_filter_rtf_compressed_get_compression_mode (GMIME_FILTER_RTF_COMPRESSED (filter));
+	ctx->rtf = copy_stream ((GMimeStream *) filtered, error);
+	mode = g_mime_filter_rtf_compressed_get_compression_mode (filter);
 
 	if (!ctx->rtf) {
 		g_object_unref (filter);
@@ -924,7 +924,7 @@ prepare_rtf (Conversion *ctx, GError **error)
 		add_loss (LOSS (INVALID_RTF_BODY), "Unknown compressed RTF format; the body was dropped.", ctx);
 		g_clear_object (&ctx->rtf);
 	} else if (mode == GMIME_RTF_COMPRESSION_MODE_COMPRESSED &&
-		   !g_mime_filter_rtf_compressed_is_valid_crc32 (GMIME_FILTER_RTF_COMPRESSED (filter))) {
+		   !g_mime_filter_rtf_compressed_is_valid_crc32 (filter)) {
 		add_loss (LOSS (RTF_CHECKSUM_MISMATCH), "The rich-text body's CRC does not match; the recovered text was retained.", ctx);
 	}
 
@@ -1055,7 +1055,7 @@ set_body_content (Conversion *ctx, GMimePart *part, GMimeTnefMessageBody *body, 
 	}
 
 	set_content (part, stream);
-	g_mime_entity_set_content_type_parameter (GMIME_ENTITY (part), "charset", charset ? charset : ctx->charset);
+	g_mime_entity_set_content_type_parameter ((GMimeEntity *) part, "charset", charset ? charset : ctx->charset);
 	g_object_unref (stream);
 	g_free (detected);
 
@@ -1209,18 +1209,18 @@ create_attachment (Conversion *ctx, GMimeTnefAttachment *attachment, guint index
 			if (message) {
 				GMimeMessagePart *nested = g_mime_message_part_new_with_message ("rfc822", message);
 				g_object_unref (message);
-				attachment_props (ctx, attachment, index, GMIME_ENTITY (nested));
-				return GMIME_ENTITY (nested);
+				attachment_props (ctx, attachment, index, (GMimeEntity *) nested);
+				return (GMimeEntity *) nested;
 			}
 
 			if (*error)
 				return NULL;
 		}
 
-		part = GMIME_PART (g_mime_tnef_part_new ());
+		part = (GMimePart *) g_mime_tnef_part_new ();
 		g_mime_part_set_filename (part, NULL);
-		g_mime_entity_remove_header (GMIME_ENTITY (part), "Content-Disposition");
-		attachment_props (ctx, attachment, index, GMIME_ENTITY (part));
+		g_mime_entity_remove_header ((GMimeEntity *) part, "Content-Disposition");
+		attachment_props (ctx, attachment, index, (GMimeEntity *) part);
 	} else if (method == GMIME_TNEF_ATTACH_METHOD_EMBEDDED_MESSAGE) {
 		attach_loss (ctx, attachment, index, LOSS (INVALID_EMBEDDED_MESSAGE), "is not a message; the original bytes were kept.");
 	} else if (method == GMIME_TNEF_ATTACH_METHOD_OLE) {
@@ -1265,10 +1265,10 @@ create_attachment (Conversion *ctx, GMimeTnefAttachment *attachment, guint index
 	set_content (part, stream);
 	g_object_unref (stream);
 
-	content_type = g_mime_entity_get_content_type (GMIME_ENTITY (part));
+	content_type = g_mime_entity_get_content_type ((GMimeEntity *) part);
 	g_mime_part_set_content_encoding (part, g_mime_content_type_is_type (content_type, "text", "*") ?
 		g_mime_part_get_best_content_encoding (part, GMIME_ENCODING_CONSTRAINT_7BIT, error) : GMIME_CONTENT_ENCODING_BASE64);
-	attachment_props (ctx, attachment, index, GMIME_ENTITY (part));
+	attachment_props (ctx, attachment, index, (GMimeEntity *) part);
 
 	if (image) {
 		const char *ext = !strcmp (image, "jpeg") ? "jpg" : image;
@@ -1284,12 +1284,12 @@ create_attachment (Conversion *ctx, GMimeTnefAttachment *attachment, guint index
 
 		g_mime_part_set_filename (part, desc);
 		g_mime_part_set_content_description (part, desc);
-		g_mime_content_disposition_set_size (g_mime_entity_get_content_disposition (GMIME_ENTITY (part)), -1);
+		g_mime_content_disposition_set_size (g_mime_entity_get_content_disposition ((GMimeEntity *) part), -1);
 		g_free (desc);
 		g_free (suffix);
 	}
 
-	return GMIME_ENTITY (part);
+	return (GMimeEntity *) part;
 }
 
 typedef struct {
@@ -1357,7 +1357,7 @@ count_slots (GMimeStream *rtf, GMimeRtfToHtml *html, int *count, GError **error)
 	decoded = g_mime_stream_filter_new (rtf);
 	g_mime_stream_filter_add (decoded, latin1);
 
-	ok = _g_mime_rtf_to_html_count_object_placeholders (html, GMIME_STREAM (decoded), count, error);
+	ok = _g_mime_rtf_to_html_count_object_placeholders (html, (GMimeStream *) decoded, count, error);
 	g_object_unref (latin1);
 	g_object_unref (decoded);
 
@@ -1503,7 +1503,7 @@ prepare_slots (Conversion *ctx, GMimeEntity **entities, gboolean *is_inline, GAr
 			}
 
 			g_string_append_c (footer, '\n');
-			g_mime_text_converter_set_footer (GMIME_TEXT_CONVERTER (plain), footer->str);
+			g_mime_text_converter_set_footer ((GMimeTextConverter *) plain, footer->str);
 			g_string_free (footer, TRUE);
 		}
 	}
@@ -1513,7 +1513,7 @@ prepare_slots (Conversion *ctx, GMimeEntity **entities, gboolean *is_inline, GAr
 	} else if (hc >= 0) {
 		GMimeStream *stream = g_mime_stream_mem_new ();
 		GMimeHtmlWriter *writer = g_mime_html_writer_new (stream);
-		GByteArray *bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
+		GByteArray *bytes = g_mime_stream_mem_get_byte_array ((GMimeStreamMem *) stream);
 
 		for (i = 0; i < slots->len; i++) {
 			Placeholder *slot = &g_array_index (slots, Placeholder, i);
@@ -1530,7 +1530,7 @@ prepare_slots (Conversion *ctx, GMimeEntity **entities, gboolean *is_inline, GAr
 			char *footer = g_strndup ((const char *) bytes->data, bytes->len);
 
 			g_mime_rtf_to_html_set_footer_format (html, GMIME_HEADER_FOOTER_FORMAT_HTML);
-			g_mime_text_converter_set_footer (GMIME_TEXT_CONVERTER (html), footer);
+			g_mime_text_converter_set_footer ((GMimeTextConverter *) html, footer);
 			g_free (footer);
 		}
 
@@ -1561,7 +1561,7 @@ render (Conversion *ctx, GMimeTextConverter *converter, const char *subtype, GEr
 		g_mime_stream_reset (stream);
 
 		part = g_mime_text_part_new_with_subtype (subtype);
-		set_content (GMIME_PART (part), stream);
+		set_content ((GMimePart *) part, stream);
 
 		g_mime_text_part_set_charset (part, "utf-8");
 	}
@@ -1630,10 +1630,10 @@ mark_html_references (Conversion *ctx, GMimeTextPart *html, GMimeEntity **entiti
 	if (!g_hash_table_size (candidates))
 		goto done;
 
-	stream = g_mime_content_get_stream (g_mime_part_get_content (GMIME_PART (html)));
+	stream = g_mime_content_get_stream (g_mime_part_get_content ((GMimePart *) html));
 	g_mime_stream_reset (stream);
 
-	tokenizer = g_mime_html_tokenizer_new_with_charset (stream, g_mime_entity_get_content_type_parameter (GMIME_ENTITY (html), "charset"),
+	tokenizer = g_mime_html_tokenizer_new_with_charset (stream, g_mime_entity_get_content_type_parameter ((GMimeEntity *) html, "charset"),
 							    FALSE, 4096, NULL);
 
 	if (tokenizer) {
@@ -1838,7 +1838,7 @@ restore_skeleton (Conversion *ctx, GBytes *bytes, GError **error)
 	g_object_unref (stream);
 
 	if (message && g_mime_message_get_mime_part (message)) {
-		char *root_id = take_id (GMIME_ENTITY (message));
+		char *root_id = take_id ((GMimeEntity *) message);
 
 		sk.ids = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 		sk.consumed = g_hash_table_new (NULL, NULL);
@@ -1921,10 +1921,10 @@ convert_properties (Conversion *ctx, GError **error)
 		GArray *slots = g_array_new (FALSE, FALSE, sizeof (Placeholder));
 
 		if (prepare_slots (ctx, entities, is_inline, slots, plain, html, error)) {
-			parts[0] = render (ctx, GMIME_TEXT_CONVERTER (plain), "plain", error);
+			parts[0] = render (ctx, (GMimeTextConverter *) plain, "plain", error);
 
 			if (parts[0])
-				parts[1] = render (ctx, GMIME_TEXT_CONVERTER (html), "html", error);
+				parts[1] = render (ctx, (GMimeTextConverter *) html, "html", error);
 		}
 
 		g_object_unref (plain);
@@ -1945,7 +1945,7 @@ convert_properties (Conversion *ctx, GError **error)
 			if (source) {
 				parts[i] = g_mime_text_part_new_with_subtype (i ? "html" : "plain");
 
-				if (!set_body_content (ctx, GMIME_PART (parts[i]), source, error))
+				if (!set_body_content (ctx, (GMimePart *) parts[i], source, error))
 					goto done;
 			}
 		}
@@ -1956,11 +1956,11 @@ convert_properties (Conversion *ctx, GError **error)
 
 		parts[2] = g_mime_text_part_new_with_subtype ("calendar");
 
-		set_content (GMIME_PART (parts[2]), stream);
+		set_content ((GMimePart *) parts[2], stream);
 		g_mime_text_part_set_charset (parts[2], "utf-8");
 
 		if (method)
-			g_mime_entity_set_content_type_parameter (GMIME_ENTITY (parts[2]), "method", method);
+			g_mime_entity_set_content_type_parameter ((GMimeEntity *) parts[2], "method", method);
 
 		g_object_unref (stream);
 	}
@@ -1972,22 +1972,22 @@ convert_properties (Conversion *ctx, GError **error)
 		if (!parts[i])
 			continue;
 
-		g_mime_part_set_content_encoding (GMIME_PART (parts[i]), g_mime_part_get_best_content_encoding (
-			GMIME_PART (parts[i]), GMIME_ENCODING_CONSTRAINT_7BIT, error));
+		g_mime_part_set_content_encoding ((GMimePart *) parts[i], g_mime_part_get_best_content_encoding (
+			(GMimePart *) parts[i], GMIME_ENCODING_CONSTRAINT_7BIT, error));
 
 		if (*error)
 			goto done;
 
 		if (!body) {
-			body = GMIME_ENTITY (parts[i]);
+			body = (GMimeEntity *) parts[i];
 		} else {
 			if (!alt) {
-				alt = GMIME_MULTIPART (g_mime_multipart_alternative_new ());
+				alt = (GMimeMultipart *) g_mime_multipart_alternative_new ();
 				g_mime_multipart_add (alt, body);
-				body = GMIME_ENTITY (alt);
+				body = (GMimeEntity *) alt;
 			}
 
-			g_mime_multipart_add (alt, GMIME_ENTITY (parts[i]));
+			g_mime_multipart_add (alt, (GMimeEntity *) parts[i]);
 		}
 	}
 
@@ -2002,7 +2002,7 @@ convert_properties (Conversion *ctx, GError **error)
 			}
 
 			g_mime_entity_set_disposition (entities[i], "inline");
-			g_mime_multipart_add (GMIME_MULTIPART (related), entities[i]);
+			g_mime_multipart_add ((GMimeMultipart *) related, entities[i]);
 		} else {
 			if (!mixed)
 				mixed = g_mime_multipart_new_with_subtype ("mixed");
@@ -2012,13 +2012,13 @@ convert_properties (Conversion *ctx, GError **error)
 	}
 
 	if (related)
-		body = GMIME_ENTITY (related);
+		body = (GMimeEntity *) related;
 
 	if (mixed) {
 		if (body)
 			g_mime_multipart_insert (mixed, 0, body);
 
-		body = GMIME_ENTITY (mixed);
+		body = (GMimeEntity *) mixed;
 	}
 
 	if (body)

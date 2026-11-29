@@ -236,9 +236,9 @@ content_stream_new (GBytes *bytes, gint64 start, gint64 end)
 	TnefContentStream *stream = g_object_new (tnef_content_stream_get_type (), NULL);
 
 	stream->bytes = bytes ? g_bytes_ref (bytes) : g_bytes_new (NULL, 0);
-	g_mime_stream_construct (GMIME_STREAM (stream), start, end);
+	g_mime_stream_construct ((GMimeStream *) stream, start, end);
 
-	return GMIME_STREAM (stream);
+	return (GMimeStream *) stream;
 }
 
 static gboolean
@@ -493,7 +493,7 @@ g_mime_tnef_message_body_open_decoded_read (GMimeTnefMessageBody *body)
 	g_object_unref (filter);
 	g_object_unref (raw);
 
-	return GMIME_STREAM (decoded);
+	return (GMimeStream *) decoded;
 }
 
 /**

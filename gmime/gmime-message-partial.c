@@ -420,7 +420,7 @@ g_mime_message_partial_join (GMimeParserOptions *options, GMimeMessage *message,
 
 	g_free (parts);
 	
-	joined = g_mime_message_load (options, GMIME_STREAM (cat), error);
+	joined = g_mime_message_load (options, (GMimeStream *) cat, error);
 	g_object_unref (cat);
 
 	if (joined)

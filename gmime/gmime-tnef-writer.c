@@ -740,7 +740,7 @@ finish_attribute (GMimeTnefWriter *writer, GObject *child, const GError *fault, 
 static gboolean
 attribute_completed (GObject *owner, GMimeStream *stream, const GError *fault, GError **error)
 {
-	return finish_attribute (GMIME_TNEF_WRITER (owner), G_OBJECT (stream), fault, error);
+	return finish_attribute (GMIME_TNEF_WRITER (owner), (GObject *) stream, fault, error);
 }
 
 static ssize_t
@@ -825,7 +825,7 @@ write_stream_finalize (GObject *object)
 		if (!stream->fault)
 			_g_mime_tnef_invalid_operation (&stream->fault,
 							"A TNEF output stream was abandoned without being closed.");
-		stream->completed (stream->owner, GMIME_STREAM (stream), stream->fault, NULL);
+		stream->completed (stream->owner, (GMimeStream *) stream, stream->fault, NULL);
 	}
 
 	g_clear_object (&stream->output);
@@ -854,7 +854,7 @@ tnef_write_stream_class_init (TnefWriteStreamClass *klass)
 static void
 tnef_write_stream_init (TnefWriteStream *stream)
 {
-	g_mime_stream_construct (GMIME_STREAM (stream), 0, -1);
+	g_mime_stream_construct ((GMimeStream *) stream, 0, -1);
 }
 
 static GMimeStream *
@@ -866,7 +866,7 @@ open_write_stream (GMimeStream *buffer, GObject *owner, GMimeTnefStreamClosedFun
 	stream->owner = g_object_ref (owner);
 	stream->completed = completed;
 
-	return GMIME_STREAM (stream);
+	return (GMimeStream *) stream;
 }
 
 static gboolean
@@ -918,8 +918,8 @@ g_mime_tnef_writer_open_attribute_stream (GMimeTnefWriter *writer, GMimeTnefAttr
 	if (!begin_buffered_attribute (writer, tag, error))
 		return NULL;
 
-	stream = open_write_stream (writer->pending, G_OBJECT (writer), attribute_completed);
-	writer->child = G_OBJECT (stream);
+	stream = open_write_stream (writer->pending, (GObject *) writer, attribute_completed);
+	writer->child = (GObject *) stream;
 
 	return stream;
 }
@@ -1064,7 +1064,7 @@ g_mime_tnef_writer_open_property_writer (GMimeTnefWriter *writer, GMimeTnefAttri
 	properties->is_table = tag == GMIME_TNEF_ATTRIBUTE_TAG_RECIPIENT_TABLE;
 	properties->count_offset = properties->is_table ? -1 : 0;
 
-	writer->child = G_OBJECT (properties);
+	writer->child = (GObject *) properties;
 
 	/* Both property lists and recipient tables start with a 32-bit count. */
 	if (!property_write_int32 (properties, 0, error)) {
@@ -1521,7 +1521,7 @@ property_value_completed (GObject *owner, GMimeStream *stream, const GError *fau
 	GMimeTnefPropertyWriter *writer = GMIME_TNEF_PROPERTY_WRITER (owner);
 	gint64 length;
 
-	g_assert (writer->child == G_OBJECT (stream));
+	g_assert (writer->child == (GObject *) stream);
 
 	writer->child = NULL;
 
@@ -1577,8 +1577,8 @@ g_mime_tnef_property_writer_open_value_stream (GMimeTnefPropertyWriter *writer, 
 	    !begin_stream_value (writer, error))
 		return NULL;
 
-	stream = open_write_stream (writer->buffer, G_OBJECT (writer), property_value_completed);
-	writer->child = G_OBJECT (stream);
+	stream = open_write_stream (writer->buffer, (GObject *) writer, property_value_completed);
+	writer->child = (GObject *) stream;
 
 	return stream;
 }
@@ -1615,7 +1615,7 @@ g_mime_tnef_property_writer_open_rtf_compressed_stream (GMimeTnefPropertyWriter 
 	if (!begin_stream_value (writer, error))
 		return NULL;
 
-	stream = _g_mime_tnef_rtf_write_stream_new (writer->buffer, compress, G_OBJECT (writer),
+	stream = _g_mime_tnef_rtf_write_stream_new (writer->buffer, compress, (GObject *) writer,
 						    property_value_completed, &writer->fault);
 
 	if (!stream) {
@@ -1623,7 +1623,7 @@ g_mime_tnef_property_writer_open_rtf_compressed_stream (GMimeTnefPropertyWriter 
 		return NULL;
 	}
 
-	writer->child = G_OBJECT (stream);
+	writer->child = (GObject *) stream;
 
 	return stream;
 }
@@ -1721,7 +1721,7 @@ g_mime_tnef_property_writer_close (GMimeTnefPropertyWriter *writer, GError **err
 
 	writer->closed = TRUE;
 
-	return finish_attribute (writer->writer, G_OBJECT (writer), writer->fault, error);
+	return finish_attribute (writer->writer, (GObject *) writer, writer->fault, error);
 }
 
 /**

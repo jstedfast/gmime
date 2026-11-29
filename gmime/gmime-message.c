@@ -916,11 +916,11 @@ _g_mime_message_write_headers (GMimeEntity *entity, GMimeFormatOptions *options,
 		GMimeHeader *header = headers->pdata[i];
 
 		if (!g_mime_format_options_is_hidden_header (options, header->name) &&
-		    g_mime_header_write_to_stream (header, options, GMIME_STREAM (filtered)) == -1)
+		    g_mime_header_write_to_stream (header, options, (GMimeStream *) filtered) == -1)
 			goto done;
 	}
 
-	if (g_mime_stream_flush (GMIME_STREAM (filtered)) != -1)
+	if (g_mime_stream_flush ((GMimeStream *) filtered) != -1)
 		total = _g_mime_stream_filter_get_written (filtered);
 
 done:
@@ -1032,7 +1032,7 @@ message_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options, gbool
 static gboolean
 message_has_mime_version (GMimeMessage *message)
 {
-	GMimeEntityPrivate *priv = _g_mime_entity_get_private (GMIME_ENTITY (message));
+	GMimeEntityPrivate *priv = _g_mime_entity_get_private ((GMimeEntity *) message);
 	const char *inptr, *end;
 	GMimeHeader *header;
 	guint count = 0;
@@ -1687,7 +1687,7 @@ g_mime_message_get_recipients (GMimeMessage *message, gboolean only_unique)
 static gboolean
 message_has_duplicate_header (GMimeMessage *message, const char *name)
 {
-	GMimeEntityPrivate *priv = _g_mime_entity_get_private (GMIME_ENTITY (message));
+	GMimeEntityPrivate *priv = _g_mime_entity_get_private ((GMimeEntity *) message);
 	GMimeHeaderList *headers = priv->headers;
 
 	return g_mime_header_list_index_of (headers, name) != g_mime_header_list_last_index_of (headers, name);
@@ -1696,7 +1696,7 @@ message_has_duplicate_header (GMimeMessage *message, const char *name)
 static void
 message_set_resent_header (GMimeMessage *message, const char *name, const char *value)
 {
-	GMimeEntityPrivate *priv = _g_mime_entity_get_private (GMIME_ENTITY (message));
+	GMimeEntityPrivate *priv = _g_mime_entity_get_private ((GMimeEntity *) message);
 	GMimeHeaderList *headers = priv->headers;
 	GMimeHeader *header = g_mime_header_list_get_header (headers, name);
 
@@ -2837,7 +2837,7 @@ g_mime_message_observe_autocrypt (GMimeMessage *message, GDateTime *received_at)
 	if (body && g_mime_content_type_is_type (g_mime_entity_get_content_type (body), "multipart", "report"))
 		return obs;
 
-	headers = g_mime_entity_get_header_list (GMIME_ENTITY (message));
+	headers = g_mime_entity_get_header_list ((GMimeEntity *) message);
 
 	for (int i = 0; i < g_mime_header_list_get_count (headers); i++) {
 		GMimeHeader *header = g_mime_header_list_get_header_at (headers, i);
@@ -3028,7 +3028,7 @@ g_mime_message_get_autocrypt_header (GMimeMessage *message, GDateTime *now)
 	if (date && g_date_time_compare (date, now) < 0)
 		effective_date = date;
 
-	retlist = g_mime_entity_get_autocrypt_headers (GMIME_ENTITY (message),
+	retlist = g_mime_entity_get_autocrypt_headers ((GMimeEntity *) message,
 						       effective_date,
 						       GMIME_AUTOCRYPT_HEADER_DIRECT,
 						       g_mime_message_get_from (message),

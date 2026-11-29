@@ -634,11 +634,11 @@ anonymize_invalid_field (GMimeFormatOptions *options, GMimeStream *stream, GByte
 	g_object_unref (filter);
 
 	bytes = g_bytes_get_data (raw, &length);
-	success = write_bytes (GMIME_STREAM (filtered), bytes, length);
+	success = write_bytes ((GMimeStream *) filtered, bytes, length);
 
 	if (success) {
 		errno = 0;
-		success = g_mime_stream_flush (GMIME_STREAM (filtered)) == 0;
+		success = g_mime_stream_flush ((GMimeStream *) filtered) == 0;
 	}
 
 	if (success) {
@@ -724,11 +724,11 @@ anonymize_headers (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options,
 			goto done;
 
 		bytes = g_bytes_get_data (header->raw_name, &length);
-		written = write_bytes (GMIME_STREAM (filtered), bytes, length) && write_bytes (GMIME_STREAM (filtered), ":", 1);
+		written = write_bytes ((GMimeStream *) filtered, bytes, length) && write_bytes ((GMimeStream *) filtered, ":", 1);
 
 		if (written) {
 			bytes = g_bytes_get_data (value, &length);
-			written = write_bytes (GMIME_STREAM (filtered), bytes, length);
+			written = write_bytes ((GMimeStream *) filtered, bytes, length);
 		}
 
 		errsv = errno;
@@ -740,7 +740,7 @@ anonymize_headers (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options,
 	}
 
 	errno = 0;
-	success = g_mime_stream_flush (GMIME_STREAM (filtered)) == 0;
+	success = g_mime_stream_flush ((GMimeStream *) filtered) == 0;
 
 	if (success) {
 		/* Unlike MimeKit's FilteredStream, native filter completion does not flush its source. */
@@ -805,11 +805,11 @@ anonymize_bytes (GMimeFormatOptions *options, GMimeStream *stream, GBytes *bytes
 	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
-	success = write_raw (GMIME_STREAM (filtered), bytes);
+	success = write_raw ((GMimeStream *) filtered, bytes);
 
 	if (success) {
 		errno = 0;
-		success = g_mime_stream_flush (GMIME_STREAM (filtered)) == 0;
+		success = g_mime_stream_flush ((GMimeStream *) filtered) == 0;
 	}
 
 	if (success) {
@@ -937,7 +937,7 @@ write_multipart_end (AnonymizerFrame *frame, GMimeStream *stream)
 	if (priv->raw_end_boundary) {
 		success = write_raw (stream, priv->raw_end_boundary);
 	} else {
-		const char *value = g_mime_entity_get_content_type_parameter (GMIME_ENTITY (multipart), "boundary");
+		const char *value = g_mime_entity_get_content_type_parameter ((GMimeEntity *) multipart, "boundary");
 
 		boundary = g_strdup_printf ("--%s--%s", value ? value : "",
 					   epilogue ? "" : g_mime_format_options_get_newline (options));
@@ -979,10 +979,10 @@ anonymize_part (GMimePart *part, GMimeFormatOptions *options, GMimeStream *strea
 	g_object_unref (filter);
 
 	errno = 0;
-	success = _g_mime_part_write_content (part, options, GMIME_STREAM (filtered), ensure) >= 0;
+	success = _g_mime_part_write_content (part, options, (GMimeStream *) filtered, ensure) >= 0;
 
 	if (success)
-		success = g_mime_stream_flush (GMIME_STREAM (filtered)) == 0;
+		success = g_mime_stream_flush ((GMimeStream *) filtered) == 0;
 
 	if (success)
 		success = g_mime_stream_flush (stream) == 0;

@@ -1027,7 +1027,7 @@ mailbox_parse (GMimeParserOptions *options, const char **in, const char *inend,
 		}
 	}
 
-	*address = GMIME_INTERNET_ADDRESS (_g_mime_mailbox_address_new (name, addrspec, at, route));
+	*address = (GMimeInternetAddress *) _g_mime_mailbox_address_new (name, addrspec, at, route);
 	g_clear_object (&route);
 	g_free (addrspec);
 	*in = inptr;

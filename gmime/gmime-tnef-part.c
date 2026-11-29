@@ -66,9 +66,9 @@ g_mime_tnef_part_new (void)
 	GMimeTnefPart *part = g_object_new (GMIME_TYPE_TNEF_PART, NULL);
 	GMimeContentType *content_type = g_mime_content_type_new ("application", "ms-tnef");
 
-	g_mime_entity_set_content_type (GMIME_ENTITY (part), content_type);
+	g_mime_entity_set_content_type ((GMimeEntity *) part, content_type);
 	g_object_unref (content_type);
-	g_mime_part_set_filename (GMIME_PART (part), "winmail.dat");
+	g_mime_part_set_filename ((GMimePart *) part, "winmail.dat");
 
 	return part;
 }
@@ -96,7 +96,7 @@ g_mime_tnef_part_load_tnef_message (GMimeTnefPart *part, const GMimeTnefOptions 
 
 	g_return_val_if_fail (GMIME_IS_TNEF_PART (part), NULL);
 
-	content = g_mime_part_get_content (GMIME_PART (part));
+	content = g_mime_part_get_content ((GMimePart *) part);
 
 	if (!content || !g_mime_content_get_stream (content)) {
 		g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION, "TNEF part has no content");
@@ -110,7 +110,7 @@ g_mime_tnef_part_load_tnef_message (GMimeTnefPart *part, const GMimeTnefOptions 
 		return NULL;
 	}
 
-	if (!options && (charset = g_mime_entity_get_content_type_parameter (GMIME_ENTITY (part), "charset")) &&
+	if (!options && (charset = g_mime_entity_get_content_type_parameter ((GMimeEntity *) part, "charset")) &&
 	    *charset && (codepage = _g_mime_charset_get_codepage (charset)) > 0) {
 		defaults = g_mime_tnef_options_new ();
 		g_mime_tnef_options_set_default_codepage (defaults, codepage);

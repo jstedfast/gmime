@@ -58,12 +58,12 @@ group_clone (GMimeInternetAddress *ia)
 	GMimeInternetAddressPrivate *clone_priv;
 
 	g_mime_group_address_set_members (clone, members);
-	clone_priv = _g_mime_internet_address_get_private (GMIME_INTERNET_ADDRESS (clone));
+	clone_priv = _g_mime_internet_address_get_private ((GMimeInternetAddress *) clone);
 
 	clone_priv->charset = g_strdup (ia_priv->charset);
 	g_object_unref (members);
 
-	return GMIME_INTERNET_ADDRESS (clone);
+	return (GMimeInternetAddress *) clone;
 }
 
 static gboolean

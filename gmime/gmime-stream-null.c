@@ -312,18 +312,18 @@ stream_substream (GMimeStream *stream, gint64 start, gint64 end)
 	GMimeStreamNullPrivate *source_priv = _g_mime_stream_null_get_private (GMIME_STREAM_NULL (stream));
 	GMimeStreamPrivate *stream_priv;
 	GMimeStreamNullPrivate *priv;
-	GMimeStream *null;
+	GMimeStreamNull *null;
 	
 	null = g_object_new (GMIME_TYPE_STREAM_NULL, NULL);
-	g_mime_stream_construct (null, start, end);
-	priv = _g_mime_stream_null_get_private (GMIME_STREAM_NULL (null));
+	g_mime_stream_construct ((GMimeStream *) null, start, end);
+	priv = _g_mime_stream_null_get_private (null);
 
 	stream_priv = _g_mime_stream_get_private (stream);
 
 	priv->measured_end = stream_priv->bound_end != -1 ?
 		stream_priv->bound_end : source_priv->measured_end;
 
-	return null;
+	return (GMimeStream *) null;
 }
 
 

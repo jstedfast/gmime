@@ -149,7 +149,7 @@ process_document (gpointer data)
 
 	if (test->operation != HTML_STRING) {
 		input = g_mime_stream_mem_new_with_byte_array (test->input);
-		g_mime_stream_mem_set_owner (GMIME_STREAM_MEM (input), FALSE);
+		g_mime_stream_mem_set_owner ((GMimeStreamMem *) input, FALSE);
 	}
 	if (test->operation == TOKENS) {
 		GMimeHtmlTokenizer *tokenizer = g_mime_html_tokenizer_new (input);
@@ -168,20 +168,26 @@ process_document (gpointer data)
 	} else {
 		GMimeTextConverter *converter;
 		switch (test->operation) {
-		case TEXT: converter = GMIME_TEXT_CONVERTER (g_mime_rtf_to_text_new ()); break;
-		case RTF_HTML: case RTF_RENDER:
-			converter = GMIME_TEXT_CONVERTER (g_mime_rtf_to_html_new ());
-			g_mime_rtf_to_html_set_extract_encapsulated_html (GMIME_RTF_TO_HTML (converter), test->operation == RTF_HTML);
+		case TEXT: converter = (GMimeTextConverter *) g_mime_rtf_to_text_new (); break;
+		case RTF_HTML: case RTF_RENDER: {
+			GMimeRtfToHtml *rtf = g_mime_rtf_to_html_new ();
+			g_mime_rtf_to_html_set_extract_encapsulated_html (rtf, test->operation == RTF_HTML);
+			converter = (GMimeTextConverter *) rtf;
 			break;
-		default: converter = GMIME_TEXT_CONVERTER (g_mime_html_to_html_new ()); break;
 		}
-		if (test->recovery)
-			g_mime_html_to_html_set_formatting_recovery_enabled (GMIME_HTML_TO_HTML (converter), TRUE);
-		if (test->fail_on_limit)
-			g_mime_html_to_html_set_limit_exceeded_behavior (GMIME_HTML_TO_HTML (converter), GMIME_HTML_LIMIT_EXCEEDED_BEHAVIOR_FAIL);
-		if (test->operation == HTML_CALLBACK) {
-			g_mime_html_to_html_set_filter_comments (GMIME_HTML_TO_HTML (converter), TRUE);
-			g_mime_html_to_html_set_html_tag_callback (GMIME_HTML_TO_HTML (converter), filter_tag, NULL, NULL);
+		default: {
+			GMimeHtmlToHtml *html = g_mime_html_to_html_new ();
+			if (test->recovery)
+				g_mime_html_to_html_set_formatting_recovery_enabled (html, TRUE);
+			if (test->fail_on_limit)
+				g_mime_html_to_html_set_limit_exceeded_behavior (html, GMIME_HTML_LIMIT_EXCEEDED_BEHAVIOR_FAIL);
+			if (test->operation == HTML_CALLBACK) {
+				g_mime_html_to_html_set_filter_comments (html, TRUE);
+				g_mime_html_to_html_set_html_tag_callback (html, filter_tag, NULL, NULL);
+			}
+			converter = (GMimeTextConverter *) html;
+			break;
+		}
 		}
 		if (test->operation == HTML_STRING) {
 			char *html = g_mime_text_converter_convert_to_string (converter, (const char *) test->input->data, test->input->len, &error);
@@ -191,7 +197,7 @@ process_document (gpointer data)
 		} else {
 			GMimeStream *output = g_mime_stream_null_new ();
 			benchmark_check (g_mime_text_converter_convert (converter, input, output, &error), "converting document", &error);
-			result = g_mime_stream_null_get_written (GMIME_STREAM_NULL (output));
+			result = g_mime_stream_null_get_written ((GMimeStreamNull *) output);
 			g_object_unref (output);
 		}
 		g_object_unref (converter);

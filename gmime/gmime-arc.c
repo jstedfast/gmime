@@ -497,7 +497,7 @@ g_mime_arc_seal (GMimeMessage *message, GMimeArcChainStatus received_status,
 		goto done;
 
 	for (int i = 2; i >= 0; i--)
-		g_mime_header_list_insert_header (g_mime_entity_get_header_list (GMIME_ENTITY (message)), 0, set[i]);
+		g_mime_header_list_insert_header (g_mime_entity_get_header_list ((GMimeEntity *) message), 0, set[i]);
 
 	result = TRUE;
 

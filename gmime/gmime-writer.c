@@ -100,9 +100,9 @@ writer_bytes (GMimeWriter *writer, GMimeFormatOptions *options, GBytes *bytes, g
 	g_object_unref (filter);
 
 	data = g_bytes_get_data (bytes, &length);
-	written = _g_mime_stream_write_all (GMIME_STREAM (filtered), data, length);
+	written = _g_mime_stream_write_all ((GMimeStream *) filtered, data, length);
 
-	if (written >= 0 && g_mime_stream_flush (GMIME_STREAM (filtered)) < 0)
+	if (written >= 0 && g_mime_stream_flush ((GMimeStream *) filtered) < 0)
 		written = -1;
 
 	if (written >= 0)

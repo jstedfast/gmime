@@ -208,7 +208,7 @@ g_mime_filter_rtf_compressed_class_init (GMimeFilterRtfCompressedClass *klass)
 static void
 g_mime_filter_rtf_compressed_init (GMimeFilterRtfCompressed *filter)
 {
-	rtf_filter_reset (GMIME_FILTER (filter));
+	rtf_filter_reset ((GMimeFilter *) filter);
 }
 
 /**
@@ -587,7 +587,7 @@ rtf_write_finalize (GObject *object)
 		if (!stream->fault)
 			_g_mime_tnef_invalid_operation (&stream->fault,
 							"The compressed RTF stream was abandoned without being closed.");
-		stream->completed (stream->owner, GMIME_STREAM (stream), stream->fault, NULL);
+		stream->completed (stream->owner, (GMimeStream *) stream, stream->fault, NULL);
 	}
 
 	g_clear_object (&stream->output);
@@ -616,7 +616,7 @@ rtf_write_stream_class_init (RtfWriteStreamClass *klass)
 static void
 rtf_write_stream_init (RtfWriteStream *stream)
 {
-	g_mime_stream_construct (GMIME_STREAM (stream), 0, -1);
+	g_mime_stream_construct ((GMimeStream *) stream, 0, -1);
 	stream->group_length = 1;
 }
 
@@ -653,5 +653,5 @@ _g_mime_tnef_rtf_write_stream_new (GMimeStream *output, gboolean compress, GObje
 
 	stream->completed = completed;
 
-	return GMIME_STREAM (stream);
+	return (GMimeStream *) stream;
 }

@@ -39,11 +39,11 @@ new_encoder (Codec codec, GMimeNewLineFormat format, guint width)
 {
 	switch (codec) {
 	case BASE64:
-		return GMIME_ENCODER (g_mime_base64_encoder_new_with_newline_format (format, width));
+		return (GMimeEncoder *) g_mime_base64_encoder_new_with_newline_format (format, width);
 	case QP:
-		return GMIME_ENCODER (g_mime_quoted_printable_encoder_new_with_newline_format (format, width));
+		return (GMimeEncoder *) g_mime_quoted_printable_encoder_new_with_newline_format (format, width);
 	case UU:
-		return GMIME_ENCODER (g_mime_uu_encoder_new_with_newline_format (format));
+		return (GMimeEncoder *) g_mime_uu_encoder_new_with_newline_format (format);
 	default:
 		g_error ("Unknown codec");
 	}
@@ -53,9 +53,9 @@ static GMimeDecoder *
 new_decoder (Codec codec, gboolean payload_only)
 {
 	switch (codec) {
-	case BASE64: return GMIME_DECODER (g_mime_base64_decoder_new ());
-	case QP: return GMIME_DECODER (g_mime_quoted_printable_decoder_new (FALSE));
-	case UU: return GMIME_DECODER (g_mime_uu_decoder_new (payload_only));
+	case BASE64: return (GMimeDecoder *) g_mime_base64_decoder_new ();
+	case QP: return (GMimeDecoder *) g_mime_quoted_printable_decoder_new (FALSE);
+	case UU: return (GMimeDecoder *) g_mime_uu_decoder_new (payload_only);
 	default: g_error ("Unknown codec");
 	}
 }
@@ -134,25 +134,25 @@ filter_transform (FilterData *test, GBytes **result)
 	gsize written;
 	ssize_t n;
 
-	g_mime_stream_mem_set_owner (GMIME_STREAM_MEM (input), FALSE);
+	g_mime_stream_mem_set_owner ((GMimeStreamMem *) input, FALSE);
 	g_mime_stream_filter_add (filtered, filter);
 
 	while ((n = g_mime_stream_read (input, buffer, test->chunk)) > 0) {
-		if (g_mime_stream_write (GMIME_STREAM (filtered), buffer, n) != n)
+		if (g_mime_stream_write ((GMimeStream *) filtered, buffer, n) != n)
 			g_error ("Filtered stream write failed: %s", g_strerror (errno));
 	}
 
-	if (n < 0 || g_mime_stream_flush (GMIME_STREAM (filtered)) != 0)
+	if (n < 0 || g_mime_stream_flush ((GMimeStream *) filtered) != 0)
 		g_error ("Filtered stream read/flush failed: %s", g_strerror (errno));
 
 	if (memory) {
-		GByteArray *array = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
+		GByteArray *array = g_mime_stream_mem_get_byte_array ((GMimeStreamMem *) output);
 		written = array->len;
 
 		if (result)
 			*result = g_bytes_new (array->data, array->len);
 	} else {
-		written = g_mime_stream_null_get_written (GMIME_STREAM_NULL (output));
+		written = g_mime_stream_null_get_written ((GMimeStreamNull *) output);
 	}
 
 	g_object_unref (input);
@@ -651,7 +651,7 @@ run_best_encoding (gpointer data)
 		}
 
 		g_mime_filter_complete (filter, buffer, 0, 0, &output, &outlen, &prespace);
-		result += g_mime_filter_best_encoding (GMIME_FILTER_BEST (filter), GMIME_ENCODING_CONSTRAINT_7BIT);
+		result += g_mime_filter_best_encoding ((GMimeFilterBest *) filter, GMIME_ENCODING_CONSTRAINT_7BIT);
 		g_mime_filter_reset (filter);
 	}
 

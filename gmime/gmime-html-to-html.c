@@ -474,7 +474,7 @@ write_header_footer (GMimeStream *output, const char *text, GMimeHeaderFooterFor
 	input = g_mime_stream_mem_new_with_buffer (text, strlen (text));
 
 	/* Use the UTF-8 vfunc; only the outer converter owns encoding and flushing. */
-	ok = GMIME_TEXT_CONVERTER_GET_CLASS (converter)->convert (GMIME_TEXT_CONVERTER (converter), input, output, error);
+	ok = GMIME_TEXT_CONVERTER_GET_CLASS (converter)->convert ((GMimeTextConverter *) converter, input, output, error);
 
 	g_object_unref (input);
 	g_object_unref (converter);
@@ -917,7 +917,7 @@ g_mime_html_to_html_set_html_tag_callback (GMimeHtmlToHtml *converter, GMimeHtml
 					   gpointer user_data, GDestroyNotify destroy)
 {
 	g_return_if_fail (GMIME_IS_HTML_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
 	if (converter->callback_destroy)
 		converter->callback_destroy (converter->callback_data);
@@ -966,7 +966,7 @@ g_mime_html_to_html_set_compliance_logger (GMimeHtmlToHtml *converter, GMimeHtml
 					   gpointer user_data, GDestroyNotify destroy)
 {
 	g_return_if_fail (GMIME_IS_HTML_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
 	if (converter->logger_destroy)
 		converter->logger_destroy (converter->logger_data);

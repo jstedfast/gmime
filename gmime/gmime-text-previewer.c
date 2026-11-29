@@ -619,10 +619,10 @@ g_mime_text_previewer_get_preview_text_from_part (GMimeTextPart *part, GError **
 	g_return_val_if_fail (GMIME_IS_TEXT_PART (part), NULL);
 	g_return_val_if_fail (!error || !*error, NULL);
 
-	if (!g_mime_part_get_content (GMIME_PART (part)))
+	if (!g_mime_part_get_content ((GMimePart *) part))
 		return g_strdup ("");
 
-	decoded = g_mime_content_open (g_mime_part_get_content (GMIME_PART (part)));
+	decoded = g_mime_content_open (g_mime_part_get_content ((GMimePart *) part));
 	if (!decoded) {
 		g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION,
 				     "Cannot open the text part content.");
@@ -662,7 +662,7 @@ g_mime_text_previewer_get_preview_text_from_part (GMimeTextPart *part, GError **
 
 	memory = g_mime_stream_mem_new_with_buffer (buffer, length);
 	content = g_mime_content_new_with_stream (memory, GMIME_CONTENT_ENCODING_UNSPECIFIED);
-	g_mime_part_set_content (GMIME_PART (prefix), content);
+	g_mime_part_set_content ((GMimePart *) prefix, content);
 	text = g_mime_text_part_get_text_with_encoding (prefix, NULL, error);
 	g_object_unref (content);
 	g_object_unref (memory);
@@ -673,12 +673,12 @@ g_mime_text_previewer_get_preview_text_from_part (GMimeTextPart *part, GError **
 
 	if (g_mime_text_part_is_flowed (part)) {
 		GMimeFlowedToText *flowed = g_mime_flowed_to_text_new ();
-		const char *delsp = g_mime_entity_get_content_type_parameter (GMIME_ENTITY (part), "delsp");
+		const char *delsp = g_mime_entity_get_content_type_parameter ((GMimeEntity *) part, "delsp");
 		char *unwrapped;
 
 		g_mime_flowed_to_text_set_delete_space (flowed,
 							delsp && !g_ascii_strcasecmp (delsp, "yes"));
-		unwrapped = g_mime_text_converter_convert_to_string (GMIME_TEXT_CONVERTER (flowed), text, -1, error);
+		unwrapped = g_mime_text_converter_convert_to_string ((GMimeTextConverter *) flowed, text, -1, error);
 		g_object_unref (flowed);
 		g_free (text);
 		text = unwrapped;
@@ -687,8 +687,8 @@ g_mime_text_previewer_get_preview_text_from_part (GMimeTextPart *part, GError **
 			return NULL;
 	}
 
-	previewer = g_mime_text_part_is_html (part) ? GMIME_TEXT_PREVIEWER (g_mime_html_text_previewer_new ()) :
-						      GMIME_TEXT_PREVIEWER (g_mime_plain_text_previewer_new ());
+	previewer = g_mime_text_part_is_html (part) ? (GMimeTextPreviewer *) g_mime_html_text_previewer_new () :
+						      (GMimeTextPreviewer *) g_mime_plain_text_previewer_new ();
 	preview = g_mime_text_previewer_get_preview_text (previewer, text, error);
 	g_object_unref (previewer);
 	g_free (text);

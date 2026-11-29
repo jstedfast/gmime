@@ -713,7 +713,7 @@ g_mime_stream_cat_new (void)
 	GMimeStreamCat *stream;
 	
 	stream = g_object_new (GMIME_TYPE_STREAM_CAT, NULL);
-	g_mime_stream_construct (GMIME_STREAM (stream), 0, -1);
+	g_mime_stream_construct ((GMimeStream *) stream, 0, -1);
 	
 	return stream;
 }

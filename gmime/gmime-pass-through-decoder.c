@@ -56,7 +56,7 @@ pass_through_decoder_encoding (GMimeDecoder *decoder)
 static GMimeDecoder *
 pass_through_decoder_clone (GMimeDecoder *decoder)
 {
-	return GMIME_DECODER (g_mime_pass_through_decoder_new (GMIME_PASS_THROUGH_DECODER (decoder)->encoding));
+	return (GMimeDecoder *) g_mime_pass_through_decoder_new (GMIME_PASS_THROUGH_DECODER (decoder)->encoding);
 }
 
 static gsize

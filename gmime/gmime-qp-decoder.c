@@ -64,7 +64,7 @@ g_mime_quoted_printable_decoder_class_init (GMimeQuotedPrintableDecoderClass *kl
 static void
 g_mime_quoted_printable_decoder_init (GMimeQuotedPrintableDecoder *self)
 {
-	qp_decoder_reset (GMIME_DECODER (self));
+	qp_decoder_reset ((GMimeDecoder *) self);
 }
 
 static GMimeContentEncoding
@@ -81,7 +81,7 @@ qp_decoder_clone (GMimeDecoder *decoder)
 
 	copy->state = self->state;
 
-	return GMIME_DECODER (copy);
+	return (GMimeDecoder *) copy;
 }
 
 static gsize

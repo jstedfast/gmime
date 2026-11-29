@@ -151,7 +151,7 @@ mailbox_clone (GMimeInternetAddress *ia)
 	GMimeInternetAddressPrivate *clone_priv;
 	GMimeInternetAddress *clone;
 
-	clone = GMIME_INTERNET_ADDRESS (_g_mime_mailbox_address_new (ia_priv->name, mailbox_priv->addrspec, mailbox_priv->at, route));
+	clone = (GMimeInternetAddress *) _g_mime_mailbox_address_new (ia_priv->name, mailbox_priv->addrspec, mailbox_priv->at, route);
 	clone_priv = _g_mime_internet_address_get_private (clone);
 
 	clone_priv->charset = g_strdup (ia_priv->charset);

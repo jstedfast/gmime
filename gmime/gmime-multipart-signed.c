@@ -244,8 +244,8 @@ g_mime_multipart_signed_sign (gpgme_ctx_t ctx, GMimeEntity *entity,
 	
 	/* write the entity out to the stream */
 	errno = 0;
-	if (g_mime_entity_write_to_stream (entity, NULL, GMIME_STREAM (filtered)) < 0 ||
-	    g_mime_stream_flush (GMIME_STREAM (filtered)) < 0 || g_mime_stream_reset (stream) < 0) {
+	if (g_mime_entity_write_to_stream (entity, NULL, (GMimeStream *) filtered) < 0 ||
+	    g_mime_stream_flush ((GMimeStream *) filtered) < 0 || g_mime_stream_reset (stream) < 0) {
 		_g_mime_gpgme_io_error (err);
 		g_object_unref (filtered);
 		g_object_unref (stream);
@@ -274,7 +274,7 @@ g_mime_multipart_signed_sign (gpgme_ctx_t ctx, GMimeEntity *entity,
 	gpgme_set_textmode (ctx, FALSE);
 	
 	/* sign the content stream */
-	success = g_mime_gpgme_sign (ctx, GPGME_SIG_MODE_DETACH, GMIME_STREAM (filtered), sigstream, &signed_result, err);
+	success = g_mime_gpgme_sign (ctx, GPGME_SIG_MODE_DETACH, (GMimeStream *) filtered, sigstream, &signed_result, err);
 
 	/* restore the original context settings */
 	gpgme_set_textmode (ctx, textmode);
@@ -504,7 +504,7 @@ g_mime_multipart_signed_verify (GMimeMultipartSigned *mps, gpgme_ctx_t ctx,
 	success = g_mime_gpgme_verify (ctx, stream, sigstream, NULL, result, err);
 	
 	d({
-		GMimeStreamMemPrivate *priv = _g_mime_stream_mem_get_private (GMIME_STREAM_MEM (stream));
+		GMimeStreamMemPrivate *priv = _g_mime_stream_mem_get_private ((GMimeStreamMem *) stream);
 
 		printf ("attempted to verify:\n----- BEGIN SIGNED PART -----\n%.*s----- END SIGNED PART -----\n",
 			(int) priv->buffer->len, priv->buffer->data);

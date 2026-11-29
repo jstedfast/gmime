@@ -610,8 +610,8 @@ _g_mime_gpgme_parse (GMimeStream *stream, GError **error)
 
 	errno = 0;
 	if (g_mime_stream_reset (stream) < 0 ||
-	    g_mime_stream_write_to_stream (stream, GMIME_STREAM (filtered)) < 0 ||
-	    g_mime_stream_flush (GMIME_STREAM (filtered)) < 0 || g_mime_stream_reset (normalized) < 0) {
+	    g_mime_stream_write_to_stream (stream, (GMimeStream *) filtered) < 0 ||
+	    g_mime_stream_flush ((GMimeStream *) filtered) < 0 || g_mime_stream_reset (normalized) < 0) {
 		_g_mime_gpgme_io_error (error);
 	} else {
 		entity = g_mime_entity_load (NULL, normalized, error);

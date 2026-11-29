@@ -57,7 +57,7 @@ g_mime_base64_decoder_class_init (GMimeBase64DecoderClass *klass)
 static void
 g_mime_base64_decoder_init (GMimeBase64Decoder *self)
 {
-	base64_decoder_reset (GMIME_DECODER (self));
+	base64_decoder_reset ((GMimeDecoder *) self);
 }
 
 static GMimeContentEncoding
@@ -72,7 +72,7 @@ base64_decoder_clone (GMimeDecoder *decoder)
 	GMimeBase64Decoder *copy = g_mime_base64_decoder_new ();
 
 	copy->state = GMIME_BASE64_DECODER (decoder)->state;
-	return GMIME_DECODER (copy);
+	return (GMimeDecoder *) copy;
 }
 
 static gsize

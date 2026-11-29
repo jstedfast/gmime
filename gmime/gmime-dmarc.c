@@ -260,7 +260,7 @@ invalid:
 static guint
 count_headers (GMimeMessage *message, GMimeHeaderId id)
 {
-	GMimeHeaderList *headers = g_mime_entity_get_header_list (GMIME_ENTITY (message));
+	GMimeHeaderList *headers = g_mime_entity_get_header_list ((GMimeEntity *) message);
 	guint count = 0;
 
 	for (int i = 0; i < g_mime_header_list_get_count (headers); i++) {

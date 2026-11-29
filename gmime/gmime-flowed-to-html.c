@@ -128,7 +128,7 @@ void
 g_mime_flowed_to_html_set_output_html_fragment (GMimeFlowedToHtml *converter, gboolean value)
 {
 	g_return_if_fail (GMIME_IS_FLOWED_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
 	converter->fragment = value;
 }
@@ -163,7 +163,7 @@ void
 g_mime_flowed_to_html_set_delete_space (GMimeFlowedToHtml *converter, gboolean value)
 {
 	g_return_if_fail (GMIME_IS_FLOWED_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
 	converter->delete_space = value;
 }
@@ -198,7 +198,7 @@ void
 g_mime_flowed_to_html_set_header_format (GMimeFlowedToHtml *converter, GMimeHeaderFooterFormat value)
 {
 	g_return_if_fail (GMIME_IS_FLOWED_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
 	converter->header_format = value;
 }
@@ -233,7 +233,7 @@ void
 g_mime_flowed_to_html_set_footer_format (GMimeFlowedToHtml *converter, GMimeHeaderFooterFormat value)
 {
 	g_return_if_fail (GMIME_IS_FLOWED_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
 	converter->footer_format = value;
 }
@@ -259,7 +259,7 @@ g_mime_flowed_to_html_set_html_tag_callback (GMimeFlowedToHtml *converter, GMime
 					  gpointer user_data, GDestroyNotify destroy_notify)
 {
 	g_return_if_fail (GMIME_IS_FLOWED_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
 	if (converter->destroy_notify)
 		converter->destroy_notify (converter->user_data);

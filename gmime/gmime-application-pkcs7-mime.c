@@ -918,7 +918,7 @@ g_mime_application_pkcs7_mime_decompress (GMimeApplicationPkcs7Mime *pkcs7_mime,
 	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
-	valid = compressed_data_inflate (&reader, &zstream, GMIME_STREAM (filtered), max_size, &total, &finished);
+	valid = compressed_data_inflate (&reader, &zstream, (GMimeStream *) filtered, max_size, &total, &finished);
 	inflateEnd (&zstream);
 
 	if (valid && !finished)
@@ -930,7 +930,7 @@ g_mime_application_pkcs7_mime_decompress (GMimeApplicationPkcs7Mime *pkcs7_mime,
 	if (valid) {
 		errno = 0;
 
-		if (g_mime_stream_flush (GMIME_STREAM (filtered)) == -1)
+		if (g_mime_stream_flush ((GMimeStream *) filtered) == -1)
 			valid = cms_io_error (err);
 	}
 
@@ -1045,7 +1045,7 @@ g_mime_application_pkcs7_mime_unwrap (GMimeApplicationPkcs7Mime *pkcs7_mime, GEr
 	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
-	if (!cms_copy_octets (&reader, GMIME_STREAM (filtered)) ||
+	if (!cms_copy_octets (&reader, (GMimeStream *) filtered) ||
 	    !cms_end (&reader) ||
 	    !cms_end (&reader) ||
 	    !cms_header (&reader, &tag, &length, &indefinite))
@@ -1073,7 +1073,7 @@ g_mime_application_pkcs7_mime_unwrap (GMimeApplicationPkcs7Mime *pkcs7_mime, GEr
 		goto done;
 
 	errno = 0;
-	if (g_mime_stream_flush (GMIME_STREAM (filtered)) == -1 || g_mime_stream_reset (stream) == -1) {
+	if (g_mime_stream_flush ((GMimeStream *) filtered) == -1 || g_mime_stream_reset (stream) == -1) {
 		cms_io_error (err);
 		goto done;
 	}
@@ -1204,7 +1204,7 @@ g_mime_application_pkcs7_mime_decrypt (GMimeApplicationPkcs7Mime *pkcs7_mime, gp
 		return NULL;
 	
 	/* get the ciphertext stream */
-	if (!(ciphertext = _g_mime_gpgme_decode (GMIME_PART (pkcs7_mime), err)))
+	if (!(ciphertext = _g_mime_gpgme_decode ((GMimePart *) pkcs7_mime, err)))
 		return NULL;
 	
 	stream = g_mime_stream_mem_new ();
@@ -1332,7 +1332,7 @@ g_mime_application_pkcs7_mime_verify (GMimeApplicationPkcs7Mime *pkcs7_mime, gpg
 		return FALSE;
 	
 	/* get the ciphertext stream */
-	if (!(ciphertext = _g_mime_gpgme_decode (GMIME_PART (pkcs7_mime), err)))
+	if (!(ciphertext = _g_mime_gpgme_decode ((GMimePart *) pkcs7_mime, err)))
 		return FALSE;
 	
 	stream = g_mime_stream_mem_new ();

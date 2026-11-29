@@ -64,7 +64,7 @@ g_mime_base64_encoder_init (GMimeBase64Encoder *self)
 {
 	self->state.newline_format = GMIME_NEWLINE_FORMAT_UNIX;
 	self->state.max_line_length = 76;
-	base64_encoder_reset (GMIME_ENCODER (self));
+	base64_encoder_reset ((GMimeEncoder *) self);
 }
 
 static GMimeContentEncoding
@@ -79,7 +79,7 @@ base64_encoder_clone (GMimeEncoder *encoder)
 	GMimeBase64Encoder *copy = g_mime_base64_encoder_new ();
 
 	copy->state = GMIME_BASE64_ENCODER (encoder)->state;
-	return GMIME_ENCODER (copy);
+	return (GMimeEncoder *) copy;
 }
 
 static gsize

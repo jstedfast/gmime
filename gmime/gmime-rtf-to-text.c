@@ -148,7 +148,7 @@ g_mime_rtf_to_text_init (GMimeRtfToText *self)
 	self->depth = self->fonts = self->colors = 4096;
 	self->compliance = g_mime_rtf_compliance_options_new ();
 
-	g_mime_text_converter_set_input_charset (GMIME_TEXT_CONVERTER (self), "iso-8859-1", NULL);
+	g_mime_text_converter_set_input_charset ((GMimeTextConverter *) self, "iso-8859-1", NULL);
 }
 
 /**
@@ -270,7 +270,7 @@ g_mime_rtf_to_text_set_attachment_placeholder_callback (GMimeRtfToText *converte
 					   gpointer user_data, GDestroyNotify destroy)
 {
 	g_return_if_fail (GMIME_IS_RTF_TO_TEXT (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
 	if (converter->callback_destroy)
 		converter->callback_destroy (converter->callback_data);
@@ -319,7 +319,7 @@ g_mime_rtf_to_text_set_compliance_logger (GMimeRtfToText *converter, GMimeRtfCom
 					   gpointer user_data, GDestroyNotify destroy)
 {
 	g_return_if_fail (GMIME_IS_RTF_TO_TEXT (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
 	if (converter->logger_destroy)
 		converter->logger_destroy (converter->logger_data);

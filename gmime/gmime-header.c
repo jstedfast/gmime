@@ -3953,11 +3953,11 @@ _g_mime_header_list_write_to_stream (GMimeHeaderList *headers, GMimeFormatOption
 		if (_g_mime_format_options_is_hidden_entity_header (options, header->name))
 			continue;
 
-		if (g_mime_header_write_to_stream (header, options, GMIME_STREAM (filtered)) == -1)
+		if (g_mime_header_write_to_stream (header, options, (GMimeStream *) filtered) == -1)
 			goto done;
 	}
 	
-	if (g_mime_stream_flush (GMIME_STREAM (filtered)) == 0)
+	if (g_mime_stream_flush ((GMimeStream *) filtered) == 0)
 		total = _g_mime_stream_filter_get_written (filtered);
 
 done:

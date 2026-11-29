@@ -61,7 +61,7 @@ static void
 g_mime_uu_encoder_init (GMimeUUEncoder *self)
 {
 	self->state.newline_format = GMIME_NEWLINE_FORMAT_UNIX;
-	uu_encoder_reset (GMIME_ENCODER (self));
+	uu_encoder_reset ((GMimeEncoder *) self);
 }
 
 static GMimeContentEncoding
@@ -76,7 +76,7 @@ uu_encoder_clone (GMimeEncoder *encoder)
 	GMimeUUEncoder *copy = g_mime_uu_encoder_new ();
 
 	copy->state = GMIME_UU_ENCODER (encoder)->state;
-	return GMIME_ENCODER (copy);
+	return (GMimeEncoder *) copy;
 }
 
 static gsize

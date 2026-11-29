@@ -426,7 +426,7 @@ void
 g_mime_text_to_html_set_output_html_fragment (GMimeTextToHtml *converter, gboolean value)
 {
 	g_return_if_fail (GMIME_IS_TEXT_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
 	converter->fragment = value;
 }
@@ -461,7 +461,7 @@ void
 g_mime_text_to_html_set_header_format (GMimeTextToHtml *converter, GMimeHeaderFooterFormat value)
 {
 	g_return_if_fail (GMIME_IS_TEXT_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
 	converter->header_format = value;
 }
@@ -496,7 +496,7 @@ void
 g_mime_text_to_html_set_footer_format (GMimeTextToHtml *converter, GMimeHeaderFooterFormat value)
 {
 	g_return_if_fail (GMIME_IS_TEXT_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
 	converter->footer_format = value;
 }
@@ -522,7 +522,7 @@ g_mime_text_to_html_set_html_tag_callback (GMimeTextToHtml *converter, GMimeHtml
 					gpointer user_data, GDestroyNotify destroy_notify)
 {
 	g_return_if_fail (GMIME_IS_TEXT_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
 	if (converter->destroy_notify)
 		converter->destroy_notify (converter->user_data);

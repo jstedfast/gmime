@@ -336,7 +336,7 @@ _g_mime_base64_validator_new (GMimeEncodingIssueFunc report, gpointer user_data,
 	base64 = g_object_new (_g_mime_base64_validator_get_type (), NULL);
 	validator_context_init (&base64->context, report, user_data, stream_offset, line_number);
 
-	return GMIME_ENCODING_VALIDATOR (base64);
+	return (GMimeEncodingValidator *) base64;
 }
 
 typedef enum {
@@ -585,7 +585,7 @@ _g_mime_quoted_printable_validator_new (GMimeEncodingIssueFunc report, gpointer 
 	qp = g_object_new (_g_mime_quoted_printable_validator_get_type (), NULL);
 	validator_context_init (&qp->context, report, user_data, stream_offset, line_number);
 
-	return GMIME_ENCODING_VALIDATOR (qp);
+	return (GMimeEncodingValidator *) qp;
 }
 
 typedef enum {
@@ -966,5 +966,5 @@ _g_mime_uu_validator_new (GMimeEncodingIssueFunc report, gpointer user_data,
 	uu = g_object_new (_g_mime_uu_validator_get_type (), NULL);
 	validator_context_init (&uu->context, report, user_data, stream_offset, line_number);
 
-	return GMIME_ENCODING_VALIDATOR (uu);
+	return (GMimeEncodingValidator *) uu;
 }

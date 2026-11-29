@@ -187,7 +187,7 @@ parse_status_groups (GMimeStream *stream, GError **error)
 		g_object_unref (filter);
 		g_object_unref (raw);
 
-		g_mime_parser_init_with_stream (parser, GMIME_STREAM (filtered));
+		g_mime_parser_init_with_stream (parser, (GMimeStream *) filtered);
 		g_object_unref (filtered);
 
 		/* Only the original remainder is decoded; transfer-encoding fields inside

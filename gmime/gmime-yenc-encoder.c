@@ -68,7 +68,7 @@ yenc_encoder_clone (GMimeEncoder *encoder)
 	copy->column = self->column;
 	copy->checksum = self->checksum;
 
-	return GMIME_ENCODER (copy);
+	return (GMimeEncoder *) copy;
 }
 
 static gsize

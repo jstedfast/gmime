@@ -442,7 +442,7 @@ g_mime_text_part_set_text (GMimeTextPart *mime_part, const char *text)
 		g_mime_stream_filter_add (filtered, filter);
 		g_object_unref (filter);
 		
-		stream = GMIME_STREAM (filtered);
+		stream = (GMimeStream *) filtered;
 	}
 	
 	content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_UNSPECIFIED);
@@ -1144,8 +1144,8 @@ g_mime_text_part_get_text (GMimeTextPart *mime_part)
 		g_mime_stream_filter_add (filtered, filter);
 		g_object_unref (filter);
 		
-		g_mime_content_decode_to_stream (content, GMIME_STREAM (filtered));
-		g_mime_stream_flush (GMIME_STREAM (filtered));
+		g_mime_content_decode_to_stream (content, (GMimeStream *) filtered);
+		g_mime_stream_flush ((GMimeStream *) filtered);
 		g_object_unref (filtered);
 	} else {
 		g_mime_content_decode_to_stream (content, stream);

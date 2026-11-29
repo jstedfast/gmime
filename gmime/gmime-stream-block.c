@@ -111,7 +111,7 @@ g_mime_stream_block_init (GMimeStreamBlock *stream)
 	storage->blocks = g_ptr_array_new_with_free_func (g_free);
 	stream_priv->storage = storage;
 
-	g_mime_stream_construct (GMIME_STREAM (stream), 0, -1);
+	g_mime_stream_construct ((GMimeStream *) stream, 0, -1);
 }
 
 static gboolean
@@ -377,8 +377,8 @@ stream_substream (GMimeStream *stream, gint64 start, gint64 end)
 		return NULL;
 	}
 
-	sub = GMIME_STREAM_BLOCK (g_mime_stream_block_new ());
-	stream_close (GMIME_STREAM (sub));
+	sub = (GMimeStreamBlock *) g_mime_stream_block_new ();
+	stream_close ((GMimeStream *) sub);
 	sub_priv = _g_mime_stream_block_get_private (sub);
 
 	priv = _g_mime_stream_block_get_private (GMIME_STREAM_BLOCK (stream));
@@ -389,9 +389,9 @@ stream_substream (GMimeStream *stream, gint64 start, gint64 end)
 	if (end == -1 && stream_priv->bound_end != -1)
 		end = stream_priv->bound_end;
 
-	g_mime_stream_construct (GMIME_STREAM (sub), start, end);
+	g_mime_stream_construct ((GMimeStream *) sub, start, end);
 
-	return GMIME_STREAM (sub);
+	return (GMimeStream *) sub;
 }
 
 /**
@@ -433,7 +433,7 @@ g_mime_stream_block_set_length (GMimeStreamBlock *stream, gint64 length)
 
 	g_return_val_if_fail (GMIME_IS_STREAM_BLOCK (stream), -1);
 
-	base = GMIME_STREAM (stream);
+	base = (GMimeStream *) stream;
 	if (!check_open (base))
 		return -1;
 
@@ -503,7 +503,7 @@ g_mime_stream_block_to_byte_array (GMimeStreamBlock *stream, GError **error)
 	g_return_val_if_fail (GMIME_IS_STREAM_BLOCK (stream), NULL);
 	g_return_val_if_fail (error == NULL || *error == NULL, NULL);
 
-	length = stream_length (GMIME_STREAM (stream));
+	length = stream_length ((GMimeStream *) stream);
 	if (length == -1 || (guint64) length > G_MAXUINT) {
 		int errsv = length == -1 ? errno : EOVERFLOW;
 
@@ -518,7 +518,7 @@ g_mime_stream_block_to_byte_array (GMimeStreamBlock *stream, GError **error)
 	g_byte_array_set_size (array, (guint) length);
 	priv = _g_mime_stream_block_get_private (stream);
 
-	stream_priv = _g_mime_stream_get_private (GMIME_STREAM (stream));
+	stream_priv = _g_mime_stream_get_private ((GMimeStream *) stream);
 
 	copy_bytes (priv->storage, stream_priv->bound_start, (char *) array->data, array->len);
 

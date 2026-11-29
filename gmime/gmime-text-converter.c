@@ -651,7 +651,7 @@ g_mime_text_converter_convert_to_string (GMimeTextConverter *converter, const ch
 	output = g_mime_stream_mem_new ();
 
 	if (text_converter_convert (converter, input, output, FALSE, error)) {
-		bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
+		bytes = g_mime_stream_mem_get_byte_array ((GMimeStreamMem *) output);
 
 		if (bytes->len && memchr (bytes->data, 0, bytes->len))
 			g_set_error_literal (error, G_CONVERT_ERROR, G_CONVERT_ERROR_EMBEDDED_NUL,
@@ -1047,7 +1047,7 @@ g_mime_flowed_to_text_set_delete_space (GMimeFlowedToText *converter, gboolean d
 
 	g_return_if_fail (GMIME_IS_FLOWED_TO_TEXT (converter));
 
-	priv = g_mime_text_converter_get_instance_private (GMIME_TEXT_CONVERTER (converter));
+	priv = g_mime_text_converter_get_instance_private ((GMimeTextConverter *) converter);
 
 	g_return_if_fail (!priv->active);
 

@@ -330,7 +330,7 @@ create_decoder_stream (GMimeContent *content, GMimeStream *stream)
 		break;
 	}
 
-	return GMIME_STREAM (filtered_stream);
+	return (GMimeStream *) filtered_stream;
 }
 
 /**

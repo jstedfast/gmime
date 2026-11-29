@@ -761,7 +761,7 @@ g_mime_entity_load_with_content_type (GMimeParserOptions *options, GMimeContentT
 	g_mime_stream_cat_add_source (chained, content);
 	g_object_unref (stream);
 
-	parser = g_mime_parser_new_with_stream_and_storage (GMIME_STREAM (chained), GMIME_FORMAT_MESSAGE,
+	parser = g_mime_parser_new_with_stream_and_storage ((GMimeStream *) chained, GMIME_FORMAT_MESSAGE,
 							 GMIME_CONTENT_STORAGE_MEMORY, error);
 	entity = parser ? g_mime_parser_construct_part (parser, options, error) : NULL;
 	errsv = errno;
@@ -1794,7 +1794,7 @@ g_mime_entity_to_string (GMimeEntity *object, GMimeFormatOptions *options)
 	
 	array = g_byte_array_new ();
 	stream = g_mime_stream_mem_new ();
-	g_mime_stream_mem_set_byte_array (GMIME_STREAM_MEM (stream), array);
+	g_mime_stream_mem_set_byte_array ((GMimeStreamMem *) stream, array);
 	
 	g_mime_entity_write_to_stream (object, options, stream);
 	

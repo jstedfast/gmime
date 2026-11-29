@@ -278,7 +278,7 @@ g_mime_multipart_encrypted_decrypt (GMimeMultipartEncrypted *encrypted, gpgme_ct
 	if (!_g_mime_gpgme_check_protocol (ctx, GPGME_PROTOCOL_OpenPGP, err))
 		return NULL;
 
-	if (g_mime_multipart_get_count (GMIME_MULTIPART (encrypted)) < 2) {
+	if (g_mime_multipart_get_count ((GMimeMultipart *) encrypted) < 2) {
 		g_set_error_literal (err, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR,
 				     _("Cannot decrypt multipart/encrypted: missing subparts."));
 		return NULL;

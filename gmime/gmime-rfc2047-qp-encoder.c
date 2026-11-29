@@ -106,5 +106,5 @@ _g_mime_rfc2047_quoted_printable_encoder_new (GMimeQEncodeMode mode)
 	encoder = g_object_new (_g_mime_rfc2047_quoted_printable_encoder_get_type (), NULL);
 	encoder->mode = mode;
 
-	return GMIME_RFC2047_ENCODER (encoder);
+	return (GMimeRfc2047Encoder *) encoder;
 }

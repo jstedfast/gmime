@@ -211,16 +211,16 @@ g_mime_filter_basic_new (GMimeContentEncoding encoding, gboolean encode)
 	if (encode) {
 		switch (encoding) {
 		case GMIME_CONTENT_ENCODING_BASE64:
-			encoder = GMIME_ENCODER (g_mime_base64_encoder_new ());
+			encoder = (GMimeEncoder *) g_mime_base64_encoder_new ();
 			break;
 		case GMIME_CONTENT_ENCODING_QUOTEDPRINTABLE:
-			encoder = GMIME_ENCODER (g_mime_quoted_printable_encoder_new ());
+			encoder = (GMimeEncoder *) g_mime_quoted_printable_encoder_new ();
 			break;
 		case GMIME_CONTENT_ENCODING_UUENCODE:
-			encoder = GMIME_ENCODER (g_mime_uu_encoder_new ());
+			encoder = (GMimeEncoder *) g_mime_uu_encoder_new ();
 			break;
 		default:
-			encoder = GMIME_ENCODER (g_mime_pass_through_encoder_new (encoding));
+			encoder = (GMimeEncoder *) g_mime_pass_through_encoder_new (encoding);
 			break;
 		}
 
@@ -229,16 +229,16 @@ g_mime_filter_basic_new (GMimeContentEncoding encoding, gboolean encode)
 	} else {
 		switch (encoding) {
 		case GMIME_CONTENT_ENCODING_BASE64:
-			decoder = GMIME_DECODER (g_mime_base64_decoder_new ());
+			decoder = (GMimeDecoder *) g_mime_base64_decoder_new ();
 			break;
 		case GMIME_CONTENT_ENCODING_QUOTEDPRINTABLE:
-			decoder = GMIME_DECODER (g_mime_quoted_printable_decoder_new (FALSE));
+			decoder = (GMimeDecoder *) g_mime_quoted_printable_decoder_new (FALSE);
 			break;
 		case GMIME_CONTENT_ENCODING_UUENCODE:
-			decoder = GMIME_DECODER (g_mime_uu_decoder_new (FALSE));
+			decoder = (GMimeDecoder *) g_mime_uu_decoder_new (FALSE);
 			break;
 		default:
-			decoder = GMIME_DECODER (g_mime_pass_through_decoder_new (encoding));
+			decoder = (GMimeDecoder *) g_mime_pass_through_decoder_new (encoding);
 			break;
 		}
 
@@ -271,7 +271,7 @@ g_mime_filter_basic_new_with_encoder (GMimeEncoder *encoder)
 
 	priv->encoder = g_object_ref (encoder);
 
-	return GMIME_FILTER (basic);
+	return (GMimeFilter *) basic;
 }
 
 /**
@@ -296,7 +296,7 @@ g_mime_filter_basic_new_with_decoder (GMimeDecoder *decoder)
 
 	priv->decoder = g_object_ref (decoder);
 
-	return GMIME_FILTER (basic);
+	return (GMimeFilter *) basic;
 }
 
 /**
@@ -343,13 +343,13 @@ g_mime_filter_basic_create_encoder_with_newline_format (GMimeContentEncoding enc
 	 * line-length limit on uuencode or on unchanged content. */
 	switch (encoding) {
 	case GMIME_CONTENT_ENCODING_BASE64:
-		encoder = GMIME_ENCODER (g_mime_base64_encoder_new_with_newline_format (newline_format, max_line_length));
+		encoder = (GMimeEncoder *) g_mime_base64_encoder_new_with_newline_format (newline_format, max_line_length);
 		break;
 	case GMIME_CONTENT_ENCODING_QUOTEDPRINTABLE:
-		encoder = GMIME_ENCODER (g_mime_quoted_printable_encoder_new_with_newline_format (newline_format, max_line_length));
+		encoder = (GMimeEncoder *) g_mime_quoted_printable_encoder_new_with_newline_format (newline_format, max_line_length);
 		break;
 	case GMIME_CONTENT_ENCODING_UUENCODE:
-		encoder = GMIME_ENCODER (g_mime_uu_encoder_new_with_newline_format (newline_format));
+		encoder = (GMimeEncoder *) g_mime_uu_encoder_new_with_newline_format (newline_format);
 		break;
 	default:
 		return g_mime_filter_pass_through_new ();

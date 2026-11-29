@@ -68,7 +68,7 @@ rfc2231_decoder_clone (GMimeDecoder *decoder)
 	copy->state = source->state;
 	copy->saved = source->saved;
 
-	return GMIME_DECODER (copy);
+	return (GMimeDecoder *) copy;
 }
 
 static gsize

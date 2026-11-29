@@ -56,7 +56,7 @@ pass_through_encoder_encoding (GMimeEncoder *encoder)
 static GMimeEncoder *
 pass_through_encoder_clone (GMimeEncoder *encoder)
 {
-	return GMIME_ENCODER (g_mime_pass_through_encoder_new (GMIME_PASS_THROUGH_ENCODER (encoder)->encoding));
+	return (GMimeEncoder *) g_mime_pass_through_encoder_new (GMIME_PASS_THROUGH_ENCODER (encoder)->encoding);
 }
 
 static gsize

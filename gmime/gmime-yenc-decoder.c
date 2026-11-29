@@ -86,7 +86,7 @@ g_mime_yenc_decoder_class_init (GMimeYencDecoderClass *klass)
 static void
 g_mime_yenc_decoder_init (GMimeYencDecoder *self)
 {
-	yenc_decoder_reset (GMIME_DECODER (self));
+	yenc_decoder_reset ((GMimeDecoder *) self);
 }
 
 static GMimeContentEncoding
@@ -103,7 +103,7 @@ yenc_decoder_clone (GMimeDecoder *decoder)
 
 	copy->state = self->state;
 
-	return GMIME_DECODER (copy);
+	return (GMimeDecoder *) copy;
 }
 
 static gsize
@@ -300,7 +300,7 @@ g_mime_yenc_decoder_new (gboolean payload_only)
 	GMimeYencDecoder *decoder = g_object_new (GMIME_TYPE_YENC_DECODER, NULL);
 
 	decoder->state.payload_only = payload_only;
-	yenc_decoder_reset (GMIME_DECODER (decoder));
+	yenc_decoder_reset ((GMimeDecoder *) decoder);
 
 	return decoder;
 }

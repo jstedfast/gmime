@@ -124,7 +124,7 @@ storage_unref (OpenPGPStorage *storage)
 		return;
 
 	if (storage->file) {
-		if (!g_io_stream_close (G_IO_STREAM (storage->file), NULL, &error)) {
+		if (!g_io_stream_close ((GIOStream *) storage->file, NULL, &error)) {
 			g_warning ("Cannot close OpenPGP snapshot: %s", error->message);
 			g_clear_error (&error);
 		}
@@ -159,7 +159,7 @@ storage_append (OpenPGPStorage *storage, const char *buffer, gsize length, GErro
 		if (!storage->path)
 			return FALSE;
 
-		output = g_io_stream_get_output_stream (G_IO_STREAM (storage->file));
+		output = g_io_stream_get_output_stream ((GIOStream *) storage->file);
 
 		if (!g_output_stream_write_all (output, storage->memory->data, storage->memory->len, NULL, NULL, error))
 			return FALSE;
@@ -168,7 +168,7 @@ storage_append (OpenPGPStorage *storage, const char *buffer, gsize length, GErro
 	}
 
 	if (storage->file) {
-		output = g_io_stream_get_output_stream (G_IO_STREAM (storage->file));
+		output = g_io_stream_get_output_stream ((GIOStream *) storage->file);
 
 		if (!g_output_stream_write_all (output, buffer, length, NULL, NULL, error))
 			return FALSE;
@@ -226,10 +226,10 @@ snapshot_read (GMimeStream *stream, char *buffer, size_t length)
 	if (storage->file) {
 		g_mutex_lock (&storage->mutex);
 
-		if (!g_seekable_seek (G_SEEKABLE (storage->file), self->origin + position, G_SEEK_SET, NULL, NULL)) {
+		if (!g_seekable_seek ((GSeekable *) storage->file, self->origin + position, G_SEEK_SET, NULL, NULL)) {
 			nread = -1;
 		} else {
-			nread = g_input_stream_read (g_io_stream_get_input_stream (G_IO_STREAM (storage->file)),
+			nread = g_input_stream_read (g_io_stream_get_input_stream ((GIOStream *) storage->file),
 						    buffer, length, NULL, NULL);
 		}
 
@@ -381,9 +381,9 @@ openpgp_stream_new (OpenPGPStorage *storage, gint64 origin, gint64 start, gint64
 	self->start = start;
 	self->end = end;
 
-	g_mime_stream_construct (GMIME_STREAM (self), start, end);
+	g_mime_stream_construct ((GMimeStream *) self, start, end);
 
-	return GMIME_STREAM (self);
+	return (GMimeStream *) self;
 }
 
 static void
@@ -627,7 +627,7 @@ g_mime_part_scan_openpgp (GMimePart *part, GError **error)
 		finish_block (&scanner, document->storage->length, GMIME_OPENPGP_BLOCK_TRUNCATED);
 
 	if (document->storage->file &&
-	    !g_output_stream_flush (g_io_stream_get_output_stream (G_IO_STREAM (document->storage->file)), NULL, error))
+	    !g_output_stream_flush (g_io_stream_get_output_stream ((GIOStream *) document->storage->file), NULL, error))
 		goto fail;
 
 	g_object_unref (input);

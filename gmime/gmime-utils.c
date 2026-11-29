@@ -1835,11 +1835,11 @@ rfc2047_decode_tokens (GMimeParserOptions *options, rfc2047_token *tokens, size_
 
 			if (encoding == 'B') {
 				if (base64 == NULL)
-					base64 = GMIME_DECODER (g_mime_base64_decoder_new ());
+					base64 = (GMimeDecoder *) g_mime_base64_decoder_new ();
 				decoder = base64;
 			} else {
 				if (qp == NULL)
-					qp = GMIME_DECODER (g_mime_quoted_printable_decoder_new (TRUE));
+					qp = (GMimeDecoder *) g_mime_quoted_printable_decoder_new (TRUE);
 				decoder = qp;
 			}
 			

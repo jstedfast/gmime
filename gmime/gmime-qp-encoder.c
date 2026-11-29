@@ -63,7 +63,7 @@ g_mime_quoted_printable_encoder_init (GMimeQuotedPrintableEncoder *self)
 {
 	self->state.newline_format = GMIME_NEWLINE_FORMAT_UNIX;
 	self->state.max_line_length = 76;
-	qp_encoder_reset (GMIME_ENCODER (self));
+	qp_encoder_reset ((GMimeEncoder *) self);
 }
 
 static GMimeContentEncoding
@@ -78,7 +78,7 @@ qp_encoder_clone (GMimeEncoder *encoder)
 	GMimeQuotedPrintableEncoder *copy = g_mime_quoted_printable_encoder_new ();
 
 	copy->state = GMIME_QUOTED_PRINTABLE_ENCODER (encoder)->state;
-	return GMIME_ENCODER (copy);
+	return (GMimeEncoder *) copy;
 }
 
 static gsize

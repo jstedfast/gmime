@@ -405,7 +405,7 @@ handle_event (GMimeRtfEvent event, const GMimeRtfFormat *format, const char *tex
 
 		return (options->fragment || g_mime_html_writer_write_markup_text (state->writer, "<html><body>", -1, error)) &&
 			_g_mime_html_output_header_footer (state->writer,
-				g_mime_text_converter_get_header (GMIME_TEXT_CONVERTER (options)), options->header_format, error);
+				g_mime_text_converter_get_header ((GMimeTextConverter *) options), options->header_format, error);
 	}
 
 	if (state->extracting) {
@@ -534,7 +534,7 @@ encapsulated_html_stream_class_init (EncapsulatedHtmlStreamClass *klass)
 static void
 encapsulated_html_stream_init (EncapsulatedHtmlStream *stream)
 {
-	g_mime_stream_construct (GMIME_STREAM (stream), 0, -1);
+	g_mime_stream_construct ((GMimeStream *) stream, 0, -1);
 }
 
 static gboolean
@@ -544,8 +544,8 @@ convert_extracted (RenderState *state, GMimeRtfInterpreter *interpreter, gboolea
 	EncapsulatedHtmlStream *stream = g_object_new (encapsulated_html_stream_get_type (), NULL);
 	GMimeHtmlToHtml *filter = g_mime_html_to_html_new ();
 	GMimeRtfToHtml *options = state->options;
-	GMimeTextConverter *base = GMIME_TEXT_CONVERTER (options);
-	GMimeTextConverter *html = GMIME_TEXT_CONVERTER (filter);
+	GMimeTextConverter *base = (GMimeTextConverter *) options;
+	GMimeTextConverter *html = (GMimeTextConverter *) filter;
 	GError *html_error = NULL;
 	gboolean ok;
 
@@ -563,7 +563,7 @@ convert_extracted (RenderState *state, GMimeRtfInterpreter *interpreter, gboolea
 	g_mime_html_to_html_set_html_tag_callback (filter, options->tag_callback, options->tag_data, NULL);
 
 	/* Already UTF-8: charset conversion and flushing belong to the outer converter. */
-	ok = GMIME_TEXT_CONVERTER_GET_CLASS (html)->convert (html, GMIME_STREAM (stream), output, &html_error);
+	ok = GMIME_TEXT_CONVERTER_GET_CLASS (html)->convert (html, (GMimeStream *) stream, output, &html_error);
 
 	if (stream->error) {
 		g_clear_error (&html_error);
@@ -728,7 +728,7 @@ g_mime_rtf_to_html_init (GMimeRtfToHtml *self)
 	self->max_groups = self->max_fonts = self->max_colors = self->max_elements = 4096;
 	self->compliance = g_mime_rtf_compliance_options_new ();
 
-	g_mime_text_converter_set_input_charset (GMIME_TEXT_CONVERTER (self), "iso-8859-1", NULL);
+	g_mime_text_converter_set_input_charset ((GMimeTextConverter *) self, "iso-8859-1", NULL);
 }
 
 /**
@@ -1034,7 +1034,7 @@ g_mime_rtf_to_html_set_html_tag_callback (GMimeRtfToHtml *converter, GMimeHtmlTa
 					 gpointer user_data, GDestroyNotify destroy)
 {
 	g_return_if_fail (GMIME_IS_RTF_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
 	if (converter->tag_destroy)
 		converter->tag_destroy (converter->tag_data);
@@ -1079,7 +1079,7 @@ g_mime_rtf_to_html_set_attachment_placeholder_callback (GMimeRtfToHtml *converte
 						       gpointer user_data, GDestroyNotify destroy)
 {
 	g_return_if_fail (GMIME_IS_RTF_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
 	if (converter->attachment_destroy)
 		converter->attachment_destroy (converter->attachment_data);
@@ -1123,7 +1123,7 @@ g_mime_rtf_to_html_set_compliance_logger (GMimeRtfToHtml *converter, GMimeRtfCom
 					 gpointer user_data, GDestroyNotify destroy)
 {
 	g_return_if_fail (GMIME_IS_RTF_TO_HTML (converter));
-	g_return_if_fail (!_g_mime_text_converter_is_active (GMIME_TEXT_CONVERTER (converter)));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
 	if (converter->logger_destroy)
 		converter->logger_destroy (converter->logger_data);

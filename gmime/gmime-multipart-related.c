@@ -142,13 +142,13 @@ get_start_path (const char *start)
 static int
 get_root_index (GMimeMultipartRelated *related)
 {
-	GMimeMultipart *multipart = GMIME_MULTIPART (related);
+	GMimeMultipart *multipart = (GMimeMultipart *) related;
 	GMimeEntity *entity;
 	const char *start, *type;
 	char *path, *mime_type;
 	int i, index = -1;
 
-	start = g_mime_entity_get_content_type_parameter (GMIME_ENTITY (related), "start");
+	start = g_mime_entity_get_content_type_parameter ((GMimeEntity *) related, "start");
 	if (start) {
 		path = get_start_path (start);
 		for (i = 0; i < g_mime_multipart_get_count (multipart); i++) {
@@ -162,7 +162,7 @@ get_root_index (GMimeMultipartRelated *related)
 		return index;
 	}
 
-	type = g_mime_entity_get_content_type_parameter (GMIME_ENTITY (related), "type");
+	type = g_mime_entity_get_content_type_parameter ((GMimeEntity *) related, "type");
 	if (!type)
 		return -1;
 
@@ -207,7 +207,7 @@ g_mime_multipart_related_new (void)
 
 	related = g_object_new (GMIME_TYPE_MULTIPART_RELATED, NULL);
 	content_type = g_mime_content_type_new ("multipart", "related");
-	g_mime_entity_set_content_type (GMIME_ENTITY (related), content_type);
+	g_mime_entity_set_content_type ((GMimeEntity *) related, content_type);
 	g_object_unref (content_type);
 	g_mime_multipart_set_boundary ((GMimeMultipart *) related, NULL);
 
@@ -233,7 +233,7 @@ g_mime_multipart_related_get_root (GMimeMultipartRelated *related)
 
 	g_return_val_if_fail (GMIME_IS_MULTIPART_RELATED (related), NULL);
 
-	multipart = GMIME_MULTIPART (related);
+	multipart = (GMimeMultipart *) related;
 	if (g_mime_multipart_get_count (multipart) == 0)
 		return NULL;
 	index = get_root_index (related);
@@ -264,7 +264,7 @@ g_mime_multipart_related_set_root (GMimeMultipartRelated *related, GMimeEntity *
 	g_return_if_fail (GMIME_IS_MULTIPART_RELATED (related));
 	g_return_if_fail (GMIME_IS_ENTITY (root));
 
-	multipart = GMIME_MULTIPART (related);
+	multipart = (GMimeMultipart *) related;
 	index = get_root_index (related);
 	if (index != -1) {
 		replaced = g_mime_multipart_replace (multipart, index, root);
@@ -274,7 +274,7 @@ g_mime_multipart_related_set_root (GMimeMultipartRelated *related, GMimeEntity *
 		index = 0;
 	}
 
-	content_type = g_mime_entity_get_content_type (GMIME_ENTITY (related));
+	content_type = g_mime_entity_get_content_type ((GMimeEntity *) related);
 	type = g_mime_content_type_get_mime_type (g_mime_entity_get_content_type (root));
 	g_mime_content_type_set_parameter (content_type, "type", type);
 	g_free (type);
@@ -347,7 +347,7 @@ g_mime_multipart_related_index_of_uri (GMimeMultipartRelated *related, const cha
 		return -1;
 	}
 
-	multipart = GMIME_MULTIPART (related);
+	multipart = (GMimeMultipart *) related;
 	scheme = g_uri_peek_scheme (uri);
 	if (scheme && !g_ascii_strcasecmp (scheme, "cid")) {
 		path = get_cid_path (strchr (uri, ':') + 1);
@@ -382,7 +382,7 @@ g_mime_multipart_related_index_of_uri (GMimeMultipartRelated *related, const cha
 		} else {
 			base_uri = g_mime_entity_get_content_base (entity);
 			if (!base_uri)
-				base_uri = g_mime_entity_get_content_base (GMIME_ENTITY (related));
+				base_uri = g_mime_entity_get_content_base ((GMimeEntity *) related);
 			if (!base_uri)
 				continue;
 			base = g_uri_parse (base_uri, flags, error);
@@ -466,7 +466,7 @@ g_mime_multipart_related_open (GMimeMultipartRelated *related, const char *uri,
 		return NULL;
 	}
 	if (index != -1) {
-		entity = g_mime_multipart_get_part (GMIME_MULTIPART (related), index);
+		entity = g_mime_multipart_get_part ((GMimeMultipart *) related, index);
 		if (GMIME_IS_PART (entity))
 			content = g_mime_part_get_content (GMIME_PART (entity));
 	}

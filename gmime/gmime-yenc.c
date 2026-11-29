@@ -935,7 +935,7 @@ yenc_decode_line (GMimeYencReader *reader, GMimeYencDecoder *decoder, GError **e
 	g_byte_array_append (reader->line, (const guint8 *) "\n", 1);
 	g_byte_array_set_size (reader->output, length + 1);
 
-	count = g_mime_decoder_decode (GMIME_DECODER (decoder), reader->line->data, length + 1,
+	count = g_mime_decoder_decode ((GMimeDecoder *) decoder, reader->line->data, length + 1,
 				      reader->output->data, reader->output->len);
 
 	if (count > (guint64) (g_mime_yenc_header_get_decoded_size (reader->header) - reader->decoded_size))
@@ -983,7 +983,7 @@ g_mime_yenc_reader_decode_to (GMimeYencReader *reader, GMimeStream *destination,
 
 	while ((result = yenc_read_line (reader, error)) > 0) {
 		if (yenc_marker (reader, "=yend ")) {
-			g_mime_decoder_flush (GMIME_DECODER (decoder), NULL, 0, NULL, 0);
+			g_mime_decoder_flush ((GMimeDecoder *) decoder, NULL, 0, NULL, 0);
 			success = yenc_validate_trailer (reader, decoder, error);
 			goto done;
 		}
@@ -1306,7 +1306,7 @@ g_mime_yenc_writer_write (GMimeYencWriter *writer, GMimeYencHeader *header, GMim
 
 	writer->faulted = TRUE;
 	encoder = g_mime_yenc_encoder_new_with_newline_format (writer->options->newline_format, header->line_length);
-	codec = GMIME_ENCODER (encoder);
+	codec = (GMimeEncoder *) encoder;
 	capacity = g_mime_encoder_estimate_output_length (codec, sizeof input);
 	output = g_malloc (capacity);
 	remaining = g_mime_yenc_header_get_decoded_size (header);

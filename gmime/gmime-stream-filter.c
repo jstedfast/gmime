@@ -443,7 +443,7 @@ g_mime_stream_filter_new (GMimeStream *stream)
 
 	stream_priv = _g_mime_stream_get_private (stream);
 
-	g_mime_stream_construct (GMIME_STREAM (filter),
+	g_mime_stream_construct ((GMimeStream *) filter,
 				 stream_priv->bound_start,
 				 stream_priv->bound_end);
 

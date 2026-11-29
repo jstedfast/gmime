@@ -122,7 +122,7 @@ load_content (GMimePart *part, GMimeStream *stream, gboolean copy_stream, GError
 				g_mime_filter_filter (filter, buffer, nread, 0, &output, &output_length, &prespace);
 
 			if (content) {
-				GByteArray *array = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (content));
+				GByteArray *array = g_mime_stream_mem_get_byte_array ((GMimeStreamMem *) content);
 
 				/* GMimeStreamMem uses a GByteArray, whose length is limited to guint. */
 				if ((gsize) nread > G_MAXUINT - array->len) {
@@ -141,7 +141,7 @@ load_content (GMimePart *part, GMimeStream *stream, gboolean copy_stream, GError
 
 	if (filter) {
 		g_mime_filter_complete (filter, buffer, 0, 0, &output, &output_length, &prespace);
-		g_mime_part_set_content_encoding (part, g_mime_filter_best_encoding (GMIME_FILTER_BEST (filter),
+		g_mime_part_set_content_encoding (part, g_mime_filter_best_encoding ((GMimeFilterBest *) filter,
 										 GMIME_ENCODING_CONSTRAINT_7BIT));
 	} else {
 		g_mime_part_set_content_encoding (part, GMIME_CONTENT_ENCODING_BASE64);
