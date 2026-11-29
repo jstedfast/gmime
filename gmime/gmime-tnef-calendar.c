@@ -182,11 +182,11 @@ time_prop (CalWriter *writer, const char *name, gint64 timestamp, CalZone *zone,
 }
 
 static char *
-mailbox (const char *type, const char *email, const char *smtp, const GValue *key)
+get_mailto_uri (const char *type, const char *email, const char *smtp, const GValue *key)
 {
 	gboolean is_smtp = !type || !*type || !g_ascii_strcasecmp (type, "SMTP");
 	const char *candidate = is_smtp && email && *email ? email : smtp;
-	char *result = NULL, *allocated = NULL;
+	char *mailto = NULL, *allocated = NULL;
 	GMimeMailboxAddress *mailbox;
 
 	if ((!candidate || !*candidate) && is_smtp) {
@@ -205,7 +205,7 @@ mailbox (const char *type, const char *email, const char *smtp, const GValue *ke
 		if (addr && strchr (addr, '@')) {
 			char *escaped = g_uri_escape_string (addr, "@!$'()*+-._~", FALSE);
 
-			result = g_strconcat ("mailto:", escaped, NULL);
+			mailto = g_strconcat ("mailto:", escaped, NULL);
 			g_free (escaped);
 		}
 
@@ -214,7 +214,7 @@ mailbox (const char *type, const char *email, const char *smtp, const GValue *ke
 
 	g_free (allocated);
 
-	return result;
+	return mailto;
 }
 
 static void
@@ -266,8 +266,8 @@ attendees (CalWriter *writer, GMimeTnefMessage *message, GMimeTnefPropertySet *p
 		if ((reply ? role != GMIME_TNEF_RECIPIENT_TYPE_TO : (flags & 32)) || (organizer && has_organizer))
 			continue;
 
-		uri = mailbox (g_mime_tnef_recipient_get_address_type (recipient), get_string (get_value (recipient_props, EMAIL_ADDRESS_W)),
-			       get_string (get_value (recipient_props, SMTP_ADDRESS_W)), get_value (recipient_props, SEARCH_KEY));
+		uri = get_mailto_uri (g_mime_tnef_recipient_get_address_type (recipient), get_string (get_value (recipient_props, EMAIL_ADDRESS_W)),
+				      get_string (get_value (recipient_props, SMTP_ADDRESS_W)), get_value (recipient_props, SEARCH_KEY));
 		address (writer, organizer, uri, g_mime_tnef_recipient_get_display_name (recipient), organizer ? -1 : role,
 			 organizer ? -1 : rsvp, organizer ? NULL : status);
 
@@ -281,16 +281,16 @@ attendees (CalWriter *writer, GMimeTnefMessage *message, GMimeTnefPropertySet *p
 	if (has_organizer && !reply)
 		return;
 
-	uri = mailbox (get_string (get_value (props, SENT_REPRESENTING_ADDRTYPE_W)), get_string (get_value (props, SENT_REPRESENTING_EMAIL_ADDRESS_W)),
-		       NULL, get_value (props, SENT_REPRESENTING_SEARCH_KEY));
+	uri = get_mailto_uri (get_string (get_value (props, SENT_REPRESENTING_ADDRTYPE_W)), get_string (get_value (props, SENT_REPRESENTING_EMAIL_ADDRESS_W)),
+			      NULL, get_value (props, SENT_REPRESENTING_SEARCH_KEY));
 	cn = get_string (get_value (props, SENT_REPRESENTING_NAME_W));
 
 	if (!uri) {
 		if (!cn)
 			cn = get_string (get_value (props, SENDER_NAME_W));
 
-		uri = mailbox (get_string (get_value (props, SENDER_ADDRTYPE_W)), get_string (get_value (props, SENDER_EMAIL_ADDRESS_W)),
-			       get_string (get_value (props, SENDER_SMTP_ADDRESS_W)), get_value (props, SENDER_SEARCH_KEY));
+		uri = get_mailto_uri (get_string (get_value (props, SENDER_ADDRTYPE_W)), get_string (get_value (props, SENDER_EMAIL_ADDRESS_W)),
+				      get_string (get_value (props, SENDER_SMTP_ADDRESS_W)), get_value (props, SENDER_SEARCH_KEY));
 	}
 
 	if (uri || (cn && *cn))
