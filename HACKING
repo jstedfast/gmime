@@ -3,3 +3,9 @@ Rules for commits on the gmime module
 
 Please try to conform to the same coding conventions used within
 this module (such as tab-width, brace location, and white-space).
+
+Use explicit cleanup for owned resources in all GMime code, including
+tests and examples. Do not use GLib's scope-based cleanup macros
+(g_autoptr, g_autofree, g_auto, or their collection variants). Release
+owned resources with the matching free or unref function on every exit
+path unless ownership is transferred.

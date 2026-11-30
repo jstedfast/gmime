@@ -72,3 +72,6 @@ and run `meson compile -C _build gmime-doc`.
 - Follow `HACKING` and adjacent C code: tabs with 8-column stops, a space before
   function-call parentheses, and the opening brace of a function on its own
   line. Keep commit subjects and body lines within 72 columns.
+- Use explicit cleanup throughout the repository, including tests and examples.
+  Do not use `g_autoptr`, `g_autofree`, `g_auto`, or their collection variants.
+  Free or unref owned resources on every exit path unless ownership is transferred.

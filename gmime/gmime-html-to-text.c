@@ -507,16 +507,16 @@ trim_url (const char *value)
 static void
 start_tag (TextState *state, GMimeHtmlToken *tag)
 {
-	g_autofree char *name = g_ascii_strdown (g_mime_html_token_get_name (tag), -1);
+	char *name = g_ascii_strdown (g_mime_html_token_get_name (tag), -1);
 	const char *value;
 	Element *element;
 	gboolean suppressed;
 
 	if (!strcmp (name, "head"))
-		return;
+		goto ignored;
 
 	if (named (name, "html|body") && !state->suppressed && !g_mime_html_token_lookup_attribute (tag, "hidden"))
-		return;
+		goto ignored;
 
 	if (spacing (name))
 		close_paragraph (state);
@@ -551,7 +551,7 @@ start_tag (TextState *state, GMimeHtmlToken *tag)
 				write_text (state, value);
 		}
 
-		return;
+		goto ignored;
 	}
 
 	if (state->elements->len >= state->options->depth) {
@@ -559,11 +559,11 @@ start_tag (TextState *state, GMimeHtmlToken *tag)
 			g_set_error_literal (state->error, G_MARKUP_ERROR, G_MARKUP_ERROR_INVALID_CONTENT,
 					     "The HTML element depth limit has been exceeded.");
 		state->failed = TRUE;
-		return;
+		goto ignored;
 	}
 
 	element = g_new0 (Element, 1);
-	element->name = g_ascii_strdown (name, -1);
+	element->name = name;
 	element->index = state->elements->len;
 	element->matches = TRUE;
 	element->indent = state->indent;
@@ -645,6 +645,10 @@ start_tag (TextState *state, GMimeHtmlToken *tag)
 	if (g_mime_html_token_is_empty_element (tag) && g_mime_html_token_get_tag_id (tag) == GMIME_HTML_TAG_UNKNOWN &&
 	    strcmp (name, "template"))
 		close_at (state, element->index);
+	return;
+
+ignored:
+	g_free (name);
 }
 
 static gboolean

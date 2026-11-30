@@ -28,9 +28,10 @@ static GMimeAutocryptPeerState *
 apply_message (GMimeAutocryptPeerState *state, const char *from, gint64 timestamp, const char *header,
 	       gboolean usable)
 {
-	g_autoptr (GMimeMessage) message = g_mime_message_new (FALSE);
-	g_autoptr (GDateTime) date = g_date_time_new_from_unix_utc (timestamp);
-	g_autoptr (GMimeAutocryptObservation) observation = NULL;
+	GMimeMessage *message = g_mime_message_new (FALSE);
+	GDateTime *date = g_date_time_new_from_unix_utc (timestamp);
+	GMimeAutocryptObservation *observation;
+	GMimeAutocryptPeerState *result;
 
 	if (from)
 		g_assert_true (g_mime_message_add_mailbox (message, GMIME_ADDRESS_TYPE_FROM, NULL, from, NULL));
@@ -38,7 +39,11 @@ apply_message (GMimeAutocryptPeerState *state, const char *from, gint64 timestam
 		g_mime_entity_set_header (GMIME_ENTITY (message), "Autocrypt", header, NULL);
 	g_mime_message_set_date (message, date);
 	observation = g_mime_message_observe_autocrypt (message, date);
-	return g_mime_autocrypt_peer_state_apply_observation (state, observation, usable);
+	result = g_mime_autocrypt_peer_state_apply_observation (state, observation, usable);
+	g_object_unref (observation);
+	g_date_time_unref (date);
+	g_object_unref (message);
+	return result;
 }
 
 static void
@@ -61,14 +66,14 @@ assert_direct (GMimeAutocryptPeerState *state, gint64 seen, gint64 direct_date,
 static void
 test_direct (void)
 {
-	g_autoptr (GMimeAutocryptPeerState) empty = g_mime_autocrypt_peer_state_new (PEER);
-	g_autoptr (GMimeAutocryptPeerState) other = apply_message (empty, "bob@example.org", 50, NULL, TRUE);
-	g_autoptr (GMimeAutocryptPeerState) ignored = apply_message (empty, NULL, 60, NULL, TRUE);
-	g_autoptr (GMimeAutocryptPeerState) seen = apply_message (empty, PEER, 30, NULL, TRUE);
-	g_autoptr (GMimeAutocryptPeerState) direct = apply_message (seen, PEER, 20, DIRECT_A, TRUE);
-	g_autoptr (GMimeAutocryptPeerState) older = apply_message (direct, PEER, 19, DIRECT_B, TRUE);
-	g_autoptr (GMimeAutocryptPeerState) tied = apply_message (older, PEER, 20, DIRECT_B, TRUE);
-	g_autoptr (GMimeAutocryptPeerState) rejected = apply_message (tied, PEER, 40, DIRECT_A, FALSE);
+	GMimeAutocryptPeerState *empty = g_mime_autocrypt_peer_state_new (PEER);
+	GMimeAutocryptPeerState *other = apply_message (empty, "bob@example.org", 50, NULL, TRUE);
+	GMimeAutocryptPeerState *ignored = apply_message (empty, NULL, 60, NULL, TRUE);
+	GMimeAutocryptPeerState *seen = apply_message (empty, PEER, 30, NULL, TRUE);
+	GMimeAutocryptPeerState *direct = apply_message (seen, PEER, 20, DIRECT_A, TRUE);
+	GMimeAutocryptPeerState *older = apply_message (direct, PEER, 19, DIRECT_B, TRUE);
+	GMimeAutocryptPeerState *tied = apply_message (older, PEER, 20, DIRECT_B, TRUE);
+	GMimeAutocryptPeerState *rejected = apply_message (tied, PEER, 40, DIRECT_A, FALSE);
 
 	g_assert_cmpstr (g_mime_autocrypt_peer_state_get_address (empty), ==, "alice@example.org");
 	g_assert_null (g_mime_autocrypt_peer_state_new ("alice@example\343\200\202"));
@@ -81,33 +86,47 @@ test_direct (void)
 	assert_direct (older, 30, 20, 'a', GMIME_AUTOCRYPT_PREFER_ENCRYPT_MUTUAL);
 	assert_direct (tied, 30, 20, 'b', GMIME_AUTOCRYPT_PREFER_ENCRYPT_NONE);
 	assert_direct (rejected, 40, 20, 'b', GMIME_AUTOCRYPT_PREFER_ENCRYPT_NONE);
+
+	g_object_unref (rejected);
+	g_object_unref (tied);
+	g_object_unref (older);
+	g_object_unref (direct);
+	g_object_unref (seen);
+	g_object_unref (ignored);
+	g_object_unref (other);
+	g_object_unref (empty);
 }
 
 static GMimeAutocryptPeerState *
 apply_gossip (GMimeAutocryptPeerState *state, const char *address, gint64 timestamp, char data)
 {
-	g_autoptr (GMimeAutocryptHeader) header = g_mime_autocrypt_header_new ();
-	g_autoptr (GDateTime) date = g_date_time_new_from_unix_utc (timestamp);
-	g_autoptr (GBytes) key = g_bytes_new (&data, 1);
+	GMimeAutocryptHeader *header = g_mime_autocrypt_header_new ();
+	GDateTime *date = g_date_time_new_from_unix_utc (timestamp);
+	GBytes *key = g_bytes_new (&data, 1);
+	GMimeAutocryptPeerState *result;
 
 	g_assert_true (g_mime_autocrypt_header_set_address_from_string (header, address, NULL));
 	g_mime_autocrypt_header_set_effective_date (header, date);
 	g_mime_autocrypt_header_set_keydata (header, key);
-	return g_mime_autocrypt_peer_state_apply_gossip (state, header);
+	result = g_mime_autocrypt_peer_state_apply_gossip (state, header);
+	g_bytes_unref (key);
+	g_date_time_unref (date);
+	g_object_unref (header);
+	return result;
 }
 
 static void
 test_gossip_and_restore (void)
 {
-	g_autoptr (GMimeAutocryptPeerState) empty = g_mime_autocrypt_peer_state_new ("alice@example.org");
-	g_autoptr (GMimeAutocryptPeerState) gossip = apply_gossip (empty, PEER, 90, 'g');
-	g_autoptr (GMimeAutocryptPeerState) direct = apply_message (gossip, PEER, 10, DIRECT_A, TRUE);
-	g_autoptr (GMimeAutocryptPeerState) restored = g_mime_autocrypt_peer_state_new_from_fields (
+	GMimeAutocryptPeerState *empty = g_mime_autocrypt_peer_state_new ("alice@example.org");
+	GMimeAutocryptPeerState *gossip = apply_gossip (empty, PEER, 90, 'g');
+	GMimeAutocryptPeerState *direct = apply_message (gossip, PEER, 10, DIRECT_A, TRUE);
+	GMimeAutocryptPeerState *restored = g_mime_autocrypt_peer_state_new_from_fields (
 		g_mime_autocrypt_peer_state_get_address (direct), g_mime_autocrypt_peer_state_get_last_seen (direct),
 		g_mime_autocrypt_peer_state_get_autocrypt_timestamp (direct), g_mime_autocrypt_peer_state_get_public_key (direct),
 		g_mime_autocrypt_peer_state_get_prefer_encrypt (direct), g_mime_autocrypt_peer_state_get_gossip_timestamp (direct),
 		g_mime_autocrypt_peer_state_get_gossip_key (direct));
-	g_autoptr (GMimeAutocryptPeerState) older = NULL, tied = NULL, other = NULL, newer = NULL;
+	GMimeAutocryptPeerState *older, *tied, *other, *newer;
 
 	g_assert_null (g_mime_autocrypt_peer_state_get_gossip_key (empty));
 	g_assert_null (g_mime_autocrypt_peer_state_get_last_seen (gossip));
@@ -125,6 +144,13 @@ test_gossip_and_restore (void)
 	g_assert_cmpint (g_date_time_to_unix (g_mime_autocrypt_peer_state_get_gossip_timestamp (restored)), ==, 90);
 	g_assert_cmpint (g_date_time_to_unix (g_mime_autocrypt_peer_state_get_gossip_timestamp (newer)), ==, 91);
 	assert_direct (newer, 10, 10, 'a', GMIME_AUTOCRYPT_PREFER_ENCRYPT_MUTUAL);
+
+	g_object_unref (newer);
+	g_object_unref (other);
+	g_object_unref (tied);
+	g_object_unref (older);
+	g_object_unref (restored);
+	g_object_unref (empty);
 }
 
 int

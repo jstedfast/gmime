@@ -364,11 +364,10 @@ markdown_tree_start_tag (MarkdownTree *tree, GMimeHtmlToken *token, const char *
 }
 
 static gboolean
-markdown_tree_read_token (MarkdownTree *tree, GMimeHtmlTokenizer *tokenizer, GMimeHtmlToken *token)
+markdown_tree_read_token (MarkdownTree *tree, GMimeHtmlTokenizer *tokenizer, GMimeHtmlToken *token, const char *name)
 {
 	GMimeHtmlTokenKind kind = g_mime_html_token_get_kind (token);
 	gboolean tag = kind == GMIME_HTML_TOKEN_TAG, end = tag && g_mime_html_token_is_end_tag (token);
-	g_autofree char *name = tag ? g_ascii_strdown (g_mime_html_token_get_name (token), -1) : NULL;
 	MarkdownFrame *ending = end ? g_hash_table_lookup (tree->names, name) : NULL;
 	gboolean ending_style = ending && ending->inline_link;
 	guint64 ending_block = ending && ending->block ? ending->serial : 0;
@@ -496,12 +495,15 @@ g_mime_html_to_markdown_convert (GMimeTextConverter *base, GMimeStream *input, G
 
 	while (ok && !tree.failed) {
 		GMimeHtmlToken *token = NULL;
+		char *name;
 
 		ok = g_mime_html_tokenizer_read_next_token (tokenizer, &token, error);
 		if (!ok || !token)
 			break;
 
-		ok = markdown_tree_read_token (&tree, tokenizer, token);
+		name = g_mime_html_token_get_kind (token) == GMIME_HTML_TOKEN_TAG ? g_ascii_strdown (g_mime_html_token_get_name (token), -1) : NULL;
+		ok = markdown_tree_read_token (&tree, tokenizer, token, name);
+		g_free (name);
 		g_mime_html_token_unref (token);
 	}
 
