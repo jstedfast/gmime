@@ -24,6 +24,7 @@
 #include <string.h>
 
 #include "gmime-gpgme-private.h"
+#include "gmime-common.h"
 #include "gmime-internal.h"
 
 #define _(x) x
@@ -163,6 +164,42 @@ _g_mime_gpgme_check_protocol (gpgme_ctx_t ctx, gpgme_protocol_t protocol, GError
 			     _("The GPGME context does not use the required protocol."));
 
 	return FALSE;
+}
+
+/**
+ * g_mime_gpgme_signature_protocol_from_mime_type: (skip)
+ * @mime_type: (nullable): a multipart/signed protocol parameter value or
+ *   the media type of a detached signature, without parameters
+ *
+ * Matches application/pgp-signature and application/pkcs7-signature,
+ * including their x- aliases, ignoring case and surrounding MIME linear
+ * whitespace. No GPGME context or engine lookup is needed.
+ *
+ * Returns: the OpenPGP or CMS protocol, or %GPGME_PROTOCOL_UNKNOWN if the
+ *   media type is missing or unrecognized.
+ **/
+gpgme_protocol_t
+g_mime_gpgme_signature_protocol_from_mime_type (const char *mime_type)
+{
+	gpgme_protocol_t protocol = GPGME_PROTOCOL_UNKNOWN;
+	char *type = g_mime_strdup_trim (mime_type);
+	const char *subtype;
+
+	if (type && !g_ascii_strncasecmp (type, "application/", 12)) {
+		subtype = type + 12;
+
+		if (!g_ascii_strncasecmp (subtype, "x-", 2))
+			subtype += 2;
+
+		if (!g_ascii_strcasecmp (subtype, "pgp-signature"))
+			protocol = GPGME_PROTOCOL_OpenPGP;
+		else if (!g_ascii_strcasecmp (subtype, "pkcs7-signature"))
+			protocol = GPGME_PROTOCOL_CMS;
+	}
+
+	g_free (type);
+
+	return protocol;
 }
 
 const char *

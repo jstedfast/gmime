@@ -21,6 +21,7 @@
 
 G_BEGIN_DECLS
 
+gpgme_protocol_t g_mime_gpgme_signature_protocol_from_mime_type (const char *mime_type);
 gboolean g_mime_gpgme_data_new (GMimeStream *stream, gpgme_data_t *data, GError **error);
 
 gboolean g_mime_gpgme_sign (gpgme_ctx_t ctx, gpgme_sig_mode_t mode,

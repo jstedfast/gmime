@@ -349,40 +349,6 @@ g_mime_multipart_signed_sign (gpgme_ctx_t ctx, GMimeEntity *entity,
 	return mps;
 }
 
-static gboolean
-mime_types_equal (const char *mime_type, const char *official_type)
-{
-	const char *subtype;
-	char *xmime_type;
-	gboolean rv;
-	
-	if (!official_type)
-		return FALSE;
-	
-	if (!g_ascii_strcasecmp (mime_type, official_type))
-		return TRUE;
-	
-	if (!(subtype = strrchr (official_type, '/')))
-		return FALSE;
-	
-	subtype++;
-	
-	/* If the official mime-type's subtype already begins with "x-", then there's
-	 * nothing else to check. */
-	if (!g_ascii_strncasecmp (subtype, "x-", 2))
-		return FALSE;
-	
-	/* Check if the "x-" version of the official mime-type matches the
-	 * supplied mime-type. For example, if the official mime-type is
-	 * "application/pkcs7-signature", then we also want to
-	 * match "application/x-pkcs7-signature". */
-	xmime_type = g_strdup_printf ("%.*sx-%s", (int) (subtype - official_type), official_type, subtype);
-	rv = !g_ascii_strcasecmp (mime_type, xmime_type);
-	g_free (xmime_type);
-	
-	return rv;
-}
-
 /**
  * g_mime_multipart_signed_verify: (skip)
  * @mps: a #GMimeMultipartSigned
@@ -404,11 +370,12 @@ g_mime_multipart_signed_verify (GMimeMultipartSigned *mps, gpgme_ctx_t ctx,
 	GMimeStream *stream = NULL, *sigstream = NULL;
 	GMimeEntityPrivate *signature_priv;
 	GMimeEntity *content, *signature;
-	const char *supported, *value;
 	GMimeFormatOptions *options;
 	char *mime_type, *protocol;
+	gpgme_protocol_t supported;
 	gboolean success = FALSE;
 	GMimeContent *wrapper;
+	const char *value;
 	ssize_t written;
 	int errsv;
 	
@@ -417,8 +384,10 @@ g_mime_multipart_signed_verify (GMimeMultipartSigned *mps, gpgme_ctx_t ctx,
 
 	g_return_val_if_fail (GMIME_IS_MULTIPART_SIGNED (mps), FALSE);
 
-	if (!(supported = _g_mime_gpgme_signature_protocol (ctx, err)))
+	if (!_g_mime_gpgme_signature_protocol (ctx, err))
 		return FALSE;
+
+	supported = gpgme_get_protocol (ctx);
 	
 	if (g_mime_multipart_get_count ((GMimeMultipart *) mps) < 2) {
 		g_set_error_literal (err, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR,
@@ -427,28 +396,22 @@ g_mime_multipart_signed_verify (GMimeMultipartSigned *mps, gpgme_ctx_t ctx,
 	}
 	
 	value = g_mime_entity_get_content_type_parameter ((GMimeEntity *) mps, "protocol");
-	protocol = g_mime_strdup_trim (value);
 
-	if (!protocol || !*protocol) {
-		g_set_error_literal (err, GMIME_ERROR, GMIME_ERROR_PROTOCOL_ERROR,
-				     _("Cannot verify multipart/signed part: unspecified signature protocol."));
-		
+	if (g_mime_gpgme_signature_protocol_from_mime_type (value) != supported) {
+		protocol = g_mime_strdup_trim (value);
+
+		if (!protocol || !*protocol)
+			g_set_error_literal (err, GMIME_ERROR, GMIME_ERROR_PROTOCOL_ERROR,
+					     _("Cannot verify multipart/signed part: unspecified signature protocol."));
+		else
+			g_set_error (err, GMIME_ERROR, GMIME_ERROR_PROTOCOL_ERROR,
+				     _("Cannot verify multipart/signed part: unsupported signature protocol '%s'."),
+				     protocol);
+
 		g_free (protocol);
 		return FALSE;
 	}
-	
-	/* make sure the protocol matches the crypto sign protocol */
-	if (!mime_types_equal (protocol, supported)) {
-		g_set_error (err, GMIME_ERROR, GMIME_ERROR_PROTOCOL_ERROR,
-			     _("Cannot verify multipart/signed part: unsupported signature protocol '%s'."),
-			     protocol);
-		g_free (protocol);
-		
-		return FALSE;
-	}
 
-	g_free (protocol);
-	
 	signature = g_mime_multipart_get_part ((GMimeMultipart *) mps, GMIME_MULTIPART_SIGNED_SIGNATURE);
 
 	if (!GMIME_IS_PART (signature) || !(wrapper = g_mime_part_get_content ((GMimePart *) signature))) {
@@ -461,7 +424,7 @@ g_mime_multipart_signed_verify (GMimeMultipartSigned *mps, gpgme_ctx_t ctx,
 	signature_priv = _g_mime_entity_get_private (signature);
 	mime_type = g_mime_content_type_get_mime_type (signature_priv->content_type);
 
-	if (!mime_types_equal (mime_type, supported)) {
+	if (g_mime_gpgme_signature_protocol_from_mime_type (mime_type) != supported) {
 		g_set_error_literal (err, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR,
 				     _("Cannot verify multipart/signed part: signature content-type does not match protocol."));
 		g_free (mime_type);

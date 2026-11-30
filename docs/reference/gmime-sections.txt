@@ -2469,6 +2469,7 @@ GMIME_TYPE_AUTOCRYPT_HEADER_LIST
 <SECTION>
 <FILE>gmime-gpgme</FILE>
 <TITLE>GPGME integration</TITLE>
+g_mime_gpgme_signature_protocol_from_mime_type
 g_mime_gpgme_data_new
 g_mime_gpgme_sign
 g_mime_gpgme_verify

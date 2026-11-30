@@ -829,7 +829,15 @@ int main (int argc, char *argv[])
 	
 	testsuite_start ("PGP/MIME implementation");
 
-
+	testsuite_check ("Detached signature protocol discovery");
+	g_assert_cmpint (g_mime_gpgme_signature_protocol_from_mime_type ("application/pgp-signature"), ==, GPGME_PROTOCOL_OpenPGP);
+	g_assert_cmpint (g_mime_gpgme_signature_protocol_from_mime_type ("Application/X-PGP-Signature"), ==, GPGME_PROTOCOL_OpenPGP);
+	g_assert_cmpint (g_mime_gpgme_signature_protocol_from_mime_type ("application/pkcs7-signature"), ==, GPGME_PROTOCOL_CMS);
+	g_assert_cmpint (g_mime_gpgme_signature_protocol_from_mime_type ("\tAPPLICATION/X-PKCS7-SIGNATURE "), ==, GPGME_PROTOCOL_CMS);
+	g_assert_cmpint (g_mime_gpgme_signature_protocol_from_mime_type ("application/pkcs7-mime"), ==, GPGME_PROTOCOL_UNKNOWN);
+	g_assert_cmpint (g_mime_gpgme_signature_protocol_from_mime_type ("application/pgp-signature;foo=bar"), ==, GPGME_PROTOCOL_UNKNOWN);
+	g_assert_cmpint (g_mime_gpgme_signature_protocol_from_mime_type (NULL), ==, GPGME_PROTOCOL_UNKNOWN);
+	testsuite_check_passed ();
 
 	ctx = create_gpg_context ();
 	
