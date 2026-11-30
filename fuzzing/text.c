@@ -147,8 +147,6 @@ check_flowed (GByteArray *flowed, const guint8 *text, gsize length)
 		start = end;
 		if (start < length && text[start++] == '\r' && start < length && text[start] == '\n')
 			start++;
-		while (end > pos && text[end - 1] == ' ')
-			end--;
 		while (pos < end && text[pos] == '>') {
 			g_string_append_c (expected, '>');
 			depth++;
@@ -157,6 +155,11 @@ check_flowed (GByteArray *flowed, const guint8 *text, gsize length)
 		}
 		if (depth)
 			g_string_append_c (expected, ' ');
+		/* RFC 3676 preserves the trailing space of an exact signature separator. */
+		if (end - pos != 3 || memcmp (text + pos, "-- ", 3) != 0) {
+			while (end > pos && text[end - 1] == ' ')
+				end--;
+		}
 		while (pos < end)
 			g_string_append_unichar (expected, text[pos++]);
 		g_string_append_c (expected, '\n');
