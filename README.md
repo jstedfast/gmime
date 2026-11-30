@@ -57,6 +57,12 @@ In `auto` mode Meson prefers GnuTLS 3.7 or later, then OpenSSL 3's `libcrypto`
 (not `libssl`); neither is required for parsing mail. An explicitly requested
 provider must be available. DNS TXT lookups use GIO's `GResolver`.
 
+At configure time, `pkg-config --variable=dkim_provider gmime-4.0` reports
+the provider selected for this build: `gnutls`, `openssl`, or `disabled`.
+Meson consumers can use `dependency('gmime-4.0').get_variable('dkim_provider')`.
+An empty pkg-config result means the package does not advertise this variable;
+it is not evidence that DKIM is enabled.
+
 Sign, seal, and verify a `GMimeMessage` directly. Signing and sealing prepend
 headers in place; the MIME body streams into the hash without a whole-message
 buffer. Verify the parsed message before changing its headers or content.

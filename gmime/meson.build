@@ -297,10 +297,12 @@ libgmime = library(
   soversion: library_soversion,
   install: true,
 )
+gmime_variables = {'dkim_provider': dkim_provider}
 gmime_dep = declare_dependency(
   link_with: libgmime,
   include_directories: gmime_inc,
   dependencies: gmime_deps,
+  variables: gmime_variables,
 )
 meson.override_dependency('gmime-@0@'.format(api_version), gmime_dep)
 pkgconfig.generate(
@@ -310,6 +312,8 @@ pkgconfig.generate(
   description: 'MIME parser and utility library',
   subdirs: 'gmime-@0@'.format(api_version),
   requires: public_deps,
+  variables: gmime_variables,
+  uninstalled_variables: gmime_variables,
 )
 
 if have_crypto
