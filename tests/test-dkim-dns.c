@@ -54,6 +54,32 @@ static void test_resolver_init (TestResolver *resolver) { }
 static void test_resolver_class_init (TestResolverClass *klass) { klass->lookup_records = lookup; }
 
 static void
+test_cached_policy (void)
+{
+	TestResolver *resolver = g_object_new (test_resolver_get_type (), NULL);
+	GHashTable *cache = _g_mime_dkim_lookup_cache_new ();
+	GError *error = NULL;
+	GBytes *key;
+
+	key = _g_mime_dkim_lookup_key_full (G_RESOLVER (resolver), cache, "example.org", "sel", FALSE, FALSE, NULL, &error);
+	g_assert_no_error (error);
+	g_assert_nonnull (key);
+	g_bytes_unref (key);
+
+	/* A fresh query would now fail temporarily. The cached RSA record still
+	 * prohibits both subdomain identities (t=s) and Ed25519 signatures. */
+	resolver->scenario = 3;
+	for (int ed = 0; ed <= 1; ed++) {
+		key = _g_mime_dkim_lookup_key_full (G_RESOLVER (resolver), cache, "EXAMPLE.org", "sel", ed, !ed, NULL, &error);
+		g_assert_null (key);
+		g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+		g_clear_error (&error);
+	}
+	g_hash_table_unref (cache);
+	g_object_unref (resolver);
+}
+
+static void
 test_lookup (void)
 {
 	TestResolver *resolver = g_object_new (test_resolver_get_type (), NULL);
@@ -61,7 +87,7 @@ test_lookup (void)
 	for (int scenario = 0; scenario < 6; scenario++) {
 		GBytes *key;
 		resolver->scenario = scenario;
-		key = _g_mime_dkim_lookup_key_full (G_RESOLVER (resolver), "example.org", "sel", FALSE, scenario == 5, NULL, &error);
+		key = _g_mime_dkim_lookup_key_full (G_RESOLVER (resolver), NULL, "example.org", "sel", FALSE, scenario == 5, NULL, &error);
 		if (!scenario) {
 			gsize len;
 			const void *bytes;
@@ -88,5 +114,6 @@ main (int argc, char **argv)
 {
 	g_test_init (&argc, &argv, NULL);
 	g_test_add_func ("/dkim/dns/lookup", test_lookup);
+	g_test_add_func ("/dkim/dns/cached-policy", test_cached_policy);
 	return g_test_run ();
 }

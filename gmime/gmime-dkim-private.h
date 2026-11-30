@@ -42,6 +42,6 @@ G_GNUC_INTERNAL char *_g_mime_dkim_sign_header (GMimeMessage *message, GPtrArray
 			       const char * const *headers, GError **error);
 
 G_GNUC_INTERNAL gboolean _g_mime_dkim_verify_header (GMimeMessage *message, GPtrArray *fields, guint header_index, gboolean ams,
-				   GResolver *resolver, GCancellable *cancellable, GError **error);
+				   GResolver *resolver, GHashTable *cache, GCancellable *cancellable, GError **error);
 
 #endif

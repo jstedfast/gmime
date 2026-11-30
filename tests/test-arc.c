@@ -217,7 +217,7 @@ test_chain (GResolver *resolver)
 	g_assert_no_error (error);
 	lookups = self->lookups;
 	expect_status (resolver, two, GMIME_ARC_CHAIN_PASS);
-	g_assert_cmpuint (self->lookups - lookups, ==, 3); /* latest AMS, AS2, AS1 */
+	g_assert_cmpuint (self->lookups - lookups, ==, 2); /* latest AMS and AS2 share a selector */
 	self->revoke_first = TRUE;
 	expect_status (resolver, two, GMIME_ARC_CHAIN_FAIL);
 	self->revoke_first = FALSE;

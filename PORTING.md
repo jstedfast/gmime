@@ -1324,6 +1324,12 @@ a missing key, a temporary resolver failure, or a policy rejection.
 Only `GMIME_DKIM_SIGNATURE_STATUS_PASS` authenticates the signing
 domain. Cancellation returns `NULL` and a `GError`, not a signature verdict.
 
+For multiple signatures, use `g_mime_dkim_verify_all()` with a positive limit.
+Results are in header order and selector DNS answers are shared only for that
+call. Use those same results for display and, via
+`g_mime_dmarc_identifier_from_dkim_result()` and
+`g_mime_dmarc_verifier_verify_with_results()`, for DMARC without verifying twice.
+
 By default, an expired signature returns `PERMERROR` without hashing the body
 or querying DNS. To report “valid, but expired”, use
 `GMIME_DKIM_VERIFY_FLAGS_VERIFY_EXPIRED_SIGNATURES`. Require `get_expired(result, &expired)`

@@ -1890,6 +1890,7 @@ GMimeDkimAlgorithm
 GMimeDkimCanonicalization
 g_mime_dkim_sign
 g_mime_dkim_verify
+g_mime_dkim_verify_all
 GMimeDkimVerifyFlags
 GMimeDkimSignatureValidationResult
 GMimeDkimSignatureStatus

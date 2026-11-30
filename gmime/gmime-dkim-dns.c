@@ -176,15 +176,35 @@ decode_key (GHashTable *tags, gboolean ed25519, gboolean subdomain_identity, GEr
 	return g_bytes_new_take (decoded, length);
 }
 
+typedef struct {
+	GList *records;
+	GError *error;
+} SelectorAnswer;
+
+static void
+selector_answer_free (gpointer data)
+{
+	SelectorAnswer *answer = data;
+
+	g_list_free_full (answer->records, (GDestroyNotify) g_variant_unref);
+	g_clear_error (&answer->error);
+	g_free (answer);
+}
+
+GHashTable *
+_g_mime_dkim_lookup_cache_new (void)
+{
+	return g_hash_table_new_full (g_str_hash, g_str_equal, g_free, selector_answer_free);
+}
+
 GBytes *
-_g_mime_dkim_lookup_key_full (GResolver *resolver, const char *domain, const char *selector,
+_g_mime_dkim_lookup_key_full (GResolver *resolver, GHashTable *cache, const char *domain, const char *selector,
 			      gboolean ed25519, gboolean subdomain_identity, GCancellable *cancellable, GError **error)
 {
-	GError *lookup_error = NULL;
+	SelectorAnswer *answer, *owned = NULL;
 	GHashTable *key = NULL;
 	GBytes *result = NULL;
-	GList *records;
-	char *qname;
+	char *qname, *name;
 
 	if (!valid_labels (domain) || !valid_labels (selector) || strlen (domain) + strlen (selector) + 12 > 253) {
 		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid DKIM selector or signing domain");
@@ -195,17 +215,28 @@ _g_mime_dkim_lookup_key_full (GResolver *resolver, const char *domain, const cha
 		return NULL;
 
 	qname = g_strdup_printf ("%s._domainkey.%s.", selector, domain);
-	resolver = resolver ? g_object_ref (resolver) : g_resolver_get_default ();
-	records = g_resolver_lookup_records (resolver, qname, G_RESOLVER_RECORD_TXT, cancellable, &lookup_error);
-	g_object_unref (resolver);
-	g_free (qname);
+	name = cache ? g_ascii_strdown (qname, -1) : NULL;
+	answer = cache ? g_hash_table_lookup (cache, name) : NULL;
 
-	if (lookup_error) {
-		g_propagate_error (error, lookup_error);
-		return NULL;
+	if (!answer) {
+		answer = owned = g_new0 (SelectorAnswer, 1);
+		resolver = resolver ? g_object_ref (resolver) : g_resolver_get_default ();
+		answer->records = g_resolver_lookup_records (resolver, qname, G_RESOLVER_RECORD_TXT, cancellable, &answer->error);
+		g_object_unref (resolver);
+
+		if (cache && !g_error_matches (answer->error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+			g_hash_table_insert (cache, g_steal_pointer (&name), g_steal_pointer (&owned));
 	}
 
-	for (GList *item = records; item; item = item->next) {
+	g_free (qname);
+	g_free (name);
+
+	if (answer->error) {
+		g_propagate_error (error, g_error_copy (answer->error));
+		goto done;
+	}
+
+	for (GList *item = answer->records; item; item = item->next) {
 		GHashTable *candidate = key_tags (item->data);
 
 		if (!candidate)
@@ -227,7 +258,7 @@ _g_mime_dkim_lookup_key_full (GResolver *resolver, const char *domain, const cha
 
 done:
 	g_clear_pointer (&key, g_hash_table_unref);
-	g_list_free_full (records, (GDestroyNotify) g_variant_unref);
+	g_clear_pointer (&owned, selector_answer_free);
 
 	return result;
 }
@@ -236,5 +267,5 @@ GBytes *
 _g_mime_dkim_lookup_key (GResolver *resolver, const char *domain, const char *selector, gboolean ed25519,
 			 GCancellable *cancellable, GError **error)
 {
-	return _g_mime_dkim_lookup_key_full (resolver, domain, selector, ed25519, FALSE, cancellable, error);
+	return _g_mime_dkim_lookup_key_full (resolver, NULL, domain, selector, ed25519, FALSE, cancellable, error);
 }

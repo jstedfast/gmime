@@ -57,6 +57,7 @@ typedef struct {
 	gboolean strict, temporary_failure;
 	gboolean invalid_point, include_good_key;
 	guint lookups;
+	guint cancel_on_lookup;
 } DkimTestResolver;
 typedef GResolverClass DkimTestResolverClass;
 G_DEFINE_TYPE (DkimTestResolver, dkim_test_resolver, G_TYPE_RESOLVER)
@@ -69,6 +70,11 @@ lookup (GResolver *resolver, const char *name, GResolverRecordType type, GCancel
 
 	test->lookups++;
 	g_assert_cmpint (type, ==, G_RESOLVER_RECORD_TXT);
+	if (test->lookups == test->cancel_on_lookup) {
+		g_cancellable_cancel (cancel);
+		g_cancellable_set_error_if_cancelled (cancel, error);
+		return NULL;
+	}
 	if (test->temporary_failure) {
 		g_set_error_literal (error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_TEMPORARY_FAILURE, "Temporary DNS failure");
 		return NULL;
@@ -171,6 +177,63 @@ verify_result (const char *text, guint index, GResolver *resolver)
 
 	g_object_unref (parsed);
 	return result;
+}
+
+static void
+test_verify_all (void)
+{
+	const char *second = strstr (message + 1, "DKIM-Signature:");
+	char *first = g_strndup (message, second - message);
+	char *changed = replace (first, "s=brisbane", "s=BRISBANE");
+	char *wire = g_strconcat (first, changed, second, NULL);
+	GMimeMessage *parsed = testsuite_parse_message (wire, strlen (wire));
+	DkimTestResolver *resolver = g_object_new (dkim_test_resolver_get_type (), NULL);
+	GCancellable *cancel = g_cancellable_new ();
+	GError *error = NULL;
+	GPtrArray *results;
+
+	/* The second signature queries the same DNS name, but changing its s=
+	 * tag invalidates its header signature. The third uses a distinct key. */
+	resolver->temporary_failure = TRUE;
+	results = g_mime_dkim_verify_all (parsed, 2, G_RESOLVER (resolver), GMIME_DKIM_VERIFY_FLAGS_NONE, NULL, &error);
+	g_assert_no_error (error);
+	g_assert_cmpuint (results->len, ==, 2);
+	g_assert_cmpuint (resolver->lookups, ==, 1);
+	for (guint i = 0; i < results->len; i++)
+		g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (results->pdata[i]), ==, GMIME_DKIM_SIGNATURE_STATUS_TEMPERROR);
+	g_ptr_array_unref (results);
+
+	resolver->temporary_failure = FALSE;
+	results = g_mime_dkim_verify_all (parsed, 10, G_RESOLVER (resolver), GMIME_DKIM_VERIFY_FLAGS_NONE, NULL, &error);
+	g_assert_no_error (error);
+	g_assert_cmpuint (results->len, ==, 3);
+	g_assert_cmpuint (resolver->lookups, ==, 3);
+	for (guint i = 0; i < results->len; i++) {
+		g_assert_true (g_mime_dkim_signature_validation_result_get_header (results->pdata[i]) == signature_header (parsed, i));
+		g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (results->pdata[i]), ==,
+				 i == 1 ? GMIME_DKIM_SIGNATURE_STATUS_FAIL : GMIME_DKIM_SIGNATURE_STATUS_PASS);
+	}
+	g_ptr_array_unref (results);
+
+	resolver->cancel_on_lookup = resolver->lookups + 2;
+	results = g_mime_dkim_verify_all (parsed, 10, G_RESOLVER (resolver), GMIME_DKIM_VERIFY_FLAGS_NONE, cancel, &error);
+	g_assert_null (results);
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+	g_clear_error (&error);
+	g_object_unref (parsed);
+
+	parsed = g_mime_message_new (FALSE);
+	results = g_mime_dkim_verify_all (parsed, 10, G_RESOLVER (resolver), GMIME_DKIM_VERIFY_FLAGS_NONE, NULL, &error);
+	g_assert_no_error (error);
+	g_assert_cmpuint (results->len, ==, 0);
+	g_assert_cmpuint (resolver->lookups, ==, 5);
+	g_ptr_array_unref (results);
+	g_object_unref (parsed);
+	g_object_unref (cancel);
+	g_object_unref (resolver);
+	g_free (wire);
+	g_free (changed);
+	g_free (first);
 }
 
 static void
@@ -741,6 +804,7 @@ main (int argc, char **argv)
 	g_test_add_func ("/dkim/dmarc-identity", test_dmarc_identity);
 	g_test_add_func ("/dkim/prefix", test_prefix);
 	g_test_add_func ("/dkim/result/outcomes", test_result_outcomes);
+	g_test_add_func ("/dkim/verify-all", test_verify_all);
 	g_test_add_func ("/dkim/result/authentication-results", test_result_authentication_results);
 	g_test_add_func ("/dkim/result/missing", test_result_missing);
 	g_test_add_func ("/dkim/result/numeric-diagnostics", test_numeric_diagnostics);

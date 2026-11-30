@@ -78,7 +78,7 @@ header_is (const char *raw, const char *name)
 }
 
 static GPtrArray *
-get_headers (GMimeMessage *message, GMimeHeader *selected, guint *index, GError **error)
+get_headers (GMimeMessage *message, GPtrArray *objects, GError **error)
 {
 	GPtrArray *headers = _g_mime_message_merge_headers (message);
 	GPtrArray *fields = g_ptr_array_new_with_free_func (g_free);
@@ -130,8 +130,8 @@ get_headers (GMimeMessage *message, GMimeHeader *selected, guint *index, GError 
 			g_string_append_c (field, data[j]);
 		}
 
-		if (header == selected)
-			*index = fields->len;
+		if (objects)
+			g_ptr_array_add (objects, g_object_ref (header));
 
 		g_ptr_array_add (fields, g_string_free (field, FALSE));
 		g_bytes_unref (value);
@@ -153,7 +153,7 @@ done:
 GPtrArray *
 _g_mime_dkim_get_headers (GMimeMessage *message, GError **error)
 {
-	return get_headers (message, NULL, NULL, error);
+	return get_headers (message, NULL, error);
 }
 
 GMimeHeader *
@@ -849,8 +849,27 @@ g_mime_dkim_sign (GMimeMessage *message, const char *domain, const char *selecto
 }
 
 static gboolean verify_header (GMimeMessage *message, GPtrArray *fields, guint index, gboolean ams,
-			       GResolver *resolver, GCancellable *cancellable, GMimeDkimVerifyFlags flags,
+			       GResolver *resolver, GHashTable *cache, GCancellable *cancellable, GMimeDkimVerifyFlags flags,
 			       GMimeDkimSignatureValidationResult *result, GError **error);
+
+static GMimeDkimSignatureValidationResult *
+verify_signature (GMimeMessage *message, GMimeHeader *header, GPtrArray *fields, guint index,
+		  GResolver *resolver, GHashTable *cache, GMimeDkimVerifyFlags flags, GCancellable *cancellable, GError **error)
+{
+	GMimeDkimSignatureValidationResult *result = g_object_new (GMIME_TYPE_DKIM_SIGNATURE_VALIDATION_RESULT, NULL);
+	result->header = g_object_ref (header);
+
+	if (verify_header (message, fields, index, FALSE, resolver, cache, cancellable, flags, result, &result->error))
+		result->status = GMIME_DKIM_SIGNATURE_STATUS_PASS;
+
+	if (g_error_matches (result->error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+		g_propagate_error (error, g_steal_pointer (&result->error));
+		g_object_unref (result);
+		return NULL;
+	}
+
+	return result;
+}
 
 /**
  * g_mime_dkim_verify:
@@ -874,8 +893,8 @@ g_mime_dkim_verify (GMimeMessage *message, GMimeHeader *header, GResolver *resol
 		    GCancellable *cancellable, GError **error)
 {
 	GMimeDkimSignatureValidationResult *result;
-	guint index = G_MAXUINT;
-	GPtrArray *fields;
+	GPtrArray *fields, *objects;
+	guint index;
 
 	g_return_val_if_fail (GMIME_IS_MESSAGE (message), NULL);
 	g_return_val_if_fail (GMIME_IS_HEADER (header), NULL);
@@ -889,30 +908,94 @@ g_mime_dkim_verify (GMimeMessage *message, GMimeHeader *header, GResolver *resol
 		return NULL;
 	}
 
-	if (!(fields = get_headers (message, header, &index, error)))
-		return NULL;
+	objects = g_ptr_array_new_with_free_func (g_object_unref);
 
-	if (index == G_MAXUINT) {
-		g_ptr_array_unref (fields);
-		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "DKIM-Signature header not found in message");
+	if (!(fields = get_headers (message, objects, error))) {
+		g_ptr_array_unref (objects);
 		return NULL;
 	}
 
-	result = g_object_new (GMIME_TYPE_DKIM_SIGNATURE_VALIDATION_RESULT, NULL);
-	result->header = g_object_ref (header);
+	if (!g_ptr_array_find (objects, header, &index)) {
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "DKIM-Signature header not found in message");
+		result = NULL;
+	} else {
+		result = verify_signature (message, header, fields, index, resolver, NULL, flags, cancellable, error);
+	}
 
-	if (verify_header (message, fields, index, FALSE, resolver, cancellable, flags, result, &result->error))
-		result->status = GMIME_DKIM_SIGNATURE_STATUS_PASS;
-
+	g_ptr_array_unref (objects);
 	g_ptr_array_unref (fields);
 
-	if (g_error_matches (result->error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
-		g_propagate_error (error, g_steal_pointer (&result->error));
-		g_object_unref (result);
+	return result;
+}
+
+/**
+ * g_mime_dkim_verify_all:
+ * @message: message to verify
+ * @max_signatures: positive maximum number of signatures to check, starting at the top
+ * @resolver: (nullable): TXT resolver, or %NULL for the default resolver
+ * @flags: verification options
+ * @cancellable: (nullable): optional cancellable
+ * @error: return location for a #GError
+ *
+ * Returns one independent verdict per selected header in message order.
+ * Selector TXT answers and lookup failures are reused only within this call.
+ * Cancellation discards partial results. A message without signatures yields an empty array.
+ *
+ * Returns: (transfer full) (element-type GMimeDkimSignatureValidationResult) (nullable):
+ *   the verification results, or %NULL on cancellation or a message header serialization error
+ */
+GPtrArray *
+g_mime_dkim_verify_all (GMimeMessage *message, guint max_signatures, GResolver *resolver, GMimeDkimVerifyFlags flags,
+			GCancellable *cancellable, GError **error)
+{
+	GPtrArray *fields, *objects, *results;
+	GHashTable *cache;
+
+	g_return_val_if_fail (GMIME_IS_MESSAGE (message), NULL);
+	g_return_val_if_fail (max_signatures > 0, NULL);
+	g_return_val_if_fail ((flags & ~GMIME_DKIM_VERIFY_FLAGS_VERIFY_EXPIRED_SIGNATURES) == 0, NULL);
+
+	if (g_cancellable_set_error_if_cancelled (cancellable, error))
+		return NULL;
+
+	results = g_ptr_array_new_with_free_func (g_object_unref);
+
+	if (!g_mime_header_list_contains_id (g_mime_entity_get_header_list (GMIME_ENTITY (message)), GMIME_HEADER_DKIM_SIGNATURE))
+		return results;
+
+	objects = g_ptr_array_new_with_free_func (g_object_unref);
+
+	if (!(fields = get_headers (message, objects, error))) {
+		g_ptr_array_unref (objects);
+		g_ptr_array_unref (results);
 		return NULL;
 	}
 
-	return result;
+	resolver = resolver ? g_object_ref (resolver) : g_resolver_get_default ();
+	cache = _g_mime_dkim_lookup_cache_new ();
+
+	for (guint i = 0; i < objects->len && results->len < max_signatures; i++) {
+		GMimeDkimSignatureValidationResult *result;
+		GMimeHeader *header = objects->pdata[i];
+
+		if (g_mime_header_get_id (header) != GMIME_HEADER_DKIM_SIGNATURE)
+			continue;
+
+		if (g_cancellable_set_error_if_cancelled (cancellable, error) ||
+		    !(result = verify_signature (message, header, fields, i, resolver, cache, flags, cancellable, error))) {
+			g_clear_pointer (&results, g_ptr_array_unref);
+			break;
+		}
+
+		g_ptr_array_add (results, result);
+	}
+
+	g_hash_table_unref (cache);
+	g_object_unref (resolver);
+	g_ptr_array_unref (objects);
+	g_ptr_array_unref (fields);
+
+	return results;
 }
 
 static gboolean
@@ -1279,7 +1362,7 @@ canonicalizations (const char *c, gboolean *header, gboolean *body)
 
 static gboolean
 verify_tags (GMimeMessage *message, GPtrArray *fields, guint index, gboolean ams, GHashTable *tags,
-	     GResolver *resolver, GCancellable *cancellable, GMimeDkimVerifyFlags flags,
+	     GResolver *resolver, GHashTable *cache, GCancellable *cancellable, GMimeDkimVerifyFlags flags,
 	     GMimeDkimSignatureValidationResult *result, GError **error)
 {
 	guint64 length = G_MAXUINT64, total = G_MAXUINT64, timestamp = 0, expires = 0, instance;
@@ -1430,7 +1513,7 @@ verify_tags (GMimeMessage *message, GPtrArray *fields, guint index, gboolean ams
 	if (!header_digest (fields, index, (const char * const *) names, blank, hc, ams, digest, error))
 		goto done;
 
-	if (!(key = _g_mime_dkim_lookup_key_full (resolver, domain, selector, ed, subdomain, cancellable, error))) {
+	if (!(key = _g_mime_dkim_lookup_key_full (resolver, cache, domain, selector, ed, subdomain, cancellable, error))) {
 		if (result && !g_error_matches (*error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_NOT_FOUND) &&
 		    !g_error_matches (*error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT) &&
 		    !g_error_matches (*error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA))
@@ -1474,7 +1557,7 @@ done:
 
 static gboolean
 verify_header (GMimeMessage *message, GPtrArray *fields, guint index, gboolean ams,
-	       GResolver *resolver, GCancellable *cancellable, GMimeDkimVerifyFlags flags,
+	       GResolver *resolver, GHashTable *cache, GCancellable *cancellable, GMimeDkimVerifyFlags flags,
 	       GMimeDkimSignatureValidationResult *result, GError **error)
 {
 	GHashTable *tags;
@@ -1487,7 +1570,7 @@ verify_header (GMimeMessage *message, GPtrArray *fields, guint index, gboolean a
 		return FALSE;
 	}
 
-	valid = verify_tags (message, fields, index, ams, tags, resolver, cancellable, flags, result, error);
+	valid = verify_tags (message, fields, index, ams, tags, resolver, cache, cancellable, flags, result, error);
 	g_hash_table_unref (tags);
 
 	return valid;
@@ -1495,7 +1578,7 @@ verify_header (GMimeMessage *message, GPtrArray *fields, guint index, gboolean a
 
 gboolean
 _g_mime_dkim_verify_header (GMimeMessage *message, GPtrArray *fields, guint index, gboolean ams,
-			    GResolver *resolver, GCancellable *cancellable, GError **error)
+			    GResolver *resolver, GHashTable *cache, GCancellable *cancellable, GError **error)
 {
-	return verify_header (message, fields, index, ams, resolver, cancellable, GMIME_DKIM_VERIFY_FLAGS_NONE, NULL, error);
+	return verify_header (message, fields, index, ams, resolver, cache, cancellable, GMIME_DKIM_VERIFY_FLAGS_NONE, NULL, error);
 }

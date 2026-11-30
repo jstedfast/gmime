@@ -70,6 +70,8 @@ gboolean g_mime_dkim_sign (GMimeMessage *message, const char *domain, const char
 
 GMimeDkimSignatureValidationResult *g_mime_dkim_verify (GMimeMessage *message, GMimeHeader *header, GResolver *resolver,
 							GMimeDkimVerifyFlags flags, GCancellable *cancellable, GError **error);
+GPtrArray *g_mime_dkim_verify_all (GMimeMessage *message, guint max_signatures, GResolver *resolver,
+				   GMimeDkimVerifyFlags flags, GCancellable *cancellable, GError **error);
 
 G_END_DECLS
 #endif

@@ -18,10 +18,14 @@
  *  02110-1301, USA.
  */
 
-#include "gmime-dmarc.h"
-#include "gmime-dkim-private.h"
+#ifdef HAVE_CONFIG_H
+#include <config.h>
+#endif
 
 #include <string.h>
+
+#include "gmime-dmarc.h"
+#include "gmime-dkim-private.h"
 
 struct _GMimeDmarcVerifier {
 	GObject parent;
@@ -84,7 +88,9 @@ g_mime_dmarc_verifier_finalize (GObject *object)
 
 	if (verifier->destroy)
 		verifier->destroy (verifier->existence_data);
+
 	g_clear_object (&verifier->resolver);
+
 	G_OBJECT_CLASS (g_mime_dmarc_verifier_parent_class)->finalize (object);
 }
 
@@ -114,8 +120,10 @@ g_mime_dmarc_verifier_new (GResolver *resolver)
 	GMimeDmarcVerifier *verifier;
 
 	g_return_val_if_fail (!resolver || G_IS_RESOLVER (resolver), NULL);
+
 	verifier = g_object_new (GMIME_TYPE_DMARC_VERIFIER, NULL);
 	verifier->resolver = resolver ? g_object_ref (resolver) : g_resolver_get_default ();
+
 	return verifier;
 }
 
@@ -123,6 +131,7 @@ guint
 g_mime_dmarc_verifier_get_max_author_domains (GMimeDmarcVerifier *verifier)
 {
 	g_return_val_if_fail (GMIME_IS_DMARC_VERIFIER (verifier), 0);
+
 	return verifier->max_author_domains;
 }
 
@@ -131,6 +140,7 @@ g_mime_dmarc_verifier_set_max_author_domains (GMimeDmarcVerifier *verifier, guin
 {
 	g_return_if_fail (GMIME_IS_DMARC_VERIFIER (verifier));
 	g_return_if_fail (limit > 0);
+
 	verifier->max_author_domains = limit;
 }
 
@@ -138,6 +148,7 @@ guint
 g_mime_dmarc_verifier_get_max_dkim_signatures (GMimeDmarcVerifier *verifier)
 {
 	g_return_val_if_fail (GMIME_IS_DMARC_VERIFIER (verifier), 0);
+
 	return verifier->max_dkim_signatures;
 }
 
@@ -146,6 +157,7 @@ g_mime_dmarc_verifier_set_max_dkim_signatures (GMimeDmarcVerifier *verifier, gui
 {
 	g_return_if_fail (GMIME_IS_DMARC_VERIFIER (verifier));
 	g_return_if_fail (limit > 0);
+
 	verifier->max_dkim_signatures = limit;
 }
 
@@ -165,8 +177,10 @@ g_mime_dmarc_verifier_set_existence_func (GMimeDmarcVerifier *verifier, GMimeDma
 					 gpointer user_data, GDestroyNotify destroy)
 {
 	g_return_if_fail (GMIME_IS_DMARC_VERIFIER (verifier));
+
 	if (verifier->destroy)
 		verifier->destroy (verifier->existence_data);
+
 	verifier->existence_func = func;
 	verifier->existence_data = user_data;
 	verifier->destroy = destroy;
@@ -179,9 +193,11 @@ identifier_copy (const GMimeDmarcIdentifier *id)
 
 	if (!id)
 		return NULL;
+
 	copy = g_new (GMimeDmarcIdentifier, 1);
 	copy->status = id->status;
 	copy->domain = g_strdup (id->domain);
+
 	return copy;
 }
 
@@ -206,11 +222,14 @@ g_mime_dmarc_result_free (GMimeDmarcResult *result)
 	if (result->authors) {
 		for (guint i = 0; i < result->authors->len; i++) {
 			GMimeDmarcResult *child = result->authors->pdata[i];
+
 			if (child != result)
 				g_mime_dmarc_result_free (child);
 		}
+
 		g_ptr_array_unref (result->authors);
 	}
+
 	g_clear_pointer (&result->dkim, g_ptr_array_unref);
 	identifier_free (result->spf);
 	g_mime_dmarc_record_free (result->record);
@@ -229,29 +248,39 @@ normalize_domain (const char *input)
 
 	if (!input || !*input || !g_utf8_validate (input, -1, NULL))
 		return NULL;
+
 	domain = g_str_is_ascii (input) ? g_ascii_strdown (input, -1) : g_hostname_to_ascii (input);
+
 	if (!domain)
 		return NULL;
+
 	length = strlen (domain);
+
 	if (length && domain[length - 1] == '.')
 		domain[--length] = '\0';
+
 	if (length > 253)
 		goto invalid;
-	for (char *p = domain; *p; p++) {
-		if (*p == '.') {
+
+	for (char *inptr = domain; *inptr; inptr++) {
+		if (*inptr == '.') {
 			if (!label)
 				goto invalid;
+
 			label = 0;
-		} else if (g_ascii_isalnum (*p) || *p == '-' || *p == '_') {
+		} else if (g_ascii_isalnum (*inptr) || *inptr == '-' || *inptr == '_') {
 			if (++label > 63)
 				goto invalid;
-			*p = g_ascii_tolower (*p);
+
+			*inptr = g_ascii_tolower (*inptr);
 		} else {
 			goto invalid;
 		}
 	}
+
 	if (label)
 		return domain;
+
 invalid:
 	g_free (domain);
 	return NULL;
@@ -267,21 +296,25 @@ count_headers (GMimeMessage *message, GMimeHeaderId id)
 		if (g_mime_header_get_id (g_mime_header_list_get_header_at (headers, i)) == id)
 			count++;
 	}
+
 	return count;
 }
 
 static GMimeDmarcErrors
 get_author_domains (Verification *ctx, GPtrArray *domains)
 {
+	guint count = count_headers (ctx->message, GMIME_HEADER_FROM);
 	GMimeDmarcErrors errors = GMIME_DMARC_ERRORS_NONE;
 	GMimeInternetAddressList *mailboxes;
-	guint count = count_headers (ctx->message, GMIME_HEADER_FROM);
 
 	if (!count)
 		return GMIME_DMARC_ERRORS_NO_FROM_HEADER;
+
 	if (count > 1)
 		return GMIME_DMARC_ERRORS_MULTIPLE_FROM_HEADERS;
+
 	mailboxes = g_mime_internet_address_list_get_mailboxes (g_mime_message_get_from (ctx->message));
+
 	for (int i = 0; i < g_mime_internet_address_list_length (mailboxes); i++) {
 		GMimeInternetAddress *address = g_mime_internet_address_list_get_address (mailboxes, i);
 		const char *raw = g_mime_mailbox_address_get_raw_domain (GMIME_MAILBOX_ADDRESS (address));
@@ -289,24 +322,31 @@ get_author_domains (Verification *ctx, GPtrArray *domains)
 
 		if (!raw || !*raw)
 			continue;
+
 		if (!(domain = normalize_domain (raw))) {
 			errors = GMIME_DMARC_ERRORS_INVALID_AUTHOR_DOMAIN;
 			break;
 		}
+
 		if (g_ptr_array_find_with_equal_func (domains, domain, g_str_equal, NULL)) {
 			g_free (domain);
 			continue;
 		}
+
 		if (domains->len == ctx->verifier->max_author_domains) {
 			errors = GMIME_DMARC_ERRORS_MULTIPLE_AUTHOR_DOMAINS;
 			g_free (domain);
 			break;
 		}
+
 		g_ptr_array_add (domains, domain);
 	}
+
 	g_object_unref (mailboxes);
+
 	if (!domains->len && !errors)
 		errors = GMIME_DMARC_ERRORS_NO_AUTHOR_DOMAIN;
+
 	return errors;
 }
 
@@ -354,9 +394,11 @@ query_policy (Verification *ctx, const char *domain)
 
 	if (query)
 		return query;
+
 	query = g_new0 (PolicyQuery, 1);
 	query->domain = g_strdup (domain);
 	g_hash_table_insert (ctx->queries, query->domain, query);
+
 	if (strlen (domain) + sizeof ("_dmarc.") - 1 > 253)
 		return query;
 
@@ -364,9 +406,12 @@ query_policy (Verification *ctx, const char *domain)
 	name = g_strconcat ("_dmarc.", domain, ".", NULL);
 	records = g_resolver_lookup_records (ctx->verifier->resolver, name, G_RESOLVER_RECORD_TXT, ctx->cancellable, &error);
 	g_free (name);
+
 	if (error && !g_error_matches (error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_NOT_FOUND))
 		query->errors = GMIME_DMARC_ERRORS_DNS_TEMPORARY_FAILURE;
+
 	consume_error (ctx, error);
+
 	for (GList *node = records; node; node = node->next) {
 		GMimeDmarcRecord *record;
 		char **chunks, *text;
@@ -376,8 +421,10 @@ query_policy (Verification *ctx, const char *domain)
 		record = g_mime_dmarc_record_parse (text, NULL);
 		g_free (text);
 		g_strfreev (chunks);
+
 		if (!record)
 			continue;
+
 		if (query->record) {
 			/* Discard all DMARC records at this name, then continue up the tree. */
 			g_clear_pointer (&query->record, g_mime_dmarc_record_free);
@@ -385,9 +432,12 @@ query_policy (Verification *ctx, const char *domain)
 			query->errors |= GMIME_DMARC_ERRORS_MULTIPLE_RECORDS;
 			break;
 		}
+
 		query->record = record;
 	}
+
 	g_list_free_full (records, (GDestroyNotify) g_variant_unref);
+
 	return query;
 }
 
@@ -400,43 +450,55 @@ tree_walk (Verification *ctx, const char *domain)
 
 	if (walk)
 		return walk;
+
 	walk = g_new0 (TreeWalk, 1);
 	walk->domain = g_strdup (domain);
 	walk->org = target = walk->domain;
 	g_hash_table_insert (ctx->walks, walk->domain, walk);
-	for (const char *p = target; *p; p++)
-		labels += *p == '.';
+
+	for (const char *inptr = target; *inptr; inptr++)
+		labels += *inptr == '.';
 
 	/* RFC 9989 §4.10: query the initial name and at most its seven
 	 * rightmost ancestors. A PSD boundary stops the walk early. */
 	while (!cancelled (ctx)) {
 		PolicyQuery *query = query_policy (ctx, target);
+
 		walk->errors |= query->errors;
 		if (query->errors & GMIME_DMARC_ERRORS_DNS_TEMPORARY_FAILURE) {
 			walk->org = NULL;
 			break;
 		}
+
 		if (query->record) {
 			GMimeDmarcPublicSuffixDomain psd = g_mime_dmarc_record_get_public_suffix_domain (query->record);
+
 			walk->records[walk->count++] = query;
 			walk->org = target;
+
 			if (psd == GMIME_DMARC_PUBLIC_SUFFIX_DOMAIN_YES && target != walk->domain) {
 				/* Organizational Domain is one label below the PSD, even
 				 * if that label wasn't queried during the bounded walk. */
-				const char *p = target - 1;
-				while (p > walk->domain && p[-1] != '.')
-					p--;
-				walk->org = p;
+				const char *inptr = target - 1;
+
+				while (inptr > walk->domain && inptr[-1] != '.')
+					inptr--;
+
+				walk->org = inptr;
 			}
+
 			if (psd != GMIME_DMARC_PUBLIC_SUFFIX_DOMAIN_UNSPECIFIED)
 				break;
 		}
+
 		if (labels == 1)
 			break;
+
 		do {
 			target = strchr (target, '.') + 1;
 		} while (--labels > 7);
 	}
+
 	return walk;
 }
 
@@ -446,27 +508,34 @@ discover_policy (TreeWalk *walk, GMimeDmarcResult *result)
 	PolicyQuery *psd = NULL;
 
 	result->errors |= walk->errors;
+
 	if (walk->count && !strcmp (walk->records[0]->domain, walk->domain)) {
 		result->policy_domain_source = GMIME_DMARC_POLICY_DOMAIN_SOURCE_AUTHOR_DOMAIN;
 		return walk->records[0];
 	}
+
 	if (!walk->org) {
 		/* A policy at the Author Domain can be used without knowing the
 		 * Organizational Domain. An inherited policy cannot. */
 		result->status = GMIME_DMARC_STATUS_TEMP_ERROR;
 		return NULL;
 	}
+
 	for (guint i = 0; i < walk->count; i++) {
 		PolicyQuery *query = walk->records[i];
+
 		if (!strcmp (query->domain, walk->org)) {
 			result->policy_domain_source = GMIME_DMARC_POLICY_DOMAIN_SOURCE_ORGANIZATIONAL_DOMAIN;
 			return query;
 		}
+
 		if (g_mime_dmarc_record_get_public_suffix_domain (query->record) == GMIME_DMARC_PUBLIC_SUFFIX_DOMAIN_YES)
 			psd = query;
 	}
+
 	if (psd)
 		result->policy_domain_source = GMIME_DMARC_POLICY_DOMAIN_SOURCE_PUBLIC_SUFFIX_DOMAIN;
+
 	return psd;
 }
 
@@ -506,34 +575,37 @@ g_mime_dmarc_identifier_from_dkim_result (GMimeDmarcIdentifier *identifier, GMim
 static void
 verify_dkim (Verification *ctx)
 {
-	GMimeHeaderList *headers = g_mime_entity_get_header_list (GMIME_ENTITY (ctx->message));
+	guint limit = ctx->verifier->max_dkim_signatures;
+	GPtrArray *results;
+	GError *error = NULL;
 
 	ctx->dkim = g_ptr_array_new_with_free_func (identifier_free);
+	results = g_mime_dkim_verify_all (ctx->message, limit, ctx->verifier->resolver, GMIME_DKIM_VERIFY_FLAGS_NONE,
+					  ctx->cancellable, &error);
 
-	for (int i = 0; i < g_mime_header_list_get_count (headers) && ctx->dkim->len < ctx->verifier->max_dkim_signatures && !cancelled (ctx); i++) {
-		GMimeHeader *header = g_mime_header_list_get_header_at (headers, i);
-		GMimeDkimSignatureValidationResult *result;
-		GMimeDmarcIdentifier *id;
-		GError *error = NULL;
+	if (!results) {
+		consume_error (ctx, error);
 
-		if (g_mime_header_get_id (header) != GMIME_HEADER_DKIM_SIGNATURE)
-			continue;
+		if (!cancelled (ctx)) {
+			/* No headers could be serialized: none of the signatures can be verified. */
+			GMimeDmarcIdentifier id = { GMIME_DMARC_IDENTIFIER_PERM_ERROR, NULL };
+			guint count = count_headers (ctx->message, GMIME_HEADER_DKIM_SIGNATURE);
 
-		id = g_new0 (GMimeDmarcIdentifier, 1);
-		result = g_mime_dkim_verify (ctx->message, header, ctx->verifier->resolver, GMIME_DKIM_VERIFY_FLAGS_NONE,
-					     ctx->cancellable, &error);
-
-		if (result) {
-			g_mime_dmarc_identifier_from_dkim_result (id, result);
-			id->domain = g_strdup (id->domain);
-			g_object_unref (result);
-		} else {
-			id->status = GMIME_DMARC_IDENTIFIER_PERM_ERROR;
+			for (guint i = 0; i < MIN (count, limit); i++)
+				g_ptr_array_add (ctx->dkim, identifier_copy (&id));
 		}
 
-		g_ptr_array_add (ctx->dkim, id);
-		consume_error (ctx, error);
+		return;
 	}
+
+	for (guint i = 0; i < results->len; i++) {
+		GMimeDmarcIdentifier id;
+
+		g_mime_dmarc_identifier_from_dkim_result (&id, results->pdata[i]);
+		g_ptr_array_add (ctx->dkim, identifier_copy (&id));
+	}
+
+	g_ptr_array_unref (results);
 }
 
 typedef enum {
@@ -551,21 +623,29 @@ get_alignment (Verification *ctx, const GMimeDmarcResult *result, const char *do
 
 	if (!strcmp (domain, result->author_domain))
 		return ALIGNED;
+
 	if (mode == GMIME_DMARC_ALIGNMENT_MODE_STRICT)
 		return NOT_ALIGNED;
+
 	if (!org)
 		return ALIGNMENT_UNKNOWN;
+
 	if (!strcmp (domain, org))
 		return ALIGNED;
+
 	/* An identifier can share the author's Organizational Domain only if
 	 * it lies below it. A child may still assert its own boundary. */
 	length = strlen (domain);
 	suffix = strlen (org);
+
 	if (length <= suffix + 1 || domain[length - suffix - 1] != '.' || strcmp (domain + length - suffix, org))
 		return NOT_ALIGNED;
+
 	walk = tree_walk (ctx, domain);
+
 	if (!walk->org)
 		return ALIGNMENT_UNKNOWN;
+
 	return !strcmp (walk->org, org) ? ALIGNED : NOT_ALIGNED;
 }
 
@@ -578,21 +658,27 @@ evaluate_identifier (Verification *ctx, GMimeDmarcResult *result, const GMimeDma
 
 	if (!id || (id->status != GMIME_DMARC_IDENTIFIER_PASS && id->status != GMIME_DMARC_IDENTIFIER_TEMP_ERROR))
 		return GMIME_DMARC_ERRORS_NONE;
+
 	if (!(domain = normalize_domain (id->domain)))
 		return GMIME_DMARC_ERRORS_NONE;
+
 	mode = dkim ? g_mime_dmarc_record_get_dkim_alignment (result->record) : g_mime_dmarc_record_get_spf_alignment (result->record);
 	alignment = get_alignment (ctx, result, domain, mode);
 	g_free (domain);
+
 	if (alignment != NOT_ALIGNED && id->status == GMIME_DMARC_IDENTIFIER_TEMP_ERROR)
 		return dkim ? GMIME_DMARC_ERRORS_DKIM_TEMPORARY_ERROR : GMIME_DMARC_ERRORS_SPF_TEMPORARY_ERROR;
+
 	if (alignment == ALIGNMENT_UNKNOWN)
 		return GMIME_DMARC_ERRORS_DNS_TEMPORARY_FAILURE;
+
 	if (alignment == ALIGNED) {
 		if (!dkim)
 			result->spf_aligned = TRUE;
 		else if (!result->aligned_dkim)
 			result->aligned_dkim = id;
 	}
+
 	return GMIME_DMARC_ERRORS_NONE;
 }
 
@@ -608,15 +694,19 @@ check_existence (Verification *ctx, const char *domain)
 	} else {
 		char *name = g_strconcat (domain, ".", NULL);
 		GList *records = g_resolver_lookup_records (verifier->resolver, name, G_RESOLVER_RECORD_TXT, ctx->cancellable, &error);
+
 		/* NOT_FOUND does not distinguish an absent name from a name with
 		 * no TXT records. Only a positive reply proves existence here. */
 		existence = records ? GMIME_DMARC_DOMAIN_EXISTS : GMIME_DMARC_DOMAIN_UNKNOWN;
 		g_list_free_full (records, (GDestroyNotify) g_variant_unref);
 		g_free (name);
 	}
+
 	if (error)
 		existence = GMIME_DMARC_DOMAIN_UNKNOWN;
+
 	consume_error (ctx, error);
+
 	return existence;
 }
 
@@ -633,25 +723,33 @@ evaluate_author (Verification *ctx, const char *domain)
 
 	result->author_domain = g_strdup (domain);
 	result->spf = identifier_copy (ctx->spf);
+
 	if (ctx->dkim)
 		result->dkim = g_ptr_array_ref (ctx->dkim);
+
 	if (!query || cancelled (ctx))
 		return result;
+
 	result->record = g_mime_dmarc_record_copy (query->record);
 	result->organizational_domain = g_strdup (walk->org);
 	result->policy_domain = g_strdup (query->domain);
 	policy = g_mime_dmarc_record_get_policy (query->record);
+
 	if (policy == GMIME_DMARC_POLICY_UNSPECIFIED || (g_mime_dmarc_record_get_errors (query->record) & invalid)) {
 		/* Without a valid reporting destination an invalid policy record
 		 * does not enable DMARC processing, not even with p=none. */
 		result->errors |= GMIME_DMARC_ERRORS_INVALID_POLICY_RECORD;
+
 		if (!g_mime_dmarc_record_get_aggregate_report_uris (query->record)->len)
 			return result;
+
 		policy = GMIME_DMARC_POLICY_NONE;
 	} else if (result->policy_domain_source != GMIME_DMARC_POLICY_DOMAIN_SOURCE_AUTHOR_DOMAIN) {
 		GMimeDmarcPolicy sp = g_mime_dmarc_record_get_subdomain_policy (query->record);
+
 		if (sp != GMIME_DMARC_POLICY_UNSPECIFIED)
 			policy = sp;
+
 		np = g_mime_dmarc_record_get_non_existent_subdomain_policy (query->record);
 	}
 
@@ -661,17 +759,22 @@ evaluate_author (Verification *ctx, const char *domain)
 		verify_dkim (ctx);
 		result->dkim = g_ptr_array_ref (ctx->dkim);
 	}
+
 	for (guint i = 0; i < MIN (ctx->dkim->len, ctx->verifier->max_dkim_signatures) && !cancelled (ctx); i++)
 		pending |= evaluate_identifier (ctx, result, ctx->dkim->pdata[i], TRUE);
+
 	if (!cancelled (ctx))
 		pending |= evaluate_identifier (ctx, result, ctx->spf, FALSE);
+
 	if (np != GMIME_DMARC_POLICY_UNSPECIFIED && np != policy && !cancelled (ctx)) {
 		GMimeDmarcDomainExistence exists = check_existence (ctx, domain);
+
 		if (exists == GMIME_DMARC_DOMAIN_NONEXISTENT)
 			policy = np;
 		else if (exists != GMIME_DMARC_DOMAIN_EXISTS)
 			pending |= GMIME_DMARC_ERRORS_DNS_TEMPORARY_FAILURE;
 	}
+
 	/* Only inconclusive checks which could change the verdict defer a
 	 * failure. A single aligned pass suffices regardless of other errors. */
 	if (result->aligned_dkim || result->spf_aligned) {
@@ -682,10 +785,14 @@ evaluate_author (Verification *ctx, const char *domain)
 	} else {
 		result->status = GMIME_DMARC_STATUS_FAIL;
 	}
+
 	result->requested_policy = policy;
+
 	if (g_mime_dmarc_record_get_testing (query->record))
 		policy = policy == GMIME_DMARC_POLICY_REJECT ? GMIME_DMARC_POLICY_QUARANTINE : GMIME_DMARC_POLICY_NONE;
+
 	result->policy = policy;
+
 	return result;
 }
 
@@ -713,14 +820,18 @@ verify (GMimeDmarcVerifier *verifier, GMimeMessage *message, const GMimeDmarcIde
 	g_return_val_if_fail (GMIME_IS_DMARC_VERIFIER (verifier), NULL);
 	g_return_val_if_fail (GMIME_IS_MESSAGE (message), NULL);
 	g_return_val_if_fail (!n_dkim || dkim, NULL);
+
 	if (g_cancellable_set_error_if_cancelled (cancellable, error))
 		return NULL;
+
 	ctx.verifier = verifier;
 	ctx.message = message;
 	ctx.cancellable = cancellable;
 	ctx.spf = spf;
+
 	domains = g_ptr_array_new_with_free_func (g_free);
 	errors = get_author_domains (&ctx, domains);
+
 	if (errors) {
 		result = g_new0 (GMimeDmarcResult, 1);
 		result->spf = identifier_copy (spf);
@@ -731,30 +842,40 @@ verify (GMimeDmarcVerifier *verifier, GMimeMessage *message, const GMimeDmarcIde
 
 		ctx.queries = g_hash_table_new_full (g_str_hash, g_str_equal, NULL, query_free);
 		ctx.walks = g_hash_table_new_full (g_str_hash, g_str_equal, NULL, walk_free);
+
 		if (supplied) {
 			ctx.dkim = g_ptr_array_new_with_free_func (identifier_free);
+
 			for (guint i = 0; i < n_dkim; i++)
 				g_ptr_array_add (ctx.dkim, identifier_copy (dkim + i));
 		}
+
 		for (guint i = 0; i < domains->len; i++) {
 			GMimeDmarcResult *author = evaluate_author (&ctx, domains->pdata[i]);
+
 			if (authors)
 				g_ptr_array_add (authors, author);
+
 			if (!result || severity (author) > severity (result))
 				result = author;
+
 			if (cancelled (&ctx))
 				break;
 		}
+
 		result->authors = authors;
 		g_clear_pointer (&ctx.dkim, g_ptr_array_unref);
 		g_hash_table_unref (ctx.walks);
 		g_hash_table_unref (ctx.queries);
 	}
+
 	g_ptr_array_unref (domains);
+
 	if (cancelled (&ctx)) {
 		g_propagate_error (error, ctx.cancel_error);
 		g_clear_pointer (&result, g_mime_dmarc_result_free);
 	}
+
 	return result;
 }
 
@@ -806,6 +927,7 @@ GMimeDmarcStatus
 g_mime_dmarc_result_get_status (const GMimeDmarcResult *result)
 {
 	g_return_val_if_fail (result, GMIME_DMARC_STATUS_NONE);
+
 	return result->status;
 }
 
@@ -813,6 +935,7 @@ GMimeDmarcErrors
 g_mime_dmarc_result_get_errors (const GMimeDmarcResult *result)
 {
 	g_return_val_if_fail (result, GMIME_DMARC_ERRORS_NONE);
+
 	return result->errors;
 }
 
@@ -820,6 +943,7 @@ const char *
 g_mime_dmarc_result_get_author_domain (const GMimeDmarcResult *result)
 {
 	g_return_val_if_fail (result, NULL);
+
 	return result->author_domain;
 }
 
@@ -827,6 +951,7 @@ const char *
 g_mime_dmarc_result_get_organizational_domain (const GMimeDmarcResult *result)
 {
 	g_return_val_if_fail (result, NULL);
+
 	return result->organizational_domain;
 }
 
@@ -834,6 +959,7 @@ const char *
 g_mime_dmarc_result_get_policy_domain (const GMimeDmarcResult *result)
 {
 	g_return_val_if_fail (result, NULL);
+
 	return result->policy_domain;
 }
 
@@ -841,6 +967,7 @@ GMimeDmarcPolicyDomainSource
 g_mime_dmarc_result_get_policy_domain_source (const GMimeDmarcResult *result)
 {
 	g_return_val_if_fail (result, GMIME_DMARC_POLICY_DOMAIN_SOURCE_UNSPECIFIED);
+
 	return result->policy_domain_source;
 }
 
@@ -848,6 +975,7 @@ const GMimeDmarcRecord *
 g_mime_dmarc_result_get_record (const GMimeDmarcResult *result)
 {
 	g_return_val_if_fail (result, NULL);
+
 	return result->record;
 }
 
@@ -855,6 +983,7 @@ GMimeDmarcPolicy
 g_mime_dmarc_result_get_requested_policy (const GMimeDmarcResult *result)
 {
 	g_return_val_if_fail (result, GMIME_DMARC_POLICY_UNSPECIFIED);
+
 	return result->requested_policy;
 }
 
@@ -862,6 +991,7 @@ GMimeDmarcPolicy
 g_mime_dmarc_result_get_policy (const GMimeDmarcResult *result)
 {
 	g_return_val_if_fail (result, GMIME_DMARC_POLICY_UNSPECIFIED);
+
 	return result->policy;
 }
 
@@ -869,6 +999,7 @@ gboolean
 g_mime_dmarc_result_get_testing (const GMimeDmarcResult *result)
 {
 	g_return_val_if_fail (result, FALSE);
+
 	return result->record && g_mime_dmarc_record_get_testing (result->record);
 }
 
@@ -876,6 +1007,7 @@ gboolean
 g_mime_dmarc_result_get_dkim_aligned (const GMimeDmarcResult *result)
 {
 	g_return_val_if_fail (result, FALSE);
+
 	return result->aligned_dkim != NULL;
 }
 
@@ -883,6 +1015,7 @@ gboolean
 g_mime_dmarc_result_get_spf_aligned (const GMimeDmarcResult *result)
 {
 	g_return_val_if_fail (result, FALSE);
+
 	return result->spf_aligned;
 }
 
@@ -890,6 +1023,7 @@ const GMimeDmarcIdentifier *
 g_mime_dmarc_result_get_spf_result (const GMimeDmarcResult *result)
 {
 	g_return_val_if_fail (result, NULL);
+
 	return result->spf;
 }
 
@@ -897,6 +1031,7 @@ const GMimeDmarcIdentifier *
 g_mime_dmarc_result_get_aligned_dkim_result (const GMimeDmarcResult *result)
 {
 	g_return_val_if_fail (result, NULL);
+
 	return result->aligned_dkim;
 }
 
@@ -904,6 +1039,7 @@ guint
 g_mime_dmarc_result_get_dkim_result_count (const GMimeDmarcResult *result)
 {
 	g_return_val_if_fail (result, 0);
+
 	return result->dkim ? result->dkim->len : 0;
 }
 
@@ -911,6 +1047,7 @@ const GMimeDmarcIdentifier *
 g_mime_dmarc_result_get_dkim_result (const GMimeDmarcResult *result, guint index)
 {
 	g_return_val_if_fail (result && result->dkim && index < result->dkim->len, NULL);
+
 	return result->dkim->pdata[index];
 }
 
@@ -918,6 +1055,7 @@ guint
 g_mime_dmarc_result_get_author_domain_result_count (const GMimeDmarcResult *result)
 {
 	g_return_val_if_fail (result, 0);
+
 	return result->authors ? result->authors->len : 0;
 }
 
@@ -925,6 +1063,7 @@ const GMimeDmarcResult *
 g_mime_dmarc_result_get_author_domain_result (const GMimeDmarcResult *result, guint index)
 {
 	g_return_val_if_fail (result && result->authors && index < result->authors->len, NULL);
+
 	return result->authors->pdata[index];
 }
 
@@ -944,13 +1083,18 @@ g_mime_dmarc_result_to_authentication_method_result (const GMimeDmarcResult *res
 	GMimeAuthenticationMethodResult *method;
 
 	g_return_val_if_fail (result, NULL);
+
 	method = g_mime_authentication_method_result_new ("dmarc", statuses[result->status]);
+
 	if (result->author_domain)
 		add_property (method, "header", "from", result->author_domain);
+
 	if (result->status == GMIME_DMARC_STATUS_FAIL) {
 		const char *policy = result->policy == GMIME_DMARC_POLICY_REJECT ? "reject" :
 			result->policy == GMIME_DMARC_POLICY_QUARANTINE ? "quarantine" : "none";
+
 		add_property (method, "policy", "dmarc", policy);
 	}
+
 	return method;
 }

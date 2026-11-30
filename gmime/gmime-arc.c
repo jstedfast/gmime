@@ -248,7 +248,7 @@ seal_digest (const ArcChain *chain, guint first, guint last, const char *empty_s
 }
 
 static gboolean
-verify_seal (const ArcChain *chain, guint n, GResolver *resolver, GCancellable *cancellable, GError **error)
+verify_seal (const ArcChain *chain, guint n, GResolver *resolver, GHashTable *cache, GCancellable *cancellable, GError **error)
 {
 	const char *a, *d, *s, *b, *t, *raw = chain->sets[n].raw[ARC_SEAL];
 	GHashTable *tags = _g_mime_dkim_parse_tags (raw, error);
@@ -286,7 +286,7 @@ verify_seal (const ArcChain *chain, guint n, GResolver *resolver, GCancellable *
 
 	seal_digest (chain, 1, n, empty_seal, digest);
 
-	if (!(key = _g_mime_dkim_lookup_key (resolver, d, s, ed25519, cancellable, error)))
+	if (!(key = _g_mime_dkim_lookup_key_full (resolver, cache, d, s, ed25519, FALSE, cancellable, error)))
 		goto done;
 
 	valid = _g_mime_dkim_verify_digest (ed25519, key, digest, signature, &verify_error);
@@ -326,6 +326,7 @@ g_mime_arc_verify (GMimeMessage *message, GResolver *resolver, GCancellable *can
 {
 	GMimeArcChainStatus status = GMIME_ARC_CHAIN_FAIL;
 	ArcChain chain = { 0 };
+	GHashTable *cache = NULL;
 	GPtrArray *fields;
 	guint n;
 
@@ -345,19 +346,25 @@ g_mime_arc_verify (GMimeMessage *message, GResolver *resolver, GCancellable *can
 
 	/* An intermediary can legitimately rewrite a subject or body. Only the last
 	 * Arc-Message-Signature authenticates the message in its current form. */
+	cache = _g_mime_dkim_lookup_cache_new ();
+	resolver = resolver ? g_object_ref (resolver) : g_resolver_get_default ();
 	if (!_g_mime_dkim_verify_header (message, fields, chain.sets[chain.highest].ams_index, TRUE,
-					 resolver, cancellable, error))
+					 resolver, cache, cancellable, error))
 		goto done;
 
 	/* A valid last seal alone does not authenticate any earlier sealer. */
 	for (n = chain.highest; n > 0; n--) {
-		if (!verify_seal (&chain, n, resolver, cancellable, error))
+		if (!verify_seal (&chain, n, resolver, cache, cancellable, error))
 			goto done;
 	}
 
 	status = GMIME_ARC_CHAIN_PASS;
 
 done:
+	if (cache) {
+		g_hash_table_unref (cache);
+		g_object_unref (resolver);
+	}
 	g_ptr_array_unref (fields);
 
 	return status;

@@ -25,7 +25,6 @@ static gboolean
 verify_file (const char *path, GResolver *resolver, GMimeDmarcVerifier *verifier)
 {
 	GMimeAuthenticationMethodResult *method;
-	GMimeHeaderList *headers;
 	GMimeDmarcResult *result;
 	GMimeMessage *message;
 	GError *error = NULL;
@@ -41,35 +40,22 @@ verify_file (const char *path, GResolver *resolver, GMimeDmarcVerifier *verifier
 
 	g_print ("%s:\n", path);
 
-	headers = g_mime_entity_get_header_list (GMIME_ENTITY (message));
+	guint limit = g_mime_dmarc_verifier_get_max_dkim_signatures (verifier);
+	signatures = g_mime_dkim_verify_all (message, limit, resolver, GMIME_DKIM_VERIFY_FLAGS_NONE, NULL, &error);
+	if (!signatures) {
+		g_printerr ("%s: %s\n", path, error->message);
+		g_error_free (error);
+		g_object_unref (message);
+		return FALSE;
+	}
 	ids = g_array_new (FALSE, FALSE, sizeof (GMimeDmarcIdentifier));
-	signatures = g_ptr_array_new_with_free_func (g_object_unref);
 
-	for (int i = 0; i < g_mime_header_list_get_count (headers); i++) {
-		GMimeHeader *header = g_mime_header_list_get_header_at (headers, i);
-		GMimeDkimSignatureValidationResult *signature;
+	for (guint i = 0; i < signatures->len; i++) {
+		GMimeDkimSignatureValidationResult *signature = signatures->pdata[i];
 		GMimeDmarcIdentifier id;
 
-		if (g_mime_header_get_id (header) != GMIME_HEADER_DKIM_SIGNATURE)
-			continue;
-
-		if (ids->len == g_mime_dmarc_verifier_get_max_dkim_signatures (verifier)) {
-			g_print ("  DKIM verification limit reached; remaining signatures skipped\n");
-			break;
-		}
-
-		signature = g_mime_dkim_verify (message, header, resolver, GMIME_DKIM_VERIFY_FLAGS_NONE, NULL, &error);
-		if (!signature) {
-			g_printerr ("%s: %s\n", path, error->message);
-			g_error_free (error);
-			g_array_unref (ids);
-			g_ptr_array_unref (signatures);
-			g_object_unref (message);
-			return FALSE;
-		}
 		g_mime_dmarc_identifier_from_dkim_result (&id, signature);
 		g_array_append_val (ids, id);
-		g_ptr_array_add (signatures, signature);
 		method = g_mime_dkim_signature_validation_result_to_authentication_method_result (signature);
 		formatted = g_mime_authentication_method_result_to_string (method);
 		g_print ("  %s\n", formatted);
@@ -79,6 +65,8 @@ verify_file (const char *path, GResolver *resolver, GMimeDmarcVerifier *verifier
 
 	if (!ids->len)
 		g_print ("  DKIM: NO SIGNATURE\n");
+	else if (ids->len == limit)
+		g_print ("  DKIM verification limit reached\n");
 
 	/* A receiver can also pass its SPF check for the SMTP MAIL FROM domain.
 	 * That transaction is unavailable in a message file; only aligned DKIM
