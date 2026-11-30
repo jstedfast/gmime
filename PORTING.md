@@ -1343,6 +1343,22 @@ check `get_body_coverage()` for `GMIME_DKIM_BODY_COVERAGE_PARTIAL`. An `l=`
 equal to the canonicalized length covers the entire body. An oversized `l=`
 reports `LENGTH_EXCEEDS_BODY` and `PERMERROR`, even if the body hash matches.
 
+### Inspect ARC validation results
+
+`g_mime_arc_verify()` returns a `GMimeArcValidationResult`, not a chain-status
+enum. Use `g_mime_arc_validation_result_get_chain()` for the verdict, including
+`GMIME_ARC_CHAIN_NONE` when no ARC fields were present. Signature, seal, DNS,
+and chain-structure failures are recorded in the result. A `NULL` return
+indicates an operational error such as cancellation.
+
+Unlike DKIM, ARC reports expiration of the newest message signature without
+rejecting it by default. Pass `GMIME_ARC_VERIFY_FLAGS_REJECT_EXPIRED_MESSAGE_SIGNATURES`
+to reject an otherwise valid expired signature. An unusable expiration is
+unknown, not expired. Only the newest message signature authenticates the
+current body; an `l=` exceeding its canonicalized length fails regardless of
+the expiration policy. Seal results are indexed by ARC instance starting at 1.
+They report creation time but have no expiration state.
+
 ### Migrate Autocrypt peer tracking
 
 The existing Autocrypt header and extraction APIs remain available. If your

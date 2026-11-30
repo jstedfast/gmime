@@ -35,6 +35,255 @@
 
 #define MAX_INSTANCE 50
 
+struct _GMimeArcHeaderValidationResult {
+	GObject parent;
+	GMimeHeader *header;
+	GMimeArcChainStatus status;
+	GError *error;
+	gint64 created, expires;
+	gboolean expiry_known, expired;
+};
+
+struct _GMimeArcValidationResult {
+	GObject parent;
+	GMimeArcChainStatus chain;
+	GError *error;
+	GMimeArcHeaderValidationResult *ams;
+	GPtrArray *seals;
+};
+
+G_DEFINE_TYPE (GMimeArcHeaderValidationResult, g_mime_arc_header_validation_result, G_TYPE_OBJECT)
+G_DEFINE_TYPE (GMimeArcValidationResult, g_mime_arc_validation_result, G_TYPE_OBJECT)
+
+static void
+g_mime_arc_header_validation_result_finalize (GObject *object)
+{
+	GMimeArcHeaderValidationResult *result = GMIME_ARC_HEADER_VALIDATION_RESULT (object);
+	g_clear_object (&result->header);
+	g_clear_error (&result->error);
+	G_OBJECT_CLASS (g_mime_arc_header_validation_result_parent_class)->finalize (object);
+}
+
+static void
+g_mime_arc_header_validation_result_class_init (GMimeArcHeaderValidationResultClass *klass)
+{
+	G_OBJECT_CLASS (klass)->finalize = g_mime_arc_header_validation_result_finalize;
+}
+
+static void
+g_mime_arc_header_validation_result_init (GMimeArcHeaderValidationResult *result)
+{
+	result->created = result->expires = -1;
+}
+
+/**
+ * g_mime_arc_header_validation_result_new:
+ * @header: an ARC message signature or seal
+ * @status: externally supplied verdict
+ *
+ * Does not verify the header or parse timestamps.
+ *
+ * Returns: (transfer full): the recorded evidence
+ */
+GMimeArcHeaderValidationResult *
+g_mime_arc_header_validation_result_new (GMimeHeader *header, GMimeArcChainStatus status)
+{
+	GMimeArcHeaderValidationResult *result;
+
+	g_return_val_if_fail (GMIME_IS_HEADER (header), NULL);
+	g_return_val_if_fail (status >= GMIME_ARC_CHAIN_NONE && status <= GMIME_ARC_CHAIN_FAIL, NULL);
+
+	result = g_object_new (GMIME_TYPE_ARC_HEADER_VALIDATION_RESULT, NULL);
+	result->header = g_object_ref (header);
+	result->status = status;
+
+	return result;
+}
+
+/**
+ * g_mime_arc_header_validation_result_get_header:
+ * @result: header validation result
+ *
+ * Returns: (transfer none): the original header
+ */
+GMimeHeader *
+g_mime_arc_header_validation_result_get_header (GMimeArcHeaderValidationResult *result)
+{
+	g_return_val_if_fail (GMIME_IS_ARC_HEADER_VALIDATION_RESULT (result), NULL);
+
+	return result->header;
+}
+
+/**
+ * g_mime_arc_header_validation_result_get_status:
+ * @result: header validation result
+ *
+ * Returns: the verdict for this header, independent of other headers in the chain
+ */
+GMimeArcChainStatus
+g_mime_arc_header_validation_result_get_status (GMimeArcHeaderValidationResult *result)
+{
+	g_return_val_if_fail (GMIME_IS_ARC_HEADER_VALIDATION_RESULT (result), GMIME_ARC_CHAIN_FAIL);
+
+	return result->status;
+}
+
+/**
+ * g_mime_arc_header_validation_result_get_creation_timestamp:
+ * @result: header validation result
+ *
+ * Returns: the claimed creation time in Unix seconds, or -1 if unavailable
+ */
+gint64
+g_mime_arc_header_validation_result_get_creation_timestamp (GMimeArcHeaderValidationResult *result)
+{
+	g_return_val_if_fail (GMIME_IS_ARC_HEADER_VALIDATION_RESULT (result), -1);
+
+	return result->created;
+}
+
+/**
+ * g_mime_arc_header_validation_result_get_expiration_timestamp:
+ * @result: header validation result
+ *
+ * Returns: the newest message signature's expiration in Unix seconds, or -1 for seals or an unavailable expiration
+ */
+gint64
+g_mime_arc_header_validation_result_get_expiration_timestamp (GMimeArcHeaderValidationResult *result)
+{
+	g_return_val_if_fail (GMIME_IS_ARC_HEADER_VALIDATION_RESULT (result), -1);
+
+	return result->expires;
+}
+
+/**
+ * g_mime_arc_header_validation_result_get_expired:
+ * @result: header validation result
+ * @expired: (out) (optional): whether the signature had expired at verification time
+ *
+ * Returns: %TRUE if known. A missing x= on a verified or attempted message
+ * signature means not expired; an unusable x= or a seal has no expiration state.
+ */
+gboolean
+g_mime_arc_header_validation_result_get_expired (GMimeArcHeaderValidationResult *result, gboolean *expired)
+{
+	g_return_val_if_fail (GMIME_IS_ARC_HEADER_VALIDATION_RESULT (result), FALSE);
+
+	if (result->expiry_known && expired)
+		*expired = result->expired;
+
+	return result->expiry_known;
+}
+
+/**
+ * g_mime_arc_header_validation_result_get_error:
+ * @result: header validation result
+ *
+ * Returns: (transfer none) (nullable): the diagnostic for this header
+ */
+const GError *
+g_mime_arc_header_validation_result_get_error (GMimeArcHeaderValidationResult *result)
+{
+	g_return_val_if_fail (GMIME_IS_ARC_HEADER_VALIDATION_RESULT (result), NULL);
+
+	return result->error;
+}
+
+static void
+g_mime_arc_validation_result_finalize (GObject *object)
+{
+	GMimeArcValidationResult *result = GMIME_ARC_VALIDATION_RESULT (object);
+
+	g_clear_object (&result->ams);
+	g_ptr_array_unref (result->seals);
+	g_clear_error (&result->error);
+
+	G_OBJECT_CLASS (g_mime_arc_validation_result_parent_class)->finalize (object);
+}
+
+static void
+g_mime_arc_validation_result_class_init (GMimeArcValidationResultClass *klass)
+{
+	G_OBJECT_CLASS (klass)->finalize = g_mime_arc_validation_result_finalize;
+}
+
+static void
+g_mime_arc_validation_result_init (GMimeArcValidationResult *result)
+{
+	result->seals = g_ptr_array_new_with_free_func (g_object_unref);
+}
+
+/**
+ * g_mime_arc_validation_result_get_chain:
+ * @result: ARC validation result
+ *
+ * Returns: the verdict for the whole chain
+ */
+GMimeArcChainStatus
+g_mime_arc_validation_result_get_chain (GMimeArcValidationResult *result)
+{
+	g_return_val_if_fail (GMIME_IS_ARC_VALIDATION_RESULT (result), GMIME_ARC_CHAIN_FAIL);
+
+	return result->chain;
+}
+
+/**
+ * g_mime_arc_validation_result_get_error:
+ * @result: ARC validation result
+ *
+ * Returns: (transfer none) (nullable): the first structural or verification failure
+ */
+const GError *
+g_mime_arc_validation_result_get_error (GMimeArcValidationResult *result)
+{
+	g_return_val_if_fail (GMIME_IS_ARC_VALIDATION_RESULT (result), NULL);
+
+	return result->error;
+}
+
+/**
+ * g_mime_arc_validation_result_get_message_signature:
+ * @result: ARC validation result
+ *
+ * Returns: (transfer none) (nullable): evidence for the newest message signature, if checked
+ */
+GMimeArcHeaderValidationResult *
+g_mime_arc_validation_result_get_message_signature (GMimeArcValidationResult *result)
+{
+	g_return_val_if_fail (GMIME_IS_ARC_VALIDATION_RESULT (result), NULL);
+
+	return result->ams;
+}
+
+/**
+ * g_mime_arc_validation_result_get_seal_count:
+ * @result: ARC validation result
+ *
+ * Returns: the number of seal results
+ */
+guint
+g_mime_arc_validation_result_get_seal_count (GMimeArcValidationResult *result)
+{
+	g_return_val_if_fail (GMIME_IS_ARC_VALIDATION_RESULT (result), 0);
+
+	return result->seals->len;
+}
+
+/**
+ * g_mime_arc_validation_result_get_seal:
+ * @result: ARC validation result
+ * @instance: one-based ARC instance number
+ *
+ * Returns: (transfer none) (nullable): evidence for this instance's seal, or %NULL if unavailable
+ */
+GMimeArcHeaderValidationResult *
+g_mime_arc_validation_result_get_seal (GMimeArcValidationResult *result, guint instance)
+{
+	g_return_val_if_fail (GMIME_IS_ARC_VALIDATION_RESULT (result), NULL);
+
+	return instance > 0 && instance <= result->seals->len ? result->seals->pdata[instance - 1] : NULL;
+}
+
 typedef enum {
 	ARC_AUTHENTICATION_RESULTS,
 	ARC_MESSAGE_SIGNATURE,
@@ -43,7 +292,9 @@ typedef enum {
 
 typedef struct {
 	const char *raw[3];
-	guint ams_index;
+	guint ams_index, seal_index;
+	gint64 created, expires;
+	gboolean has_x;
 } ArcSet;
 
 typedef struct {
@@ -177,6 +428,8 @@ collect (GPtrArray *fields_raw, ArcChain *chain, gboolean failed, GError **error
 
 		if (field == ARC_MESSAGE_SIGNATURE)
 			set->ams_index = j;
+		else if (field == ARC_SEAL)
+			set->seal_index = j;
 
 		if (!failed && field == ARC_AUTHENTICATION_RESULTS && !valid_aar_payload (tail, error))
 			return FALSE;
@@ -188,6 +441,8 @@ collect (GPtrArray *fields_raw, ArcChain *chain, gboolean failed, GError **error
 			if (!tags)
 				return FALSE;
 
+			_g_mime_dkim_read_timestamps (tags, &set->created, &set->expires);
+			set->has_x = g_hash_table_contains (tags, "x");
 			g_hash_table_unref (tags);
 		}
 	}
@@ -248,7 +503,8 @@ seal_digest (const ArcChain *chain, guint first, guint last, const char *empty_s
 }
 
 static gboolean
-verify_seal (const ArcChain *chain, guint n, GResolver *resolver, GHashTable *cache, GCancellable *cancellable, GError **error)
+verify_seal (const ArcChain *chain, guint n, GResolver *resolver, GHashTable *cache, GCancellable *cancellable,
+	     GMimeArcHeaderValidationResult *result, GError **error)
 {
 	const char *a, *d, *s, *b, *t, *raw = chain->sets[n].raw[ARC_SEAL];
 	GHashTable *tags = _g_mime_dkim_parse_tags (raw, error);
@@ -258,10 +514,12 @@ verify_seal (const ArcChain *chain, guint n, GResolver *resolver, GHashTable *ca
 	gboolean valid = FALSE;
 	gboolean ed25519;
 	guint8 digest[32];
+	gint64 ignored;
 
 	if (!tags)
 		return FALSE;
 
+	_g_mime_dkim_read_timestamps (tags, &result->created, &ignored);
 	a = g_hash_table_lookup (tags, "a");
 	d = g_hash_table_lookup (tags, "d");
 	s = g_hash_table_lookup (tags, "s");
@@ -311,63 +569,111 @@ done:
  * g_mime_arc_verify:
  * @message: Received message, before local changes.
  * @resolver: (nullable): TXT resolver, or %NULL for the default resolver.
+ * @flags: expiration policy for the newest message signature
  * @cancellable: (nullable): Cancellation object.
- * @error: (nullable): Diagnostic on failure, including lookup and cancellation errors.
+ * @error: return location for cancellation or an error serializing message headers
  *
  * Verifies the most recent ARC-Message-Signature and all ARC seals. No DNS requests are
  * needed for a message with no ARC sets. Do not treat PASS as a policy
- * decision. RFC 8617 §5.2.1 includes DNS errors in FAIL, but the diagnostic
- * lets a receiver distinguish a temporary lookup error and defer delivery.
+ * decision. DNS errors and invalid signatures produce a failing result, not
+ * %NULL. Individual seal diagnostics remain available when the AMS fails.
+ * Expiration is advisory unless explicitly rejected after successful verification.
  *
- * Returns: Chain validation status.
+ * Returns: (transfer full) (nullable): the validation result, or %NULL on operational failure
  */
-GMimeArcChainStatus
-g_mime_arc_verify (GMimeMessage *message, GResolver *resolver, GCancellable *cancellable, GError **error)
+GMimeArcValidationResult *
+g_mime_arc_verify (GMimeMessage *message, GResolver *resolver, GMimeArcVerifyFlags flags, GCancellable *cancellable, GError **error)
 {
-	GMimeArcChainStatus status = GMIME_ARC_CHAIN_FAIL;
+	GMimeArcValidationResult *result;
+	GMimeArcHeaderValidationResult *ams;
+	const ArcSet *latest;
 	ArcChain chain = { 0 };
 	GHashTable *cache = NULL;
-	GPtrArray *fields;
+	GPtrArray *objects, *fields;
+	gint64 now = g_get_real_time () / G_USEC_PER_SEC;
 	guint n;
 
-	g_return_val_if_fail (GMIME_IS_MESSAGE (message), GMIME_ARC_CHAIN_FAIL);
+	g_return_val_if_fail (GMIME_IS_MESSAGE (message), NULL);
+	g_return_val_if_fail (!(flags & ~GMIME_ARC_VERIFY_FLAGS_REJECT_EXPIRED_MESSAGE_SIGNATURES), NULL);
 
-	if (g_cancellable_set_error_if_cancelled (cancellable, error) ||
-	    !(fields = _g_mime_dkim_get_headers (message, error)))
-		return status;
+	if (g_cancellable_set_error_if_cancelled (cancellable, error))
+		return NULL;
 
-	if (!collect (fields, &chain, FALSE, error) || !complete_chain (&chain, error))
-		goto done;
+	objects = g_ptr_array_new_with_free_func (g_object_unref);
 
-	if (!chain.highest) {
-		status = GMIME_ARC_CHAIN_NONE;
+	if (!(fields = _g_mime_dkim_get_headers_full (message, objects, error))) {
+		g_ptr_array_unref (objects);
+		return NULL;
+	}
+
+	result = g_object_new (GMIME_TYPE_ARC_VALIDATION_RESULT, NULL);
+
+	if (!collect (fields, &chain, FALSE, &result->error) || !complete_chain (&chain, &result->error)) {
+		result->chain = GMIME_ARC_CHAIN_FAIL;
 		goto done;
 	}
+
+	if (!chain.highest)
+		goto done;
 
 	/* An intermediary can legitimately rewrite a subject or body. Only the last
 	 * Arc-Message-Signature authenticates the message in its current form. */
 	cache = _g_mime_dkim_lookup_cache_new ();
 	resolver = resolver ? g_object_ref (resolver) : g_resolver_get_default ();
-	if (!_g_mime_dkim_verify_header (message, fields, chain.sets[chain.highest].ams_index, TRUE,
-					 resolver, cache, cancellable, error))
-		goto done;
+	latest = &chain.sets[chain.highest];
+	ams = result->ams = g_mime_arc_header_validation_result_new (objects->pdata[latest->ams_index], GMIME_ARC_CHAIN_FAIL);
+	ams->created = latest->created;
+	ams->expires = latest->expires;
+	ams->expiry_known = !latest->has_x || ams->expires >= 0;
+	ams->expired = ams->expires >= 0 && ams->expires < now;
 
-	/* A valid last seal alone does not authenticate any earlier sealer. */
-	for (n = chain.highest; n > 0; n--) {
-		if (!verify_seal (&chain, n, resolver, cache, cancellable, error))
-			goto done;
+	if (_g_mime_dkim_verify_header (message, fields, latest->ams_index, TRUE, resolver, cache, cancellable, &ams->error)) {
+		if (ams->expired && (flags & GMIME_ARC_VERIFY_FLAGS_REJECT_EXPIRED_MESSAGE_SIGNATURES))
+			invalid (&ams->error, "signature expired");
+		else
+			ams->status = GMIME_ARC_CHAIN_PASS;
 	}
 
-	status = GMIME_ARC_CHAIN_PASS;
+	if (ams->error) {
+		if (g_error_matches (ams->error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+			g_propagate_error (error, g_steal_pointer (&ams->error));
+			g_clear_object (&result);
+			goto done;
+		}
+
+		result->error = g_error_copy (ams->error);
+	}
+
+	/* A valid last seal alone does not authenticate any earlier sealer. */
+	for (n = 1; n <= chain.highest; n++)
+		g_ptr_array_add (result->seals, g_mime_arc_header_validation_result_new (objects->pdata[chain.sets[n].seal_index], GMIME_ARC_CHAIN_FAIL));
+
+	for (n = chain.highest; n > 0; n--) {
+		GMimeArcHeaderValidationResult *seal = result->seals->pdata[n - 1];
+
+		if (verify_seal (&chain, n, resolver, cache, cancellable, seal, &seal->error)) {
+			seal->status = GMIME_ARC_CHAIN_PASS;
+		} else if (g_error_matches (seal->error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+			g_propagate_error (error, g_steal_pointer (&seal->error));
+			g_clear_object (&result);
+			goto done;
+		} else if (!result->error) {
+			result->error = g_error_copy (seal->error);
+		}
+	}
+
+	result->chain = result->error ? GMIME_ARC_CHAIN_FAIL : GMIME_ARC_CHAIN_PASS;
 
 done:
 	if (cache) {
 		g_hash_table_unref (cache);
 		g_object_unref (resolver);
 	}
-	g_ptr_array_unref (fields);
 
-	return status;
+	g_ptr_array_unref (fields);
+	g_ptr_array_unref (objects);
+
+	return result;
 }
 
 /* Fold only inside b=; folds there disappear when verifying this seal. */

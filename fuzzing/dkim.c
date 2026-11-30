@@ -191,8 +191,10 @@ verify_message (Zone *zone, const guint8 *data, gsize length, GMimeContentStorag
 				error = NULL;
 			}
 		}
-		GMimeArcChainStatus arc = g_mime_arc_verify (message, G_RESOLVER (zone), NULL, &error);
-		record_result (trace, arc, arc == GMIME_ARC_CHAIN_FAIL, error);
+		GMimeArcValidationResult *arc = g_mime_arc_verify (message, G_RESOLVER (zone), GMIME_ARC_VERIFY_FLAGS_NONE, NULL, &error);
+		int status = arc ? (int) g_mime_arc_validation_result_get_chain (arc) : -1;
+		record_result (trace, status, !arc, error);
+		g_clear_object (&arc);
 		g_object_unref (message);
 	} else {
 		record_result (trace, -1, TRUE, error);

@@ -88,15 +88,17 @@ expect_status (GResolver *resolver, GBytes *message, GMimeArcChainStatus expecte
 {
 	GError *error = NULL;
 	GMimeMessage *parsed = testsuite_parse_message (g_bytes_get_data (message, NULL), g_bytes_get_size (message));
-	GMimeArcChainStatus actual = g_mime_arc_verify (parsed, resolver, NULL, &error);
+	GMimeArcValidationResult *result = g_mime_arc_verify (parsed, resolver, GMIME_ARC_VERIFY_FLAGS_NONE, NULL, &error);
 	g_object_unref (parsed);
 
+	g_assert_no_error (error);
+	g_assert_nonnull (result);
 	if (expected == GMIME_ARC_CHAIN_FAIL)
-		g_assert_nonnull (error);
+		g_assert_nonnull (g_mime_arc_validation_result_get_error (result));
 	else
-		g_assert_no_error (error);
-	g_assert_cmpint (actual, ==, expected);
-	g_clear_error (&error);
+		g_assert_null (g_mime_arc_validation_result_get_error (result));
+	g_assert_cmpint (g_mime_arc_validation_result_get_chain (result), ==, expected);
+	g_object_unref (result);
 }
 
 /* Independent wire vector, signed with Python cryptography Ed25519 over
@@ -187,6 +189,97 @@ mutate (GBytes *message, const char *needle)
 	g_assert_nonnull (found);
 	*found = *found == 'a' ? 'b' : 'a';
 	return g_bytes_new_take (copy, length);
+}
+
+static void
+test_diagnostics (GResolver *resolver)
+{
+	/* Independently signed relaxed AMS and seal octets. The canonicalized
+	 * body is "abc\r\n" (five bytes); even the oversized vector hashes it correctly. */
+	static const char full_hash[] = "VSuraGTHp7aaUC7RhUuSRcDhow8AiqoLKB2mJYX9sCU=";
+	static const struct {
+		const char *tags, *hash, *ams, *seal;
+		gint64 expires;
+		int expired;
+		gboolean oversized;
+	} cases[] = {
+		{ "x=200; ", full_hash, "RVXdf9QZbbiYvyKPXkKEZXi97+54cVEHK7W2Jg+2vP3dNWiJQ6IbA4ZQ+y9bbca2wiWwaZ/cD5J/p+t8Gwl/Cg==",
+		  "ru2gkO3MF7ToU9bGxEV0bd4rXZTjciNC8w9TOXkYwW1tZb+3UVMgJ9yPxO7aOYC/kjlUBvf61VXffwnBE7JBDg==", 200, TRUE, FALSE },
+		{ "x=2 00; ", full_hash, "UUWzwl7PA1wCQIfBe3cpFqLPMI4Ry4ky9hKfQqcVIzpdFjDelKdpZ31s7I83mjfIHYdB4AQw/KEgNGsEEKQrDg==",
+		  "VjCtO/09FfjXWStVw3rCCRFOlAgGzygqECkp/121yH87MykJ0EKvbwUhNoH8ZPgmKQMsQfdZuY+4CAQFz+z6BA==", -1, -1, FALSE },
+		{ "x=100; ", full_hash, "Zv73l8xH7bz3oBAsk3myeStmJQLzE9NwQcJxBivHSB43zfmmSaWkPhPtd+canV0a36tAszhswG9AzbXUHHTTBw==",
+		  "9Ste9uzHoFLvq9aL8o+uLpHllAYSsQ3hkjUdbiyCBkucUMTivJEfJRcKgQ7kvsJaA4E7QHyz++5OZFCdBhxsAg==", -1, -1, FALSE },
+		{ "l=6; ", full_hash, "YIEmDz3iRorFvhR7PXXFD4pWKP7RW1AGcN1ybi4frxuvmoR5EPSsHMcB19ElVZUJDEfASiaTCeragoOzlkwaDA==",
+		  "B3xmsv+CQpZ5el06qCNHF+LZs+bPiZmk/cm/a2V731VNsQ5+GCDYzewfWngwqwLISDRgSvSJq3XJ14IEY0b9Cg==", -1, FALSE, TRUE },
+		{ "l=2; ", "+44g/C5MPySMYMOb1lLzwTRymLuXe4tNWQO4UFViBgM=", "kIh/I67FLaIIsOxPVWY3AdCwVshG7b2DNgCx+R9wvdrhNiJxGCKlBqkTkKVCT3v0sowNlkryyCS1ALUAWnp9Cg==",
+		  "imQ2tcfvjogZUGNCb5Y1eoATJs33sSMebKAlUwjexaLoPuPVLf7MSpdWq29TaDOi2kajt/mhU+kNg4uBbGA5AQ==", -1, FALSE, FALSE }
+	};
+
+	for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
+		char *wire = g_strdup_printf ("ARC-Seal: i=1; a=ed25519-sha256; d=mx.test; s=test; cv=none; t=110; x=1; b=%s\r\n"
+			"ARC-Message-Signature: i=1; a=ed25519-sha256; d=mx.test; s=test; c=relaxed/relaxed; h=from; t=100; %sbh=%s; b=%s\r\n"
+			"ARC-Authentication-Results: i=1; mx.test; none\r\nFrom: a\r\n\r\nabc \t\r\n\r\n",
+			cases[i].seal, cases[i].tags, cases[i].hash, cases[i].ams);
+		GMimeMessage *message = testsuite_parse_message (wire, strlen (wire));
+		GError *error = NULL;
+
+		for (int strict = 0; strict <= 1; strict++) {
+			GMimeArcVerifyFlags flags = strict ? GMIME_ARC_VERIFY_FLAGS_REJECT_EXPIRED_MESSAGE_SIGNATURES : GMIME_ARC_VERIFY_FLAGS_NONE;
+			GMimeArcValidationResult *result = g_mime_arc_verify (message, resolver, flags, NULL, &error);
+			GMimeArcHeaderValidationResult *ams, *as;
+			GMimeArcChainStatus expected = cases[i].oversized || (strict && cases[i].expired == TRUE) ?
+				GMIME_ARC_CHAIN_FAIL : GMIME_ARC_CHAIN_PASS;
+			gboolean expired;
+			g_assert_no_error (error);
+			g_assert_cmpint (g_mime_arc_validation_result_get_chain (result), ==, expected);
+			ams = g_mime_arc_validation_result_get_message_signature (result);
+			g_assert_cmpint (g_mime_arc_header_validation_result_get_status (ams), ==, expected);
+			g_assert_cmpint (g_mime_arc_header_validation_result_get_creation_timestamp (ams), ==, 100);
+			g_assert_cmpint (g_mime_arc_header_validation_result_get_expiration_timestamp (ams), ==, cases[i].expires);
+			g_assert_cmpint (g_mime_arc_header_validation_result_get_expired (ams, &expired), ==, cases[i].expired >= 0);
+			if (cases[i].expired >= 0)
+				g_assert_cmpint (expired, ==, cases[i].expired);
+			if (expected == GMIME_ARC_CHAIN_FAIL)
+				g_assert_nonnull (strstr (g_mime_arc_header_validation_result_get_error (ams)->message,
+							  cases[i].oversized ? "length exceeds" : "signature expired"));
+			g_assert_cmpuint (g_mime_arc_validation_result_get_seal_count (result), ==, 1);
+			as = g_mime_arc_validation_result_get_seal (result, 1);
+			g_assert_cmpint (g_mime_arc_header_validation_result_get_status (as), ==, GMIME_ARC_CHAIN_PASS);
+			g_assert_cmpint (g_mime_arc_header_validation_result_get_creation_timestamp (as), ==, 110);
+			g_assert_cmpint (g_mime_arc_header_validation_result_get_expiration_timestamp (as), ==, -1);
+			g_assert_false (g_mime_arc_header_validation_result_get_expired (as, NULL));
+			g_object_unref (result);
+		}
+
+		if (cases[i].expired == TRUE) {
+			GBytes *first = bytes (wire);
+			GBytes *two = seal (first, GMIME_ARC_CHAIN_PASS, "two", "mx.test; none", &error);
+			GMimeMessage *second;
+			GMimeArcValidationResult *result;
+			g_assert_no_error (error);
+			second = testsuite_parse_message (g_bytes_get_data (two, NULL), g_bytes_get_size (two));
+			result = g_mime_arc_verify (second, resolver, GMIME_ARC_VERIFY_FLAGS_REJECT_EXPIRED_MESSAGE_SIGNATURES, NULL, &error);
+			g_assert_no_error (error);
+			g_assert_cmpint (g_mime_arc_validation_result_get_chain (result), ==, GMIME_ARC_CHAIN_PASS);
+			g_assert_cmpuint (g_mime_arc_validation_result_get_seal_count (result), ==, 2);
+			g_object_unref (result);
+			g_object_unref (second);
+			g_bytes_unref (two);
+			g_bytes_unref (first);
+
+			*strstr (wire, "abc \t") = 'z';
+			g_object_unref (message);
+			message = testsuite_parse_message (wire, strlen (wire));
+			result = g_mime_arc_verify (message, resolver, GMIME_ARC_VERIFY_FLAGS_REJECT_EXPIRED_MESSAGE_SIGNATURES, NULL, &error);
+			g_assert_no_error (error);
+			g_assert_nonnull (strstr (g_mime_arc_validation_result_get_error (result)->message, "body hash mismatch"));
+			g_assert_cmpint (g_mime_arc_header_validation_result_get_status (g_mime_arc_validation_result_get_seal (result, 1)), ==,
+					 GMIME_ARC_CHAIN_PASS);
+			g_object_unref (result);
+		}
+		g_object_unref (message);
+		g_free (wire);
+	}
 }
 
 static void
@@ -389,6 +482,9 @@ main (int argc, char **argv)
 	testsuite_check_passed ();
 	testsuite_check ("Independent AS/AMS vector, transported order, duplicate and malformed instances");
 	test_structure (resolver);
+	testsuite_check_passed ();
+	testsuite_check ("Newest AMS expiry policy, canonicalized body limits and independent seal diagnostics");
+	test_diagnostics (resolver);
 	testsuite_check_passed ();
 	testsuite_check ("Byte-preserving multi-hop seals, modified body, tampering, historical keys and terminal failure");
 	test_chain (resolver);

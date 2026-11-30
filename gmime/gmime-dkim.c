@@ -77,8 +77,8 @@ header_is (const char *raw, const char *name)
 	return strlen (name) == n && !g_ascii_strncasecmp (raw, name, n);
 }
 
-static GPtrArray *
-get_headers (GMimeMessage *message, GPtrArray *objects, GError **error)
+GPtrArray *
+_g_mime_dkim_get_headers_full (GMimeMessage *message, GPtrArray *objects, GError **error)
 {
 	GPtrArray *headers = _g_mime_message_merge_headers (message);
 	GPtrArray *fields = g_ptr_array_new_with_free_func (g_free);
@@ -153,7 +153,7 @@ done:
 GPtrArray *
 _g_mime_dkim_get_headers (GMimeMessage *message, GError **error)
 {
-	return get_headers (message, NULL, error);
+	return _g_mime_dkim_get_headers_full (message, NULL, error);
 }
 
 GMimeHeader *
@@ -910,7 +910,7 @@ g_mime_dkim_verify (GMimeMessage *message, GMimeHeader *header, GResolver *resol
 
 	objects = g_ptr_array_new_with_free_func (g_object_unref);
 
-	if (!(fields = get_headers (message, objects, error))) {
+	if (!(fields = _g_mime_dkim_get_headers_full (message, objects, error))) {
 		g_ptr_array_unref (objects);
 		return NULL;
 	}
@@ -965,7 +965,7 @@ g_mime_dkim_verify_all (GMimeMessage *message, guint max_signatures, GResolver *
 
 	objects = g_ptr_array_new_with_free_func (g_object_unref);
 
-	if (!(fields = get_headers (message, objects, error))) {
+	if (!(fields = _g_mime_dkim_get_headers_full (message, objects, error))) {
 		g_ptr_array_unref (objects);
 		g_ptr_array_unref (results);
 		return NULL;
@@ -1118,14 +1118,29 @@ number (const char *str, gsize max_digits, guint64 *result)
 #define MAX_TIMESTAMP G_GUINT64_CONSTANT (253402300799)
 
 static void
+signature_timestamps (gboolean has_t, guint64 t, gboolean has_x, guint64 x, gint64 *created, gint64 *expires)
+{
+	*created = has_t && t <= MAX_TIMESTAMP ? (gint64) t : -1;
+	*expires = has_x && x <= MAX_TIMESTAMP && (!has_t || x > t) ? (gint64) x : -1;
+}
+
+void
+_g_mime_dkim_read_timestamps (GHashTable *tags, gint64 *created, gint64 *expires)
+{
+	guint64 t = 0, x = 0;
+	gboolean has_t = number (g_hash_table_lookup (tags, "t"), 12, &t);
+	gboolean has_x = number (g_hash_table_lookup (tags, "x"), 12, &x);
+
+	signature_timestamps (has_t, t, has_x, x, created, expires);
+}
+
+static void
 set_timestamps (GMimeDkimSignatureValidationResult *result, gboolean has_t, guint64 t,
 		gboolean has_x, guint64 x, gint64 now)
 {
-	if (has_t && t <= MAX_TIMESTAMP)
-		result->timestamp = t;
+	signature_timestamps (has_t, t, has_x, x, &result->timestamp, &result->expires);
 
-	if (has_x && x <= MAX_TIMESTAMP && (!has_t || x > t)) {
-		result->expires = x;
+	if (result->expires >= 0) {
 		result->expiry_known = TRUE;
 		result->expired = (gint64) x < now;
 	}
@@ -1452,10 +1467,10 @@ verify_tags (GMimeMessage *message, GPtrArray *fields, guint index, gboolean ams
 	if (!ed && g_strcmp0 (a, "rsa-sha256"))
 		return invalid (error, "Missing or unsupported signature algorithm");
 
-	if (!valid_t || !valid_x || (t && x && expires <= timestamp))
+	if (!valid_t || (!ams && (!valid_x || (t && x && expires <= timestamp))))
 		return invalid (error, "Invalid DKIM signature timestamp or expiration");
 
-	if (expired && !(flags & GMIME_DKIM_VERIFY_FLAGS_VERIFY_EXPIRED_SIGNATURES))
+	if (!ams && expired && !(flags & GMIME_DKIM_VERIFY_FLAGS_VERIFY_EXPIRED_SIGNATURES))
 		return invalid (error, "DKIM signature expired");
 
 	if (!valid_l)
@@ -1541,7 +1556,7 @@ verify_tags (GMimeMessage *message, GPtrArray *fields, guint index, gboolean ams
 		if (result)
 			result->cryptographic_validity = GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_VALID;
 
-		if (expired)
+		if (!ams && expired)
 			valid = invalid (error, "DKIM signature expired");
 	}
 

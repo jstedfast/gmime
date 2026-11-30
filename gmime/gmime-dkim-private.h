@@ -24,6 +24,8 @@
 #include "gmime-dkim.h"
 
 G_GNUC_INTERNAL GPtrArray *_g_mime_dkim_get_headers (GMimeMessage *message, GError **error);
+G_GNUC_INTERNAL GPtrArray *_g_mime_dkim_get_headers_full (GMimeMessage *message, GPtrArray *objects, GError **error);
+G_GNUC_INTERNAL void _g_mime_dkim_read_timestamps (GHashTable *tags, gint64 *created, gint64 *expires);
 G_GNUC_INTERNAL GMimeHeader *_g_mime_dkim_create_header (const char *field, GError **error);
 G_GNUC_INTERNAL GHashTable *_g_mime_dkim_parse_tags (const char *raw, GError **error);
 G_GNUC_INTERNAL GBytes *_g_mime_dkim_decode_base64 (const char *text);

@@ -1884,6 +1884,38 @@ GMIME_TYPE_INTERNET_ADDRESS_LIST
 </SECTION>
 
 <SECTION>
+<FILE>gmime-arc</FILE>
+<TITLE>ARC sealing and verification</TITLE>
+GMimeArcChainStatus
+GMimeArcVerifyFlags
+g_mime_arc_seal
+g_mime_arc_verify
+GMimeArcValidationResult
+g_mime_arc_validation_result_get_chain
+g_mime_arc_validation_result_get_error
+g_mime_arc_validation_result_get_message_signature
+g_mime_arc_validation_result_get_seal_count
+g_mime_arc_validation_result_get_seal
+GMimeArcHeaderValidationResult
+g_mime_arc_header_validation_result_new
+g_mime_arc_header_validation_result_get_status
+g_mime_arc_header_validation_result_get_header
+g_mime_arc_header_validation_result_get_error
+g_mime_arc_header_validation_result_get_creation_timestamp
+g_mime_arc_header_validation_result_get_expiration_timestamp
+g_mime_arc_header_validation_result_get_expired
+<SUBSECTION Standard>
+g_mime_arc_validation_result_get_type
+GMIME_TYPE_ARC_VALIDATION_RESULT
+GMIME_ARC_VALIDATION_RESULT
+GMIME_IS_ARC_VALIDATION_RESULT
+g_mime_arc_header_validation_result_get_type
+GMIME_TYPE_ARC_HEADER_VALIDATION_RESULT
+GMIME_ARC_HEADER_VALIDATION_RESULT
+GMIME_IS_ARC_HEADER_VALIDATION_RESULT
+</SECTION>
+
+<SECTION>
 <FILE>gmime-dkim</FILE>
 <TITLE>DKIM signing and verification</TITLE>
 GMimeDkimAlgorithm
