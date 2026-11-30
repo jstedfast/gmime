@@ -39,7 +39,7 @@ foreach target, max_length : {'mime-reader': 1048576, 'mime-parser': 1048576,
   if target in ['tnef-reader', 'tnef-message']
     corpus_args += [meson.project_source_root() / 'tests' / 'data' / 'tnef']
   endif
-  if target in ['compliance-validators', 'html-tokenizer', 'rtf-converters', 'rtf-tokenizer', 'rtf-compressed', 'dkim-arc-verifier']
+  if target in ['compliance-validators', 'html-tokenizer', 'text-converters', 'rtf-converters', 'rtf-tokenizer', 'rtf-compressed', 'dkim-arc-verifier']
     corpus_args += [meson.current_source_dir() / 'seeds' / target]
   endif
   if target in ['mime-reader', 'mime-parser']

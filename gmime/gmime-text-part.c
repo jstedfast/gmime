@@ -158,6 +158,9 @@ g_mime_text_part_new_with_format (GMimeTextFormat format)
 	case GMIME_TEXT_FORMAT_HTML:
 		subtype = "html";
 		break;
+	case GMIME_TEXT_FORMAT_MARKDOWN:
+		subtype = "markdown";
+		break;
 	case GMIME_TEXT_FORMAT_ENRICHED:
 		subtype = "enriched";
 		break;
@@ -209,6 +212,8 @@ g_mime_text_part_get_format (GMimeTextPart *mime_part)
 				return GMIME_TEXT_FORMAT_FLOWED;
 		} else if (g_mime_text_part_is_html (mime_part)) {
 			return GMIME_TEXT_FORMAT_HTML;
+		} else if (g_mime_text_part_is_markdown (mime_part)) {
+			return GMIME_TEXT_FORMAT_MARKDOWN;
 		} else if (g_mime_text_part_is_rich_text (mime_part)) {
 			return GMIME_TEXT_FORMAT_RICH_TEXT;
 		} else if (g_mime_text_part_is_enriched (mime_part)) {
@@ -291,6 +296,23 @@ g_mime_text_part_is_html (GMimeTextPart *mime_part)
 
 
 /**
+ * g_mime_text_part_is_markdown:
+ * @mime_part: a #GMimeTextPart
+ *
+ * Tests whether the Content-Type is text/markdown, ignoring ASCII case.
+ *
+ * Returns: %TRUE for text/markdown, otherwise %FALSE.
+ **/
+gboolean
+g_mime_text_part_is_markdown (GMimeTextPart *mime_part)
+{
+	g_return_val_if_fail (GMIME_IS_TEXT_PART (mime_part), FALSE);
+
+	return g_mime_content_type_is_type (g_mime_entity_get_content_type (GMIME_ENTITY (mime_part)), "text", "markdown");
+}
+
+
+/**
  * g_mime_text_part_is_enriched:
  * @mime_part: a #GMimeTextPart
  *
@@ -307,6 +329,7 @@ g_mime_text_part_is_enriched (GMimeTextPart *mime_part)
 	g_return_val_if_fail (GMIME_IS_TEXT_PART (mime_part), FALSE);
 
 	content_type = g_mime_entity_get_content_type ((GMimeEntity *) mime_part);
+
 	return g_mime_content_type_is_type (content_type, "text", "enriched") ||
 		g_mime_content_type_is_type (content_type, "text", "richtext");
 }
@@ -344,6 +367,8 @@ _g_mime_text_part_is_format (GMimeTextPart *part, GMimeTextFormat format)
 		return g_mime_text_part_is_flowed (part);
 	case GMIME_TEXT_FORMAT_HTML:
 		return g_mime_text_part_is_html (part);
+	case GMIME_TEXT_FORMAT_MARKDOWN:
+		return g_mime_text_part_is_markdown (part);
 	case GMIME_TEXT_FORMAT_ENRICHED:
 		return g_mime_text_part_is_enriched (part);
 	case GMIME_TEXT_FORMAT_RICH_TEXT:

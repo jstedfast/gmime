@@ -15,7 +15,7 @@ gmime_doc = gnome.gtkdoc(
     'gmime-charset-map-private.h', 'gmime-table-private.h', 'gmime-parse-utils.h',
     'gmime-gpgme-private.h', 'gmime-internal.h', 'gmime-common.h', 'gmime-events.h',
     'gmime-parser-reader-private.h', 'gmime-object-private.h',
-    'gmime-text-private.h',
+    'gmime-text-private.h', 'gmime-markdown-private.h',
     'gmime-rtf-compliance-private.h', 'gmime-rtf-tokenizer-private.h', 'gmime-rtf-interpreter-private.h',
     'gmime-tnef-private.h',
     'gmime-tnef-calendar.h',

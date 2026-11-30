@@ -35,8 +35,8 @@ typedef struct {
 typedef struct {
 	GMimeStream parent;
 	const char *data;
-	gsize length, position, chunk;
-	gboolean fail_read, fail_write;
+	gsize length, position, chunk, written;
+	gboolean fail_read, fail_write, fail_flush;
 	guint closes;
 } ProbeStream;
 
@@ -71,6 +71,8 @@ probe_write (GMimeStream *stream, const char *buffer, size_t count)
 		return -1;
 	}
 
+	count = MIN (count, probe->chunk);
+	probe->written += count;
 	return count;
 }
 
@@ -92,7 +94,10 @@ probe_close (GMimeStream *stream)
 static int
 probe_flush (GMimeStream *stream)
 {
-	(void) stream;
+	if (((ProbeStream *) stream)->fail_flush) {
+		errno = EIO;
+		return -1;
+	}
 	return 0;
 }
 
@@ -1013,10 +1018,172 @@ test_preview_part (void)
 }
 
 static void
+test_markdown (void)
+{
+	static const Case cases[] = {
+		{ "<strong>bold</strong> <em>italic</em> <del>gone</del>", "**bold** _italic_ ~~gone~~\n" },
+		{ "<b>bold <i>both</b> italic</i>", "**bold _both_** _italic_\n" },
+		{ "<b>before<p>strong</b> after</p>", "**before**\n\n**strong** after\n" },
+		{ "<p><b>x<p>y</b>", "**x**\n\n**y**\n" },
+		{ "<p><em>one<div>two</div>three</em>", "_one_\n\n_two_\n\n_three_\n" },
+		{ "<h1>Title</h2>plain", "# Title\n\nplain\n" },
+		{ "<b> </b>", "" }, { "a<u>b</u>c", "a*b*c\n" },
+		{ "a<b>!</b>\303\251", "a!\303\251\n" },
+		{ "<i>a</i><em>b</em>", "_ab_\n" },
+		{ "<h3>Head</h3><hr><p>tail</p>", "### Head\n\n---\n\ntail\n" },
+		{ "# [a] **b** &lt;x&gt;", "\\# \\[a\\] \\*\\*b\\*\\* \\<x\\>\n" },
+		{ "<a href='path' title='my title'><b>label</b></a> <a href='#s'>one</a>",
+		  "[**label**](path \"my title\") one\n" },
+		{ "<a href='/relative (path)&amp;x&quot;y'>x</a>", "[x](/relative%20\\(path\\)&x%22y)\n" },
+		{ "<a href='https://example.com'>https://example.com</a>", "<https://example.com>\n" },
+		{ "<a href='path'></a>", "[path](path)\n" },
+		{ "<a href='path'><div>label</div></a>", "[label](path)\n" },
+		{ "<a href='x' title='a&#10;b&quot;c'>ok</a>", "[ok](x \"a&#10;b\\\"c\")\n" },
+		{ "<a href='target'><img src='cid:a' alt='pic'></a> <img src='b'>", "[![pic](cid:a)](target) ![](b)\n" },
+		{ "<code>a``b` c</code>", "```a``b` c```\n" },
+		{ "<blockquote><blockquote><pre>\r\n```\rx\t`</pre></blockquote></blockquote>",
+		  ">> ````\n>> ```\n>> x\t`\n>> ````\n" },
+		{ "<pre><code class='language-c'>\nexample\n</code></pre>", "```c\n\nexample\n```\n" },
+		{ "<pre><!-- note -->\nexample\n</pre>", "```\n\nexample\n```\n" },
+		{ "<ul><li>a<ol start=3><li>x</ol>b<li>c</ul>", "- a\n\n  3. x\n\n  b\n- c\n" },
+		{ "<blockquote><ol><li><pre>x</pre></ol></blockquote>", "> 1. ```\n>    x\n>    ```\n" },
+		{ "<table><caption>Price</caption><tr><td>A|B<td><code>a|b</code><tr><td>c<br>d<td>e</table>",
+		  "Price\n\n|  |  |\n| --- | --- |\n| A\\|B | `a\\|b` |\n| c<br>d | e |\n" },
+		{ "<dl><dt><abbr title='long form'>ABC</abbr><dd><q>words</q></dl>", "ABC (long form)\n\n: \"words\"\n" },
+		{ "<p hidden>bad<p><script>no</script><title>no</title><template>no</template>yes<b", "yes\n" },
+		{ "<svg><text>A &amp; B</text></svg>", "A & B\n" }
+	};
+	GMimeHtmlToMarkdown *markdown = g_mime_html_to_markdown_new ();
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (markdown);
+
+	for (guint i = 0; i < G_N_ELEMENTS (cases); i++)
+		check (converter, cases[i].input, cases[i].expected);
+	check (converter, "<table><tr><td colspan=2>one<table><tr><td>nested</table>two</table>",
+	       "Row 1:\n- Cell 1 (colspan 2):\n\n  one\n\n  |  |\n  | --- |\n  | nested |\n\n  two\n");
+	g_mime_html_to_markdown_set_skip_fragment_links (markdown, FALSE);
+	check (converter, "<a href='#s'>one</a>", "[one](#s)\n");
+	g_mime_html_to_markdown_set_output_link_urls (markdown, FALSE);
+	g_mime_html_to_markdown_set_image_mode (markdown, GMIME_MARKDOWN_IMAGE_ALT);
+	check (converter, "<a href='x'><img src='cid:a' alt='picture'></a>", "picture\n");
+	g_mime_html_to_markdown_set_image_mode (markdown, GMIME_MARKDOWN_IMAGE_OMIT);
+	check (converter, "a<img src='x' alt='ignored'>b", "ab\n");
+	g_mime_html_to_markdown_set_hard_break (markdown, GMIME_MARKDOWN_HARD_BREAK_TWO_SPACES);
+	check (converter, "a<br>b", "a  \nb\n");
+	g_mime_html_to_markdown_set_max_line_length (markdown, 4);
+	check (converter, "\303\251 \303\251\303\251 #x more", "\303\251 \303\251\303\251\n\\#x\nmore\n");
+	g_mime_html_to_markdown_set_max_line_length (markdown, 2);
+	check (converter, "x <code>a b</code> y", "x\n`a b`\ny\n");
+	g_mime_html_to_markdown_set_max_line_length (markdown, 0);
+	check (converter, "\303\251 \303\251\303\251 #x more", "\303\251 \303\251\303\251 \\#x more\n");
+	g_object_unref (markdown);
+}
+
+static void
+test_markdown_limits (void)
+{
+	static const char comment[] = "<p>before</p><!--\0--><p>after</p>";
+	static const char bounded[] = { 'o', 'k' };
+	static const char table[] = "<table><tr><td>x</table>";
+	static const char rendered[] = "|  |\n| --- |\n| x |\n";
+	GMimeHtmlToMarkdown *markdown = g_mime_html_to_markdown_new ();
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (markdown);
+	GError *error = NULL;
+	char *output;
+
+	output = g_mime_text_converter_convert_to_string (converter, comment, sizeof comment - 1, &error);
+	g_assert_no_error (error);
+	g_assert_cmpstr (output, ==, "before\n\nafter\n");
+	g_free (output);
+	output = g_mime_text_converter_convert_to_string (converter, bounded, sizeof bounded, &error);
+	g_assert_no_error (error);
+	g_assert_cmpstr (output, ==, "ok\n");
+	g_free (output);
+	g_assert_null (g_mime_text_converter_convert_to_string (converter, "a\0b", 3, &error));
+	g_assert_error (error, G_CONVERT_ERROR, G_CONVERT_ERROR_EMBEDDED_NUL);
+	g_clear_error (&error);
+	g_assert_null (g_mime_text_converter_convert_to_string (converter, "\xff", 1, &error));
+	g_assert_nonnull (error);
+	g_clear_error (&error);
+	g_mime_html_to_markdown_set_max_output_length (markdown, sizeof rendered - 1);
+	check (converter, table, rendered);
+	g_mime_html_to_markdown_set_max_output_length (markdown, sizeof rendered - 2);
+	g_assert_null (g_mime_text_converter_convert_to_string (converter, table, -1, &error));
+	g_assert_nonnull (error);
+	g_clear_error (&error);
+	g_mime_html_to_markdown_set_max_element_depth (markdown, 2);
+	check (converter, "<b><i>x</i></b>", "**_x_**\n");
+	g_assert_null (g_mime_text_converter_convert_to_string (converter, "<b><i><u>x", -1, &error));
+	g_assert_nonnull (error);
+	g_clear_error (&error);
+	g_mime_html_to_markdown_set_max_input_length (markdown, 2);
+	g_assert_null (g_mime_text_converter_convert_to_string (converter, "\303\251\303\251\303\251", -1, &error));
+	g_assert_nonnull (error);
+	g_clear_error (&error);
+	g_mime_text_converter_set_header (converter, "# head\n");
+	g_mime_text_converter_set_footer (converter, "*end*");
+	g_mime_html_to_markdown_set_max_output_length (markdown, 3);
+	check (converter, "\303\251\303\251", "# head\n\303\251\303\251\n*end*");
+	g_assert_null (g_mime_text_converter_convert_to_string (converter, "**", -1, &error));
+	g_assert_nonnull (error);
+	g_clear_error (&error);
+	check (converter, "*", "# head\n\\*\n*end*");
+	g_object_unref (markdown);
+}
+
+static void
+test_markdown_deep_quotes (void)
+{
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (g_mime_html_to_markdown_new ());
+	GString *source = g_string_new (NULL), *expected = g_string_new (NULL);
+
+	for (guint i = 0; i < 1000; i++) {
+		g_string_append (source, "<div><blockquote>");
+		g_string_append_c (expected, '>');
+	}
+	g_string_append (source, "a");
+	g_string_append (expected, " a\n");
+	for (guint i = 0; i < 1000; i++)
+		g_string_append (source, "</blockquote></div>");
+	check (converter, source->str, expected->str);
+	g_string_free (expected, TRUE);
+	g_string_free (source, TRUE);
+	g_object_unref (converter);
+}
+
+static void
+test_markdown_stream (void)
+{
+	static const char source[] = "skip\xff\xfe" "<\0b\0>\0\xe9\0<\0/\0b\0>\0";
+	static const char expected[] = "out:\xef\xbb\xbf**\xc3\xa9**\n";
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (g_mime_html_to_markdown_new ());
+	GMimeStream *input = g_mime_stream_mem_new_with_buffer (source, sizeof source - 1);
+	GMimeStream *output = g_mime_stream_mem_new ();
+	GByteArray *bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
+	GError *error = NULL;
+
+	g_mime_text_converter_set_detect_encoding_from_byte_order_mark (converter, TRUE);
+	g_mime_text_converter_set_write_bom (converter, TRUE);
+	g_assert_cmpint (g_mime_stream_seek (input, 4, GMIME_STREAM_SEEK_SET), ==, 4);
+	g_assert_cmpint (g_mime_stream_write (output, "out:", 4), ==, 4);
+	g_assert_true (g_mime_text_converter_convert (converter, input, output, &error));
+	g_assert_no_error (error);
+	g_assert_cmpmem (bytes->data, bytes->len, expected, sizeof expected - 1);
+	g_assert_cmpint (g_mime_stream_tell (input), ==, sizeof source - 1);
+	g_object_unref (output);
+	g_object_unref (input);
+	g_object_unref (converter);
+}
+
+static void
 test_io_failures (void)
 {
-	for (guint i = 0; i < 2; i++) {
-		GMimeTextConverter *converter = i ? GMIME_TEXT_CONVERTER (g_mime_html_to_html_new ()) : GMIME_TEXT_CONVERTER (g_mime_html_to_text_new ());
+	GMimeTextConverter *converters[] = {
+		GMIME_TEXT_CONVERTER (g_mime_html_to_text_new ()),
+		GMIME_TEXT_CONVERTER (g_mime_html_to_html_new ()),
+		GMIME_TEXT_CONVERTER (g_mime_html_to_markdown_new ())
+	};
+	for (guint i = 0; i < G_N_ELEMENTS (converters); i++) {
+		GMimeTextConverter *converter = converters[i];
 		ProbeStream *input = g_object_new (probe_stream_get_type (), NULL);
 		ProbeStream *output = g_object_new (probe_stream_get_type (), NULL);
 		GError *error = NULL;
@@ -1034,9 +1201,17 @@ test_io_failures (void)
 			g_mime_text_converter_convert (converter, GMIME_STREAM (input), GMIME_STREAM (output), &error));
 		g_assert_nonnull (error);
 		g_clear_error (&error);
+		input->position = 0;
+		output->fail_write = FALSE;
+		output->fail_flush = TRUE;
+		g_assert_false (g_mime_text_converter_convert (converter, GMIME_STREAM (input), GMIME_STREAM (output), &error));
+		g_assert_error (error, GMIME_ERROR, EIO);
+		g_clear_error (&error);
+		g_assert_cmpuint (output->written, ==, GMIME_IS_HTML_TO_MARKDOWN (converter) ? 5 :
+				  GMIME_IS_HTML_TO_HTML (converter) ? input->length : 4);
 		g_assert_cmpuint (input->closes, ==, 0);
 		g_assert_cmpuint (output->closes, ==, 0);
-		check (converter, "ok", "ok");
+		check (converter, "ok", GMIME_IS_HTML_TO_MARKDOWN (converter) ? "ok\n" : "ok");
 		g_object_unref (input);
 		g_object_unref (output);
 		g_object_unref (converter);
@@ -1056,6 +1231,10 @@ main (int argc, char **argv)
 	g_test_init (&argc, &argv, NULL);
 	g_mime_init ();
 	g_test_add_func ("/html-converters/text", test_html_to_text);
+	g_test_add_func ("/html-converters/markdown", test_markdown);
+	g_test_add_func ("/html-converters/markdown-limits", test_markdown_limits);
+	g_test_add_func ("/html-converters/markdown-stream", test_markdown_stream);
+	g_test_add_func ("/html-converters/markdown-deep-quotes", test_markdown_deep_quotes);
 	g_test_add_func ("/html-converters/bogus-comment-round-trip", test_bogus_comment_round_trip);
 	g_test_add_func ("/html-converters/cdata-round-trip", test_cdata_round_trip);
 	g_test_add_func ("/html-converters/limits", test_limits);

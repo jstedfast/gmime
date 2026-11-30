@@ -38,6 +38,7 @@ G_BEGIN_DECLS
  * @GMIME_TEXT_FORMAT_ENRICHED: Enriched text.
  * @GMIME_TEXT_FORMAT_COMPRESSED_RICH_TEXT: Compressed rich text.
  * @GMIME_TEXT_FORMAT_RICH_TEXT: Rich text (RTF).
+ * @GMIME_TEXT_FORMAT_MARKDOWN: Markdown (text/markdown).
  *
  * Text formats.
  **/
@@ -48,7 +49,8 @@ typedef enum {
 	GMIME_TEXT_FORMAT_HTML,
 	GMIME_TEXT_FORMAT_ENRICHED,
 	GMIME_TEXT_FORMAT_COMPRESSED_RICH_TEXT,
-	GMIME_TEXT_FORMAT_RICH_TEXT
+	GMIME_TEXT_FORMAT_RICH_TEXT,
+	GMIME_TEXT_FORMAT_MARKDOWN
 } GMimeTextFormat;
 
 /**
@@ -89,6 +91,7 @@ GMimeTextFormat g_mime_text_part_get_format (GMimeTextPart *mime_part);
 gboolean g_mime_text_part_is_plain (GMimeTextPart *mime_part);
 gboolean g_mime_text_part_is_flowed (GMimeTextPart *mime_part);
 gboolean g_mime_text_part_is_html (GMimeTextPart *mime_part);
+gboolean g_mime_text_part_is_markdown (GMimeTextPart *mime_part);
 gboolean g_mime_text_part_is_enriched (GMimeTextPart *mime_part);
 gboolean g_mime_text_part_is_rich_text (GMimeTextPart *mime_part);
 

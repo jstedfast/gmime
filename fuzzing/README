@@ -38,7 +38,9 @@ html-tokenizer compares token traces and whole versus chunked HTML conversion
 with formatting recovery both on and off. With recovery off it also checks
 that converting normalized HTML again leaves it unchanged. text-converters
 checks plain, flowed and HTML conversions, including generated links and
-quote callbacks. filters compares whole and chunked filtering, byte-level
+quote callbacks. It also compares Markdown output or conversion errors across
+chunk sizes using the original HTML bytes, including embedded NULs.
+filters compares whole and chunked filtering, byte-level
 reference transformations, encoding selection and OpenPGP detection.
 compliance-validators exercises transfer validation through the MIME reader.
 

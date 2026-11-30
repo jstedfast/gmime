@@ -38,6 +38,7 @@
 <!ENTITY gmime-html-tag-context SYSTEM "xml/gmime-html-tag-context.xml">
 <!ENTITY gmime-html-to-html SYSTEM "xml/gmime-html-to-html.xml">
 <!ENTITY gmime-html-to-text SYSTEM "xml/gmime-html-to-text.xml">
+<!ENTITY gmime-html-to-markdown SYSTEM "xml/gmime-html-to-markdown.xml">
 <!ENTITY gmime-text-to-html SYSTEM "xml/gmime-text-to-html.xml">
 <!ENTITY gmime-flowed-to-html SYSTEM "xml/gmime-flowed-to-html.xml">
 <!ENTITY gmime-enriched-to-html SYSTEM "xml/gmime-enriched-to-html.xml">
@@ -238,6 +239,7 @@ string utilities, file utilities, a main loop abstraction, and so on.
     &gmime-html-tag-context;
     &gmime-html-to-html;
     &gmime-html-to-text;
+    &gmime-html-to-markdown;
     &gmime-text-to-html;
     &gmime-flowed-to-html;
     &gmime-enriched-to-html;

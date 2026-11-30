@@ -1033,6 +1033,91 @@ attachment placeholders. Plain text uses the RTF rendition of encapsulated
 HTML; when HTML extraction is enabled, treat the resulting HTML as untrusted.
 For a TNEF compressed-RTF property, decompress it before conversion.
 
+### HTML to Markdown for replies and editors
+
+Use `GMimeHtmlToText` when you want ordinary plain text. Use
+`GMimeHtmlToMarkdown` when the plain-text editor should show formatting such
+as `**bold**`, links, lists and code. Neither converter selects the MIME body
+or applies the user's charset overrides. `GMIME_TEXT_FORMAT_MARKDOWN` matches
+`text/markdown`; `g_mime_text_part_new_with_format()` constructs that type.
+Requesting a Markdown body does not convert an HTML body to Markdown.
+
+```c
+/* html is decoded UTF-8; length is its byte count, not a character count. */
+static char *
+reply_markdown (const char *html, gssize length, GError **error)
+{
+	GMimeHtmlToMarkdown *markdown = g_mime_html_to_markdown_new ();
+	char *reply;
+
+	g_mime_html_to_markdown_set_max_line_length (markdown, 0);
+	reply = g_mime_text_converter_convert_to_string (GMIME_TEXT_CONVERTER (markdown),
+							 html, length, error);
+	g_object_unref (markdown);
+	return reply; /* caller frees with g_free(); NULL on error */
+}
+```
+
+An explicit byte count accepts nonterminated input: a NUL in an HTML comment
+does not end the document. Use `-1` only for NUL-terminated input. Stream
+conversion follows the charset, BOM, ownership and error rules above.
+
+The output targets [CommonMark 0.31.2](https://spec.commonmark.org/0.31.2/)
+with [GFM tables and strikethrough](https://github.github.com/gfm/). The
+defaults are:
+
+* Soft-wrap prose at 78 Unicode scalar values, including indentation and
+  syntax; set `max_line_length` to 0 to disable reflow. This is not RFC 3676
+  wrapping. Headings, code, table rows and indivisible inline constructs can
+  exceed the target. In prose, an explicit HTML break uses backslash plus LF;
+  select `GMIME_MARKDOWN_HARD_BREAK_TWO_SPACES` for two spaces plus LF instead.
+  GMime emits `<br>` inside a heading to keep it on one Markdown line. It
+  also uses `<br>` for a terminal break or a two-space break on an otherwise
+  empty line, where the selected syntax would not render as a hard break.
+* Include inline destinations and Markdown images. Suppress fragment-only
+  destinations but keep their labels. `output_link_urls`, `skip_fragment_links`
+  and `image_mode` control these choices independently. Images may instead
+  contribute only their alternative text or be omitted.
+* Limit the HTML to 4096 open elements and 16 Mi Unicode scalar values of
+  input (including markup), and the rendered body to 64 Mi Unicode scalar
+  values (including generated syntax). List and table layouts have an additional
+  combined nesting limit of 128; ordinary containers and block quotes follow
+  the configured element-depth limit. Exceeding a limit is an error, not
+  successful truncation. An empty body produces no LF; a nonempty body ends
+  with one LF, without a trailing blank paragraph. The inherited header
+  and footer are caller-supplied Markdown, copied verbatim outside these
+  limits; include any separators they need.
+
+The converter also bounds the metadata it retains for small tokens and
+reopened formatting spans. If that budget or the tokenizer's malformed
+formatting recovery budget is exhausted, conversion reports an error rather
+than quoting the remaining HTML as if it were the message.
+
+Simple tables keep their caption as a preceding paragraph, use an empty header
+row if necessary, and use generated `<br>` for breaks inside cells. Nested
+tables, spans and complex cell contents use labeled rows and cells rather
+than raw input HTML. This also preserves inline code containing a literal
+backslash immediately before a pipe, which GFM table parsers handle
+inconsistently. Reversed lists or numbers outside Markdown's native
+range use bullets with visible number labels. Underlining becomes emphasis,
+`q` uses double quotes, and an abbreviation title appears in parentheses.
+Where Markdown cannot emphasize punctuation between words, GMime preserves
+the visible punctuation and letters rather than emitting stray delimiters.
+Adjacent code spans get a separating space so their backticks do not merge.
+Unsupported styling does not require CSS layout or raw HTML passthrough.
+Relative, `cid:` and other destinations remain data. Markdown escaping does
+not make a URI safe: GMime neither filters schemes nor resolves or fetches
+resources. Apply your own scheme policy before rendering or opening links.
+
+GMime preserves Unicode, escapes literal Markdown punctuation and table pipes,
+and chooses code delimiters longer than any backtick run in the content.
+
+Balsa inserts the result as text, not rendered Markdown. Its fixed-to-flowed
+reply path strips trailing spaces, hence the backslash default. No-wrap mode
+can avoid one round of reflow, but Balsa's own wrapping/editing/sending may
+still change code, lists or tables. Review that path separately and keep MIME
+charset decoding and user-selected fallbacks under application control.
+
 ### TNEF attachments
 
 The MIME parser recognizes `application/ms-tnef` and `application/vnd.ms-tnef`

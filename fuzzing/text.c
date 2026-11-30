@@ -9,18 +9,26 @@
 #include <string.h>
 
 static GByteArray *
-convert (GMimeTextConverter *converter, const guint8 *data, gsize length, gsize chunk)
+try_convert (GMimeTextConverter *converter, const guint8 *data, gsize length, gsize chunk, GError **error)
 {
 	GMimeStream *input = fuzz_stream_new (data, length, chunk);
 	GMimeStream *output = g_mime_stream_mem_new ();
-	GError *error = NULL;
-	gboolean ok = g_mime_text_converter_convert (converter, input, output, &error);
-	GByteArray *result = g_byte_array_ref (g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output)));
+	GByteArray *result = NULL;
 
-	g_assert_no_error (error);
-	g_assert_true (ok);
+	if (g_mime_text_converter_convert (converter, input, output, error))
+		result = g_byte_array_ref (g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output)));
 	g_object_unref (input);
 	g_object_unref (output);
+	return result;
+}
+
+static GByteArray *
+convert (GMimeTextConverter *converter, const guint8 *data, gsize length, gsize chunk)
+{
+	GError *error = NULL;
+	GByteArray *result = try_convert (converter, data, length, chunk, &error);
+	g_assert_no_error (error);
+	g_assert_nonnull (result);
 	return result;
 }
 
@@ -159,6 +167,42 @@ check_flowed (GByteArray *flowed, const guint8 *text, gsize length)
 	g_object_unref (decoder);
 }
 
+static void
+check_markdown (const guint8 *data, gsize length, guint selector)
+{
+	GMimeHtmlToMarkdown *markdown = g_mime_html_to_markdown_new ();
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (markdown);
+	GByteArray *whole, *split;
+	GError *e1 = NULL, *e2 = NULL;
+
+	/* Keep NULs: HTML token context determines their interpretation. */
+	g_assert_true (g_mime_text_converter_set_input_charset (converter, "iso-8859-1", &e1));
+	g_mime_html_to_markdown_set_max_line_length (markdown, selector % 100);
+	g_mime_html_to_markdown_set_output_link_urls (markdown, selector & 1);
+	g_mime_html_to_markdown_set_skip_fragment_links (markdown, selector & 2);
+	g_mime_html_to_markdown_set_image_mode (markdown, (selector >> 2) % 3);
+	g_mime_html_to_markdown_set_hard_break (markdown, (selector >> 4) & 1);
+	g_mime_html_to_markdown_set_max_element_depth (markdown, 1 + selector % 128);
+	g_mime_html_to_markdown_set_max_output_length (markdown, 1024 * 1024);
+	whole = try_convert (converter, data, length, 4096, &e1);
+	split = try_convert (converter, data, length, 1 + selector % 31, &e2);
+	if (e1) {
+		g_assert_null (whole);
+		g_assert_null (split);
+		g_assert_error (e2, e1->domain, e1->code);
+	} else {
+		g_assert_no_error (e2);
+		g_assert_nonnull (whole);
+		g_assert_nonnull (split);
+		fuzz_equal (whole->data, whole->len, split->data, split->len, "HTML to Markdown");
+		g_byte_array_unref (whole);
+		g_byte_array_unref (split);
+	}
+	g_clear_error (&e1);
+	g_clear_error (&e2);
+	g_object_unref (markdown);
+}
+
 void
 fuzz_text_converters (const guint8 *data, gsize length)
 {
@@ -189,6 +233,7 @@ fuzz_text_converters (const guint8 *data, gsize length)
 		g_byte_array_unref (output);
 	}
 	g_free (text);
+	check_markdown (data, length, selector);
 }
 
 static gboolean

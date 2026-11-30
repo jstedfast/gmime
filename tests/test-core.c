@@ -3861,7 +3861,7 @@ test_charset_bom_detection (void)
 static void
 test_text_part_formats (void)
 {
-	enum { PLAIN = 1, FLOWED = 2, HTML = 4, ENRICHED = 8, RTF = 16 };
+	enum { PLAIN = 1, FLOWED = 2, HTML = 4, ENRICHED = 8, RTF = 16, MARKDOWN = 32 };
 	static const struct {
 		const char *type, *subtype, *parameter;
 		GMimeTextFormat format;
@@ -3889,7 +3889,9 @@ test_text_part_formats (void)
 		{ "text", "RichText", NULL, GMIME_TEXT_FORMAT_ENRICHED, ENRICHED },
 		{ "text", "rtf", NULL, GMIME_TEXT_FORMAT_RICH_TEXT, RTF },
 		{ "APPLICATION", "RTF", "flowed", GMIME_TEXT_FORMAT_RICH_TEXT, RTF },
-		{ "text", "markdown", "flowed", GMIME_TEXT_FORMAT_PLAIN, 0 },
+		{ "TeXt", "MarkDown", "flowed", GMIME_TEXT_FORMAT_MARKDOWN, MARKDOWN },
+		{ "application", "markdown", NULL, GMIME_TEXT_FORMAT_PLAIN, 0 },
+		{ "text", "x-markdown", NULL, GMIME_TEXT_FORMAT_PLAIN, 0 },
 		{ "application", "plain", "flowed", GMIME_TEXT_FORMAT_PLAIN, 0 },
 		{ "application", "html", NULL, GMIME_TEXT_FORMAT_PLAIN, 0 },
 		{ "application", "enriched", NULL, GMIME_TEXT_FORMAT_PLAIN, 0 },
@@ -3902,7 +3904,7 @@ test_text_part_formats (void)
 		0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006,
 		0x2007, 0x2008, 0x2009, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000
 	};
-	static const char *subtypes[] = { "plain", "plain", "html", "enriched", "rtf", "rtf" };
+	static const char *subtypes[] = { "plain", "plain", "html", "enriched", "rtf", "rtf", "markdown" };
 	GMimeTextPart *part;
 	GMimeContentType *content_type;
 	GMimeHeaderList *headers;
@@ -3928,6 +3930,7 @@ test_text_part_formats (void)
 		flags = (g_mime_text_part_is_plain (part) ? PLAIN : 0) |
 			(g_mime_text_part_is_flowed (part) ? FLOWED : 0) |
 			(g_mime_text_part_is_html (part) ? HTML : 0) |
+			(g_mime_text_part_is_markdown (part) ? MARKDOWN : 0) |
 			(g_mime_text_part_is_enriched (part) ? ENRICHED : 0) |
 			(g_mime_text_part_is_rich_text (part) ? RTF : 0);
 		check (g_mime_text_part_get_format (part) == cases[i].format && flags == cases[i].flags,
@@ -3958,7 +3961,7 @@ test_text_part_formats (void)
 	       "text-format constructor rejects negative enum values");
 	g_test_assert_expected_messages ();
 	g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*should not be reached*");
-	check (g_mime_text_part_new_with_format ((GMimeTextFormat) 6) == NULL,
+	check (g_mime_text_part_new_with_format (GMIME_TEXT_FORMAT_MARKDOWN + 1) == NULL,
 	       "text-format constructor rejects unknown enum values");
 	g_test_assert_expected_messages ();
 
@@ -4016,7 +4019,7 @@ test_message_text_bodies (void)
 {
 	static const GMimeTextFormat formats[] = {
 		GMIME_TEXT_FORMAT_PLAIN, GMIME_TEXT_FORMAT_FLOWED, GMIME_TEXT_FORMAT_HTML,
-		GMIME_TEXT_FORMAT_ENRICHED, GMIME_TEXT_FORMAT_RICH_TEXT
+		GMIME_TEXT_FORMAT_ENRICHED, GMIME_TEXT_FORMAT_RICH_TEXT, GMIME_TEXT_FORMAT_MARKDOWN
 	};
 	static const char wire[] = "Content-Type: multipart/alternative; boundary=x\r\n\r\n"
 		"--x\r\nContent-Type: text/plain; charset=latin1\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\ncaf=E9\r\n"
@@ -4046,7 +4049,7 @@ test_message_text_bodies (void)
 		g_mime_text_part_set_text (part, " From \r\n> quoted \r\ncontinued\r");
 		if (formats[i] == GMIME_TEXT_FORMAT_FLOWED)
 			g_mime_entity_set_content_type_parameter (GMIME_ENTITY (part), "delsp", "yes");
-		for (format = -1; format <= 6; format++) {
+		for (format = -1; format <= GMIME_TEXT_FORMAT_MARKDOWN + 1; format++) {
 			gboolean matches = format == formats[i] ||
 				(format == GMIME_TEXT_FORMAT_PLAIN && formats[i] == GMIME_TEXT_FORMAT_FLOWED);
 

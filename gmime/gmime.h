@@ -60,6 +60,7 @@
 #include <gmime/gmime-html-tag-context.h>
 #include <gmime/gmime-html-to-html.h>
 #include <gmime/gmime-html-to-text.h>
+#include <gmime/gmime-html-to-markdown.h>
 #include <gmime/gmime-text-to-html.h>
 #include <gmime/gmime-flowed-to-html.h>
 #include <gmime/gmime-enriched-to-html.h>
