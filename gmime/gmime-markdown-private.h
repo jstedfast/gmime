@@ -54,7 +54,7 @@ markdown_node_is_named (const MarkdownNode *node, const char *name)
 
 G_GNUC_INTERNAL const char *markdown_node_get_attribute (MarkdownNode *node, const char *name);
 G_GNUC_INTERNAL gboolean markdown_tag_is_block (const char *name);
-G_GNUC_INTERNAL gboolean markdown_inline_render_node (MarkdownState *state, MarkdownNode *node, GString *out);
+G_GNUC_INTERNAL gboolean markdown_inline_renderer_render_node (MarkdownState *state, MarkdownNode *node, GString *out);
 G_GNUC_INTERNAL gboolean markdown_blocks_render_document (MarkdownState *state, MarkdownNode *root, GMimeStream *output);
 
 #endif

@@ -51,7 +51,7 @@ typedef struct {
 } MarkdownInlineRenderer;
 
 static gboolean
-markdown_inline_check_capacity (MarkdownInlineRenderer *renderer, gsize n)
+markdown_inline_renderer_check_capacity (MarkdownInlineRenderer *renderer, gsize n)
 {
 	if (renderer->failed)
 		return FALSE;
@@ -67,23 +67,23 @@ markdown_inline_check_capacity (MarkdownInlineRenderer *renderer, gsize n)
 }
 
 static void
-markdown_inline_append (MarkdownInlineRenderer *renderer, const char *text, gsize n)
+markdown_inline_renderer_append (MarkdownInlineRenderer *renderer, const char *text, gsize n)
 {
-	if (markdown_inline_check_capacity (renderer, n))
+	if (markdown_inline_renderer_check_capacity (renderer, n))
 		g_string_append_len (renderer->out, text, n);
 }
 
 static void
-markdown_inline_append_byte (MarkdownInlineRenderer *renderer, char c)
+markdown_inline_renderer_append_byte (MarkdownInlineRenderer *renderer, char c)
 {
-	if (markdown_inline_check_capacity (renderer, 1))
+	if (markdown_inline_renderer_check_capacity (renderer, 1))
 		g_string_append_c (renderer->out, c);
 }
 
 static void
-markdown_inline_append_literal (MarkdownInlineRenderer *renderer, const char *text)
+markdown_inline_renderer_append_literal (MarkdownInlineRenderer *renderer, const char *text)
 {
-	markdown_inline_append (renderer, text, strlen (text));
+	markdown_inline_renderer_append (renderer, text, strlen (text));
 }
 
 static gboolean
@@ -93,10 +93,10 @@ markdown_char_is_html_space (char c)
 }
 
 static void
-markdown_inline_append_space (MarkdownInlineRenderer *renderer)
+markdown_inline_renderer_append_space (MarkdownInlineRenderer *renderer)
 {
 	if (!renderer->out->len || !strchr (" \n\001", renderer->out->str[renderer->out->len - 1]))
-		markdown_inline_append_byte (renderer, ' ');
+		markdown_inline_renderer_append_byte (renderer, ' ');
 }
 
 static gboolean
@@ -147,12 +147,12 @@ markdown_text_starts_with_entity (const char *text)
 }
 
 static void
-markdown_inline_append_entity (MarkdownInlineRenderer *renderer, gunichar c)
+markdown_inline_renderer_append_entity (MarkdownInlineRenderer *renderer, gunichar c)
 {
 	char buf[12];
 	int n = g_snprintf (buf, sizeof (buf), "&#%u;", (unsigned int) c);
 
-	markdown_inline_append (renderer, buf, n);
+	markdown_inline_renderer_append (renderer, buf, n);
 }
 
 static gunichar markdown_text_last_char (const char *start, const char *end);
@@ -185,31 +185,33 @@ markdown_text_ends_in_delimiter (GString *text)
 }
 
 static void
-markdown_inline_append_text (MarkdownInlineRenderer *renderer, const char *text)
+markdown_inline_renderer_append_text (MarkdownInlineRenderer *renderer, const char *text)
 {
 	while (*text && !renderer->failed) {
 		guchar c = *text;
 
 		if (markdown_char_is_html_space (c)) {
-			markdown_inline_append_space (renderer);
+			markdown_inline_renderer_append_space (renderer);
+
 			do {
 				text++;
 			} while (markdown_char_is_html_space (*text));
 		} else if (c < 32 || c == 127) {
-			markdown_inline_append_entity (renderer, c);
+			markdown_inline_renderer_append_entity (renderer, c);
 			text++;
 		} else {
 			gsize n = g_utf8_next_char (text) - text;
 
 			if (markdown_text_ends_in_delimiter (renderer->out) && !markdown_char_is_whitespace (g_utf8_get_char (text)) && !markdown_char_is_punctuation (g_utf8_get_char (text))) {
-				markdown_inline_append_entity (renderer, g_utf8_get_char (text));
+				markdown_inline_renderer_append_entity (renderer, g_utf8_get_char (text));
 			} else {
 				if (strchr ("\\`*_[]<>|~", c) ||
 				    (c == ';' && markdown_text_ends_in_entity_body (renderer->out)) ||
 				    (strchr ("#-+=", c) && markdown_text_is_word_start (renderer->out, renderer->out->len)) ||
 				    ((c == '.' || c == ')') && markdown_text_ends_in_ordered_marker (renderer->out)))
-					markdown_inline_append_byte (renderer, '\\');
-				markdown_inline_append (renderer, text, n);
+					markdown_inline_renderer_append_byte (renderer, '\\');
+
+				markdown_inline_renderer_append (renderer, text, n);
 			}
 
 			text += n;
@@ -286,7 +288,7 @@ markdown_text_ends_in_marker (GString *text, const char *mark)
 }
 
 static void
-markdown_inline_format_line (MarkdownInlineRenderer *renderer, guint kind, const char *inptr, const char *end, gunichar next, gboolean plain)
+markdown_inline_renderer_format_line (MarkdownInlineRenderer *renderer, guint kind, const char *inptr, const char *end, gunichar next, gboolean plain)
 {
 	const char *mark = kind == EMPH ? "_" : kind == STRONG ? "**" : "~~";
 	const char *tail = end;
@@ -298,9 +300,9 @@ markdown_inline_format_line (MarkdownInlineRenderer *renderer, guint kind, const
 		const char *nextc = g_utf8_next_char (inptr);
 
 		if (*inptr == ' ')
-			markdown_inline_append_space (renderer);
+			markdown_inline_renderer_append_space (renderer);
 		else
-			markdown_inline_append (renderer, inptr, nextc - inptr);
+			markdown_inline_renderer_append (renderer, inptr, nextc - inptr);
 
 		inptr = nextc;
 	}
@@ -324,7 +326,7 @@ markdown_inline_format_line (MarkdownInlineRenderer *renderer, guint kind, const
 			while (nextc < tail && (markdown_char_is_punctuation (g_utf8_get_char (nextc)) || markdown_char_is_whitespace (g_utf8_get_char (nextc))))
 				nextc = g_utf8_next_char (nextc);
 
-			markdown_inline_append (renderer, inptr, nextc - inptr);
+			markdown_inline_renderer_append (renderer, inptr, nextc - inptr);
 			inptr = nextc;
 			last = markdown_text_last_char (renderer->out->str, renderer->out->str + renderer->out->len);
 		}
@@ -335,7 +337,7 @@ markdown_inline_format_line (MarkdownInlineRenderer *renderer, guint kind, const
 		}
 
 		if (inptr == tail) {
-			markdown_inline_append (renderer, inptr, end - inptr);
+			markdown_inline_renderer_append (renderer, inptr, end - inptr);
 			return;
 		}
 	}
@@ -348,7 +350,7 @@ markdown_inline_format_line (MarkdownInlineRenderer *renderer, guint kind, const
 		gsize pos = g_utf8_prev_char (renderer->out->str + renderer->out->len) - renderer->out->str;
 
 		g_string_truncate (renderer->out, pos);
-		markdown_inline_append_entity (renderer, last);
+		markdown_inline_renderer_append_entity (renderer, last);
 		last = ';';
 	}
 
@@ -371,22 +373,22 @@ markdown_inline_format_line (MarkdownInlineRenderer *renderer, guint kind, const
 	if (*mark && last == (gunichar) *mark && markdown_text_ends_in_marker (renderer->out, mark)) {
 		g_string_truncate (renderer->out, renderer->out->len - strlen (mark));
 	} else {
-		markdown_inline_append_literal (renderer, mark);
+		markdown_inline_renderer_append_literal (renderer, mark);
 	}
 
-	markdown_inline_append (renderer, inptr, tail - inptr);
-	markdown_inline_append_literal (renderer, mark);
-	markdown_inline_append (renderer, tail, end - tail);
+	markdown_inline_renderer_append (renderer, inptr, tail - inptr);
+	markdown_inline_renderer_append_literal (renderer, mark);
+	markdown_inline_renderer_append (renderer, tail, end - tail);
 }
 
 static gboolean
-markdown_inline_has_usable_href (MarkdownInlineRenderer *renderer, const char *href)
+markdown_inline_renderer_has_usable_href (MarkdownInlineRenderer *renderer, const char *href)
 {
 	return renderer->state->links && href && *href && (!renderer->state->skip_fragments || href[0] != '#');
 }
 
 static void
-markdown_inline_append_destination (MarkdownInlineRenderer *renderer, const char *inptr)
+markdown_inline_renderer_append_destination (MarkdownInlineRenderer *renderer, const char *inptr)
 {
 	static const char hex[] = "0123456789ABCDEF";
 
@@ -396,47 +398,47 @@ markdown_inline_append_destination (MarkdownInlineRenderer *renderer, const char
 		if (c <= 32 || c == 127 || strchr ("<>\"\\|", c)) {
 			char esc[] = { '%', hex[c >> 4], hex[c & 15] };
 
-			markdown_inline_append (renderer, esc, sizeof (esc));
+			markdown_inline_renderer_append (renderer, esc, sizeof (esc));
 		} else if (c == '&' && markdown_text_starts_with_entity (inptr)) {
-			markdown_inline_append_literal (renderer, "&amp;");
+			markdown_inline_renderer_append_literal (renderer, "&amp;");
 		} else {
 			if (c == '(' || c == ')')
-				markdown_inline_append_byte (renderer, '\\');
+				markdown_inline_renderer_append_byte (renderer, '\\');
 
-			markdown_inline_append_byte (renderer, c);
+			markdown_inline_renderer_append_byte (renderer, c);
 		}
 	}
 }
 
 static void
-markdown_inline_end_link (MarkdownInlineRenderer *renderer, const char *url, const char *title)
+markdown_inline_renderer_end_link (MarkdownInlineRenderer *renderer, const char *url, const char *title)
 {
-	markdown_inline_append_literal (renderer, "](");
-	markdown_inline_append_destination (renderer, url);
+	markdown_inline_renderer_append_literal (renderer, "](");
+	markdown_inline_renderer_append_destination (renderer, url);
 
 	if (title && *title) {
-		markdown_inline_append_literal (renderer, "\001\"");
+		markdown_inline_renderer_append_literal (renderer, "\001\"");
 
 		for (; *title && !renderer->failed; title++) {
 			guchar c = *title;
 
 			if (c == ' ') {
-				markdown_inline_append_byte (renderer, ATOMIC_SPACE);
+				markdown_inline_renderer_append_byte (renderer, ATOMIC_SPACE);
 			} else if (c < 32 || c == 127) {
-				markdown_inline_append_entity (renderer, c);
+				markdown_inline_renderer_append_entity (renderer, c);
 			} else if (c == '&' && markdown_text_starts_with_entity (title)) {
-				markdown_inline_append_literal (renderer, "&amp;");
+				markdown_inline_renderer_append_literal (renderer, "&amp;");
 			} else {
 				if (strchr ("\\\"<>", c))
-					markdown_inline_append_byte (renderer, '\\');
-				markdown_inline_append_byte (renderer, c);
+					markdown_inline_renderer_append_byte (renderer, '\\');
+				markdown_inline_renderer_append_byte (renderer, c);
 			}
 		}
 
-		markdown_inline_append_byte (renderer, '"');
+		markdown_inline_renderer_append_byte (renderer, '"');
 	}
 
-	markdown_inline_append_byte (renderer, ')');
+	markdown_inline_renderer_append_byte (renderer, ')');
 }
 
 static gboolean
@@ -490,23 +492,23 @@ markdown_text_is_email_address (const char *text)
 }
 
 static void
-markdown_inline_append_atom (MarkdownInlineRenderer *renderer, const char *atom, const char *end)
+markdown_inline_renderer_append_atom (MarkdownInlineRenderer *renderer, const char *atom, const char *end)
 {
 	const char *inptr;
 
 	for (inptr = atom; inptr < end && !renderer->failed; inptr++) {
 		if (*inptr == ' ' || *inptr == '\n') {
-			markdown_inline_append (renderer, atom, inptr - atom);
-			markdown_inline_append_byte (renderer, ATOMIC_SPACE);
+			markdown_inline_renderer_append (renderer, atom, inptr - atom);
+			markdown_inline_renderer_append_byte (renderer, ATOMIC_SPACE);
 			atom = inptr + 1;
 		}
 	}
 
-	markdown_inline_append (renderer, atom, end - atom);
+	markdown_inline_renderer_append (renderer, atom, end - atom);
 }
 
 static void
-markdown_inline_render_image (MarkdownInlineRenderer *renderer, MarkdownNode *n)
+markdown_inline_renderer_render_image (MarkdownInlineRenderer *renderer, MarkdownNode *n)
 {
 	const char *src = markdown_node_get_attribute (n, "src");
 	const char *alt = markdown_node_get_attribute (n, "alt");
@@ -517,26 +519,26 @@ markdown_inline_render_image (MarkdownInlineRenderer *renderer, MarkdownNode *n)
 
 	if (renderer->state->images == GMIME_MARKDOWN_IMAGE_ALT || !src || !*src) {
 		if (alt)
-			markdown_inline_append_text (renderer, alt);
+			markdown_inline_renderer_append_text (renderer, alt);
 		return;
 	}
 
-	markdown_inline_append_literal (renderer, "![");
+	markdown_inline_renderer_append_literal (renderer, "![");
 	pos = renderer->out->len;
 
 	if (alt)
-		markdown_inline_append_text (renderer, alt);
+		markdown_inline_renderer_append_text (renderer, alt);
 
 	for (; pos < renderer->out->len; pos++) {
 		if (renderer->out->str[pos] == ' ')
 			renderer->out->str[pos] = ATOMIC_SPACE;
 	}
 
-	markdown_inline_end_link (renderer, src, markdown_node_get_attribute (n, "title"));
+	markdown_inline_renderer_end_link (renderer, src, markdown_node_get_attribute (n, "title"));
 }
 
 static void
-markdown_inline_render_code (MarkdownInlineRenderer *renderer, MarkdownNode *root)
+markdown_inline_renderer_render_code (MarkdownInlineRenderer *renderer, MarkdownNode *root)
 {
 	gboolean nonspace = FALSE, cr = FALSE, pad;
 	GString *parent = renderer->out, *buf;
@@ -565,11 +567,11 @@ markdown_inline_render_code (MarkdownInlineRenderer *renderer, MarkdownNode *roo
 			cr = c == '\r';
 
 			if (c == '\r' || c == '\n' || c == ' ')
-				markdown_inline_append_byte (renderer, ATOMIC_SPACE);
+				markdown_inline_renderer_append_byte (renderer, ATOMIC_SPACE);
 			else if (c == ATOMIC_SPACE)
-				markdown_inline_append_literal (renderer, "\\x01");
+				markdown_inline_renderer_append_literal (renderer, "\\x01");
 			else
-				markdown_inline_append_byte (renderer, c);
+				markdown_inline_renderer_append_byte (renderer, c);
 
 			if (c == '`') {
 				run++;
@@ -588,59 +590,59 @@ markdown_inline_render_code (MarkdownInlineRenderer *renderer, MarkdownNode *roo
 		/* Adjacent code spans have no delimiter boundary in CommonMark:
 		 * their touching backtick runs would become one literal run. */
 		if (renderer->out->len && renderer->out->str[renderer->out->len - 1] == '`')
-			markdown_inline_append_space (renderer);
+			markdown_inline_renderer_append_space (renderer);
 
 		pad = buf->str[0] == '`' || buf->str[buf->len - 1] == '`' ||
 			(nonspace && buf->str[0] == ATOMIC_SPACE && buf->str[buf->len - 1] == ATOMIC_SPACE);
 
 		for (i = 0; i <= longest && !renderer->failed; i++)
-			markdown_inline_append_byte (renderer, '`');
+			markdown_inline_renderer_append_byte (renderer, '`');
 
 		if (pad)
-			markdown_inline_append_byte (renderer, ATOMIC_SPACE);
+			markdown_inline_renderer_append_byte (renderer, ATOMIC_SPACE);
 
-		markdown_inline_append (renderer, buf->str, buf->len);
+		markdown_inline_renderer_append (renderer, buf->str, buf->len);
 
 		if (pad)
-			markdown_inline_append_byte (renderer, ATOMIC_SPACE);
+			markdown_inline_renderer_append_byte (renderer, ATOMIC_SPACE);
 
 		for (i = 0; i <= longest && !renderer->failed; i++)
-			markdown_inline_append_byte (renderer, '`');
+			markdown_inline_renderer_append_byte (renderer, '`');
 	}
 
 	g_string_free (buf, TRUE);
 }
 
 static gboolean
-markdown_inline_enter_node (MarkdownInlineRenderer *renderer, MarkdownNode *n)
+markdown_inline_renderer_enter_node (MarkdownInlineRenderer *renderer, MarkdownNode *n)
 {
 	guint kind;
 
 	if (!n->name) {
-		markdown_inline_append_text (renderer, n->text);
+		markdown_inline_renderer_append_text (renderer, n->text);
 		return FALSE;
 	}
 
 	if (markdown_node_is_named (n, "br")) {
 		if (renderer->active & LINK)
-			markdown_inline_append_space (renderer);
+			markdown_inline_renderer_append_space (renderer);
 		else
-			markdown_inline_append_byte (renderer, '\n');
+			markdown_inline_renderer_append_byte (renderer, '\n');
 		return FALSE;
 	}
 
 	if (markdown_node_is_code (n)) {
-		markdown_inline_render_code (renderer, n);
+		markdown_inline_renderer_render_code (renderer, n);
 		return FALSE;
 	}
 
 	if (markdown_node_is_named (n, "img")) {
-		markdown_inline_render_image (renderer, n);
+		markdown_inline_renderer_render_image (renderer, n);
 		return FALSE;
 	}
 
 	if (markdown_node_is_named (n, "q")) {
-		markdown_inline_append_byte (renderer, '"');
+		markdown_inline_renderer_append_byte (renderer, '"');
 		return TRUE;
 	}
 
@@ -649,7 +651,7 @@ markdown_inline_enter_node (MarkdownInlineRenderer *renderer, MarkdownNode *n)
 	if (markdown_node_is_named (n, "a") && !(renderer->active & LINK)) {
 		const char *href = markdown_node_get_attribute (n, "href"), *title = markdown_node_get_attribute (n, "title");
 
-		if (markdown_inline_has_usable_href (renderer, href)) {
+		if (markdown_inline_renderer_has_usable_href (renderer, href)) {
 			const char *label = !n->first ? href :
 				n->first == n->last && !n->first->name ? n->first->text : NULL;
 
@@ -657,9 +659,9 @@ markdown_inline_enter_node (MarkdownInlineRenderer *renderer, MarkdownNode *n)
 			    (!strcmp (label, href) ||
 			     (!g_ascii_strncasecmp (href, "mailto:", 7) && !strcmp (label, href + 7) &&
 			      markdown_text_is_email_address (label)))) {
-				markdown_inline_append_byte (renderer, '<');
-				markdown_inline_append_literal (renderer, label);
-				markdown_inline_append_byte (renderer, '>');
+				markdown_inline_renderer_append_byte (renderer, '<');
+				markdown_inline_renderer_append_literal (renderer, label);
+				markdown_inline_renderer_append_byte (renderer, '>');
 				return FALSE;
 			}
 
@@ -682,7 +684,7 @@ markdown_inline_enter_node (MarkdownInlineRenderer *renderer, MarkdownNode *n)
 }
 
 static void
-markdown_inline_leave_node (MarkdownInlineRenderer *renderer, MarkdownNode *n)
+markdown_inline_renderer_leave_node (MarkdownInlineRenderer *renderer, MarkdownNode *n)
 {
 	if (renderer->depth && renderer->stack[renderer->depth - 1].node == n) {
 		MarkdownCapture *capture = &renderer->stack[--renderer->depth];
@@ -696,7 +698,7 @@ markdown_inline_leave_node (MarkdownInlineRenderer *renderer, MarkdownNode *n)
 			gboolean trailing = end > p && end[-1] == ' ';
 
 			if (*p == ' ') {
-				markdown_inline_append_space (renderer);
+				markdown_inline_renderer_append_space (renderer);
 				p++;
 			}
 
@@ -707,62 +709,62 @@ markdown_inline_leave_node (MarkdownInlineRenderer *renderer, MarkdownNode *n)
 			 * not turn the link into an image. */
 			if (renderer->out->len && renderer->out->str[renderer->out->len - 1] == '!') {
 				g_string_truncate (renderer->out, renderer->out->len - 1);
-				markdown_inline_append_literal (renderer, "\\!");
+				markdown_inline_renderer_append_literal (renderer, "\\!");
 			}
 
-			markdown_inline_append_byte (renderer, '[');
+			markdown_inline_renderer_append_byte (renderer, '[');
 
 			if (p == end) {
 				gsize pos = renderer->out->len;
 
-				markdown_inline_append_text (renderer, url);
+				markdown_inline_renderer_append_text (renderer, url);
 
 				for (; pos < renderer->out->len; pos++) {
 					if (renderer->out->str[pos] == ' ')
 						renderer->out->str[pos] = ATOMIC_SPACE;
 				}
 			} else {
-				markdown_inline_append_atom (renderer, p, end);
+				markdown_inline_renderer_append_atom (renderer, p, end);
 			}
 
-			markdown_inline_end_link (renderer, url, markdown_node_get_attribute (n, "title"));
+			markdown_inline_renderer_end_link (renderer, url, markdown_node_get_attribute (n, "title"));
 
 			if (trailing)
-				markdown_inline_append_space (renderer);
+				markdown_inline_renderer_append_space (renderer);
 		} else {
 			while (p < end && !renderer->failed) {
 				const char *lf = memchr (p, '\n', end - p);
 				gunichar next = !lf && n->next && n->next->text && *n->next->text ?
 					g_utf8_get_char (n->next->text) : '\n';
 
-				markdown_inline_format_line (renderer, capture->kind, p, lf ? lf : end, next,
+				markdown_inline_renderer_format_line (renderer, capture->kind, p, lf ? lf : end, next,
 					     n->first && n->first == n->last && !n->first->name);
 
 				if (!lf)
 					break;
 
-				markdown_inline_append_byte (renderer, '\n');
+				markdown_inline_renderer_append_byte (renderer, '\n');
 				p = lf + 1;
 			}
 		}
 
 		g_string_free (buf, TRUE);
 	} else if (markdown_node_is_named (n, "q")) {
-		markdown_inline_append_byte (renderer, '"');
+		markdown_inline_renderer_append_byte (renderer, '"');
 	} else if (markdown_node_is_named (n, "abbr")) {
 		const char *title = markdown_node_get_attribute (n, "title");
 
 		if (title && *title) {
-			markdown_inline_append_space (renderer);
-			markdown_inline_append_byte (renderer, '(');
-			markdown_inline_append_text (renderer, title);
-			markdown_inline_append_byte (renderer, ')');
+			markdown_inline_renderer_append_space (renderer);
+			markdown_inline_renderer_append_byte (renderer, '(');
+			markdown_inline_renderer_append_text (renderer, title);
+			markdown_inline_renderer_append_byte (renderer, ')');
 		}
 	}
 }
 
 gboolean
-markdown_inline_render_node (MarkdownState *state, MarkdownNode *node, GString *out)
+markdown_inline_renderer_render_node (MarkdownState *state, MarkdownNode *node, GString *out)
 {
 	MarkdownInlineRenderer renderer = { 0 };
 	MarkdownNode *n = node;
@@ -775,13 +777,13 @@ markdown_inline_render_node (MarkdownState *state, MarkdownNode *node, GString *
 	renderer.cap = state->output_limit <= (G_MAXSSIZE - 16) / 4 ? state->output_limit * 4 + 16 : G_MAXSSIZE;
 
 	while (n && !renderer.failed) {
-		if (markdown_inline_enter_node (&renderer, n) && n->first) {
+		if (markdown_inline_renderer_enter_node (&renderer, n) && n->first) {
 			n = n->first;
 			continue;
 		}
 
 		for (;;) {
-			markdown_inline_leave_node (&renderer, n);
+			markdown_inline_renderer_leave_node (&renderer, n);
 
 			if (n == node || renderer.failed) {
 				n = NULL;

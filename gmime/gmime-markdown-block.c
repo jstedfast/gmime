@@ -242,7 +242,7 @@ static gboolean
 markdown_blocks_append_inlines (MarkdownBlocks *blocks, GString *text, MarkdownNode *first, MarkdownNode *stop)
 {
 	for (MarkdownNode *node = first; node != stop; node = node->next) {
-		if (!markdown_inline_render_node (blocks->state, node, text) || !markdown_blocks_check_size (blocks, text->len))
+		if (!markdown_inline_renderer_render_node (blocks->state, node, text) || !markdown_blocks_check_size (blocks, text->len))
 			return FALSE;
 	}
 
