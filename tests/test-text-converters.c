@@ -172,6 +172,8 @@ test_conversion (void)
 		      { "From here\n leading\n> a\n> > b\n", " From here\n  leading\n> a\n>> b\n",
 			"From here\n leading\n> a\n>> b\n" },
 		      { "ends with spaces   ", "ends with spaces\n", "ends with spaces\n" },
+		      { "-- \n> > -- \n>> Alice\n", "-- \n>> -- \n>> Alice\n", "-- \n>> -- \n>> Alice\n" },
+		      { "--  \n", "--\n", "--\n" },
 		      { " \n>\n>>   \n", "\n> \n>> \n", "\n> \n>> \n" },
 		      { "caf\xc3\xa9 \xf0\x9f\x98\x80\n", "caf\xc3\xa9 \xf0\x9f\x98\x80\n",
 			"caf\xc3\xa9 \xf0\x9f\x98\x80\n" } };
@@ -223,8 +225,11 @@ test_unflow (void)
 	check_conversion (base, "> one \n>> two\n", "> one \n>> two\n");
 	check_conversion (base, " one\n From here\n >not quoted\n", "one\nFrom here\n>not quoted\n");
 	check_conversion (base, "last ", "last ");
+	check_conversion (base, "body \n -- \nAlice\n", "body \n-- \nAlice\n");
 
 	g_mime_flowed_to_text_set_delete_space (converter, TRUE);
+	check_conversion (base, ">> body \n>>-- \n>> Alice\n", ">> body\n>> -- \n>> Alice\n");
+	check_conversion (base, "--  \nAlice", "-- Alice\n");
 	check_conversion (base, "one \r\ntwo", "onetwo\n");
 	check_conversion (base, "one  \ntwo", "one two\n");
 	check_conversion (base, "> one \n>> two\n", "> one\n>> two\n");
@@ -242,7 +247,8 @@ static void
 test_wrapping (void)
 {
 	static const guint depths[] = { 0, 2, 38, 70, 75, 76, 77, 90, 200, 996, 997, 2000, 5000 };
-	GMimeTextConverter *flow = GMIME_TEXT_CONVERTER (g_mime_text_to_flowed_new ());
+	GMimeTextToFlowed *encoder = g_mime_text_to_flowed_new ();
+	GMimeTextConverter *flow = (GMimeTextConverter *) encoder;
 	GMimeFlowedToText *unflow = g_mime_flowed_to_text_new ();
 	GString *input = g_string_new (NULL);
 	GString *expected = g_string_new (NULL);
@@ -259,6 +265,12 @@ test_wrapping (void)
 	g_string_append (expected, "  \n >not quoted\n");
 	check_conversion (flow, input->str, expected->str);
 	check_conversion (GMIME_TEXT_CONVERTER (unflow), expected->str, input->str);
+
+	g_mime_text_to_flowed_set_max_line_length (encoder, 40);
+	check_conversion (flow, "> 1234567890 1234567890 1234567890 123456\n",
+			  "> 1234567890 1234567890 1234567890  \n> 123456\n");
+	g_mime_text_to_flowed_set_max_line_length (encoder, 998);
+	check_conversion (flow, input->str, input->str);
 
 	g_string_truncate (input, 0);
 	g_string_truncate (expected, 0);

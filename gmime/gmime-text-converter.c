@@ -69,6 +69,7 @@ struct _GMimeTextToText {
 
 struct _GMimeTextToFlowed {
 	GMimeTextConverter parent_object;
+	guint max_line_length;
 };
 
 struct _GMimeFlowedToText {
@@ -746,7 +747,8 @@ append_quote (GString *text, gsize depth)
 }
 
 static const char *
-get_flowed_line (GString *flowed, const char *line, const char *end, gsize *remaining, gsize quote_depth)
+get_flowed_line (GString *flowed, const char *line, const char *end, gsize *remaining, gsize quote_depth,
+		 guint max_line_length)
 {
 	static const GMimeReaderByteSet spaces = { { [0] = 1 << 2 }, FALSE };
 	gsize prefix_length, soft_line_length, hard_line_length, length;
@@ -766,7 +768,7 @@ get_flowed_line (GString *flowed, const char *line, const char *end, gsize *rema
 	 * MaxLineLength (or even MaxHardLineLength) characters. Always leave at least as much room for text as the
 	 * quote markers take up, otherwise every line would contain a single word and the size of the output would
 	 * grow with the quote depth multiplied by the number of words. */
-	soft_line_length = MAX ((gsize) 78, prefix_length * 2);
+	soft_line_length = MAX ((gsize) max_line_length, prefix_length * 2);
 	hard_line_length = MAX ((gsize) 998, prefix_length * 2);
 
 	if (*remaining <= soft_line_length - length) {
@@ -780,7 +782,7 @@ get_flowed_line (GString *flowed, const char *line, const char *end, gsize *rema
 		const char *word_end = line + bytes;
 		gsize soft_break = word_end == end ? 0 : 2; /* 2 = space + soft-break space */
 		gsize word_length = g_utf8_strlen (line, bytes);
-		gsize max_line_length;
+		gsize space_limit;
 
 		if (length + word_length + soft_break <= soft_line_length) {
 			/* The entire word will fit on the remainder of the line. */
@@ -810,9 +812,9 @@ get_flowed_line (GString *flowed, const char *line, const char *end, gsize *rema
 		line = word_end;
 		length += word_length;
 		*remaining -= word_length;
-		max_line_length = length < soft_line_length ? soft_line_length : hard_line_length;
+		space_limit = length < soft_line_length ? soft_line_length : hard_line_length;
 
-		while (length + 1 < max_line_length && line < end && *line == ' ') {
+		while (length + 1 < space_limit && line < end && *line == ' ') {
 			g_string_append_c (flowed, *line++);
 			(*remaining)--;
 			length++;
@@ -829,6 +831,7 @@ static gboolean
 text_to_flowed_convert (GMimeTextConverter *converter, GMimeStream *input, GMimeStream *output, GError **error)
 {
 	GMimeTextConverterPrivate *priv = g_mime_text_converter_get_instance_private (converter);
+	guint max_line_length = ((GMimeTextToFlowed *) converter)->max_line_length;
 	GMimeTextReader reader = { .stream = input };
 	GString *line = g_string_new (NULL);
 	GString *flowed = g_string_sized_new (80);
@@ -850,20 +853,19 @@ text_to_flowed_convert (GMimeTextConverter *converter, GMimeStream *input, GMime
 			break;
 		}
 
-		/* Trim spaces before user-inserted hard line breaks. */
 		end = line->str + line->len;
-		while (end > line->str && end[-1] == ' ')
-			end--;
-
 		text = text_unquote (line->str, end, &depth, TRUE);
+
+		/* The trailing space of an RFC 3676 signature separator is significant. */
+		if (!_g_mime_text_is_signature_separator (text, end - text)) {
+			while (end > text && end[-1] == ' ')
+				end--;
+		}
+
 		remaining = g_utf8_strlen (text, end - text);
 
-		/* Ensure all lines (fixed and flowed) are 78 characters or fewer in
-		 * length, counting any trailing space as well as a space added as
-		 * stuffing, but not counting the newline, unless a word by itself
-		 * exceeds 78 characters. */
 		do {
-			text = get_flowed_line (flowed, text, end, &remaining, depth);
+			text = get_flowed_line (flowed, text, end, &remaining, depth, max_line_length);
 			g_string_append_c (flowed, '\n');
 
 			if (!_g_mime_text_write (output, flowed->str, flowed->len, error))
@@ -891,6 +893,7 @@ g_mime_text_to_flowed_class_init (GMimeTextToFlowedClass *klass)
 static void
 g_mime_text_to_flowed_init (GMimeTextToFlowed *converter)
 {
+	converter->max_line_length = 78;
 }
 
 /**
@@ -905,6 +908,39 @@ GMimeTextToFlowed *
 g_mime_text_to_flowed_new (void)
 {
 	return g_object_new (GMIME_TYPE_TEXT_TO_FLOWED, NULL);
+}
+
+/**
+ * g_mime_text_to_flowed_get_max_line_length:
+ * @converter: a #GMimeTextToFlowed
+ *
+ * Returns: the soft wrap width in Unicode characters. The default is 78.
+ **/
+guint
+g_mime_text_to_flowed_get_max_line_length (GMimeTextToFlowed *converter)
+{
+	g_return_val_if_fail (GMIME_IS_TEXT_TO_FLOWED (converter), 0);
+
+	return converter->max_line_length;
+}
+
+/**
+ * g_mime_text_to_flowed_set_max_line_length:
+ * @converter: a #GMimeTextToFlowed
+ * @max_line_length: soft wrap width, from 40 to 998 inclusive
+ *
+ * Counts Unicode scalar values, including quote markers, space stuffing and
+ * the soft-break space, but not the newline. Long words can exceed this target.
+ * For deeply quoted text the effective target is at least twice the prefix
+ * length. This is not a transport limit in octets.
+ **/
+void
+g_mime_text_to_flowed_set_max_line_length (GMimeTextToFlowed *converter, guint max_line_length)
+{
+	g_return_if_fail (GMIME_IS_TEXT_TO_FLOWED (converter));
+	g_return_if_fail (max_line_length >= 40 && max_line_length <= 998);
+
+	converter->max_line_length = max_line_length;
 }
 
 static gboolean
@@ -923,6 +959,7 @@ flowed_to_text_convert (GMimeTextConverter *converter, GMimeStream *input, GMime
 
 	for (;;) {
 		const char *text, *end;
+		gboolean separator;
 		gsize depth;
 
 		if (!_g_mime_text_reader_read_line (&reader, line, &eof, error))
@@ -938,10 +975,11 @@ flowed_to_text_convert (GMimeTextConverter *converter, GMimeStream *input, GMime
 		if (depth == 0 && text < end && *text == ' ')
 			text++;
 
-		if (have_para && depth != para_quote_depth) {
-			/* Note: according to rfc3676, when a folded line has a different quote
-			 * depth than the previous line, then quote-depth rules win and we need
-			 * to treat this as a new paragraph. */
+		separator = _g_mime_text_is_signature_separator (text, end - text);
+
+		if (have_para && (depth != para_quote_depth || separator)) {
+			/* RFC 3676: a change in quote depth starts a new paragraph even if the
+			 * previous line was flowed. A signature separator also stands on its own. */
 			g_string_append_c (para, '\n');
 
 			if (!_g_mime_text_write (output, para->str, para->len, error))
@@ -965,8 +1003,8 @@ flowed_to_text_convert (GMimeTextConverter *converter, GMimeStream *input, GMime
 
 		g_string_append_len (para, text, end - text);
 
-		if (text == end || end[-1] != ' ') {
-			/* when a line does not end with a space, then the paragraph has ended */
+		/* A trailing space marks a soft break, except on the "-- " signature separator. */
+		if (separator || text == end || end[-1] != ' ') {
 			g_string_append_c (para, '\n');
 
 			if (!_g_mime_text_write (output, para->str, para->len, error))

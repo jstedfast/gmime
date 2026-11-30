@@ -232,6 +232,7 @@ convert_body (GMimeStream *input, GMimeHtmlWriter *writer, gboolean flowed, gboo
 
 	while (TRUE) {
 		gsize index = 0, length;
+		gboolean separator;
 		guint depth = 0;
 		const char *text;
 
@@ -262,10 +263,12 @@ convert_body (GMimeStream *input, GMimeHtmlWriter *writer, gboolean flowed, gboo
 			continue;
 		}
 
+		separator = _g_mime_text_is_signature_separator (text, length);
+
 		if (!para->len) {
 			para_depth = depth;
-		} else if (depth != para_depth) {
-			/* RFC 3676: quote-depth rules win over a preceding flowed line. */
+		} else if (depth != para_depth || separator) {
+			/* RFC 3676: a quote-depth change or signature separator ends even a flowed paragraph. */
 			if (!write_paragraph (&out, para->str, para->len, para_depth, TRUE, error))
 				goto done;
 
@@ -275,7 +278,7 @@ convert_body (GMimeStream *input, GMimeHtmlWriter *writer, gboolean flowed, gboo
 
 		g_string_append_len (para, text, length);
 
-		if (!length || text[length - 1] != ' ') {
+		if (separator || !length || text[length - 1] != ' ') {
 			if (!write_paragraph (&out, para->str, para->len, para_depth, TRUE, error))
 				goto done;
 

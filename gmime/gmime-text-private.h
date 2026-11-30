@@ -32,6 +32,12 @@ typedef struct {
 	gboolean eof, skip_lf, allow_nul;
 } GMimeTextReader;
 
+static inline gboolean
+_g_mime_text_is_signature_separator (const char *text, gsize length)
+{
+	return length == 3 && text[0] == '-' && text[1] == '-' && text[2] == ' ';
+}
+
 G_GNUC_INTERNAL gboolean _g_mime_text_reader_read (GMimeTextReader *reader, GError **error);
 G_GNUC_INTERNAL gboolean _g_mime_text_reader_read_line (GMimeTextReader *reader, GString *line, gboolean *eof,
 							GError **error);

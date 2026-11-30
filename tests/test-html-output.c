@@ -203,6 +203,8 @@ test_plain_flowed (void)
 	assert_conversion (GMIME_TEXT_CONVERTER (flowed), "a \r\nb\r\n\r\n> quote \n>> deeper\n From here\n",
 			   "<p>a b</p>\n<br/>\n<blockquote><p>quote </p>\n<blockquote><p>deeper</p>\n</blockquote></blockquote><p>From here</p>\n");
 	g_mime_flowed_to_html_set_delete_space (flowed, TRUE);
+	assert_conversion (GMIME_TEXT_CONVERTER (flowed), "> body \n> -- \n> Alice",
+			   "<blockquote><p>body</p>\n<p>-- </p>\n<p>Alice</p>\n</blockquote>");
 	assert_conversion (GMIME_TEXT_CONVERTER (flowed), "a \nb \nc", "<p>abc</p>\n");
 	assert_conversion (GMIME_TEXT_CONVERTER (flowed), "a ", "<p>a</p>\n");
 	g_object_unref (plain);

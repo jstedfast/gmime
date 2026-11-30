@@ -1015,6 +1015,10 @@ conversion returns no partial result. Converters can be reused after failure
 but not concurrently/reentrantly, or with overlapping input/output storage.
 Plain copying preserves newlines; generated converter newlines are LF.
 Flowed wrapping and preview lengths count Unicode scalar values.
+For outgoing `format=flowed; delsp=yes` text, use
+`g_mime_text_to_flowed_set_max_line_length()` to select a soft wrap width
+from 40 to 998 (default 78). Quote prefixes, stuffing, and soft-break spaces
+count toward the width; long words and deep quoting may exceed it.
 
 HTML-to-HTML conversion and tag callbacks are not a general-purpose sanitizer.
 Choose application-specific filtering, URI, and rendering policies for

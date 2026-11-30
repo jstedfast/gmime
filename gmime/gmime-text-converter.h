@@ -115,7 +115,12 @@ G_DECLARE_FINAL_TYPE (GMimeTextToFlowed, g_mime_text_to_flowed, GMIME, TEXT_TO_F
 G_DECLARE_FINAL_TYPE (GMimeFlowedToText, g_mime_flowed_to_text, GMIME, FLOWED_TO_TEXT, GMimeTextConverter)
 
 GMimeTextToText *g_mime_text_to_text_new (void);
+
 GMimeTextToFlowed *g_mime_text_to_flowed_new (void);
+
+guint g_mime_text_to_flowed_get_max_line_length (GMimeTextToFlowed *converter);
+void g_mime_text_to_flowed_set_max_line_length (GMimeTextToFlowed *converter, guint max_line_length);
+
 GMimeFlowedToText *g_mime_flowed_to_text_new (void);
 
 gboolean g_mime_flowed_to_text_get_delete_space (GMimeFlowedToText *converter);
