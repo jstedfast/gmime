@@ -23,6 +23,7 @@
 
 #include <gio/gio.h>
 #include <gmime/gmime-authentication-results.h>
+#include <gmime/gmime-dkim-result.h>
 #include <gmime/gmime-dmarc-record.h>
 #include <gmime/gmime-message.h>
 
@@ -83,6 +84,8 @@ typedef struct {
 	GMimeDmarcIdentifierStatus status;
 	const char *domain;
 } GMimeDmarcIdentifier;
+
+void g_mime_dmarc_identifier_from_dkim_result (GMimeDmarcIdentifier *identifier, GMimeDkimSignatureValidationResult *result);
 
 typedef enum {
 	GMIME_DMARC_DOMAIN_UNKNOWN,

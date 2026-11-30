@@ -54,7 +54,7 @@ static const char pem[] =
 
 typedef struct {
 	GResolver parent;
-	gboolean strict;
+	gboolean strict, temporary_failure;
 	gboolean invalid_point, include_good_key;
 	guint lookups;
 } DkimTestResolver;
@@ -69,7 +69,10 @@ lookup (GResolver *resolver, const char *name, GResolverRecordType type, GCancel
 
 	test->lookups++;
 	g_assert_cmpint (type, ==, G_RESOLVER_RECORD_TXT);
-	if (!strcmp (name, "_dmarc.football.example.com.")) {
+	if (test->temporary_failure) {
+		g_set_error_literal (error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_TEMPORARY_FAILURE, "Temporary DNS failure");
+		return NULL;
+	} else if (!strcmp (name, "_dmarc.football.example.com.")) {
 		txt[0] = "v=DMARC1; p=reject; psd=n; adkim=s";
 	} else if (!strcmp (name, "20120113._domainkey.gmail.com.")) {
 		/* Archived key from MimeKit's TestData/dkim/gmail.pub. */
@@ -79,6 +82,10 @@ lookup (GResolver *resolver, const char *name, GResolverRecordType type, GCancel
 			"7ykQxtKXkv/ahW3KjViiAH+ghvvIhkx4xYSIc9oSwVmAl5OctMEeWUwg8Istjqz8BZeTWbf41f"
 			"bNhte7Y+YqZOwq1Sd0DbvYAD9NOZK9vlfuac0598HY+vtSBczUiKERHv1yRbcaQtZFh5wtiRrN"
 			"04BLUTD21MycBX5jYchHjPY/wIDAQAB";
+	} else if (!strcmp (name, "weak._domainkey.football.example.com.")) {
+		/* A well-formed 512-bit RSA SubjectPublicKeyInfo. */
+		txt[0] = "v=DKIM1; k=rsa; p=MFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBALaLXciUkLk0mJgRUmb5eQzpHO4zrVsiAiEPawDlBIRN"
+			"pab87/mnQhFLR/bc9JC9jQTcbxTQzyla1xG5KvQ/MjUCAwEAAQ==";
 	} else if (!strcmp (name, "brisbane._domainkey.football.example.com.")) {
 		GList *records = NULL;
 		if (test->invalid_point) {
@@ -103,17 +110,43 @@ lookup (GResolver *resolver, const char *name, GResolverRecordType type, GCancel
 static void dkim_test_resolver_init (DkimTestResolver *test) { }
 static void dkim_test_resolver_class_init (DkimTestResolverClass *klass) { klass->lookup_records = lookup; }
 
+static GMimeHeader *
+signature_header (GMimeMessage *message, guint index)
+{
+	GMimeHeaderList *headers = g_mime_entity_get_header_list (GMIME_ENTITY (message));
+
+	for (int i = 0; i < g_mime_header_list_get_count (headers); i++) {
+		GMimeHeader *header = g_mime_header_list_get_header_at (headers, i);
+		if (g_mime_header_get_id (header) == GMIME_HEADER_DKIM_SIGNATURE && !index--)
+			return header;
+	}
+	g_assert_not_reached ();
+}
+
+static GMimeDkimSignatureValidationResult *
+check_signature (GMimeMessage *message, GMimeHeader *header, GResolver *resolver)
+{
+	GError *error = NULL;
+	GMimeDkimSignatureValidationResult *result = g_mime_dkim_verify (message, header, resolver, GMIME_DKIM_VERIFY_FLAGS_NONE, NULL, &error);
+
+	g_assert_no_error (error);
+	g_assert_nonnull (result);
+	g_assert_true (g_mime_dkim_signature_validation_result_get_header (result) == header);
+	return result;
+}
+
 static gboolean
 verify (const char *text, guint index, GResolver *resolver)
 {
 	GMimeMessage *parsed = testsuite_parse_message (text, strlen (text));
-	GError *error = NULL;
-	gboolean ok = g_mime_dkim_verify (parsed, index, resolver, NULL, &error);
+	GMimeDkimSignatureValidationResult *result = check_signature (parsed, signature_header (parsed, index), resolver);
+	gboolean ok = g_mime_dkim_signature_validation_result_get_status (result) == GMIME_DKIM_SIGNATURE_STATUS_PASS;
 	if (!ok) {
+		const GError *error = g_mime_dkim_signature_validation_result_get_error (result);
 		g_assert_nonnull (error);
 		g_test_message ("%s", error->message);
 	}
-	g_clear_error (&error);
+	g_object_unref (result);
 	g_object_unref (parsed);
 	return ok;
 }
@@ -128,6 +161,105 @@ replace (const char *text, const char *search, const char *with)
 	char *result = g_strconcat (prefix, with, p + strlen (search), NULL);
 	g_free (prefix);
 	return result;
+}
+
+static GMimeDkimSignatureValidationResult *
+verify_result (const char *text, guint index, GResolver *resolver)
+{
+	GMimeMessage *parsed = testsuite_parse_message (text, strlen (text));
+	GMimeDkimSignatureValidationResult *result = check_signature (parsed, signature_header (parsed, index), resolver);
+
+	g_object_unref (parsed);
+	return result;
+}
+
+static void
+test_result_outcomes (void)
+{
+	static const struct {
+		const char *search, *replacement;
+		GMimeDkimSignatureStatus status;
+		GMimeDkimCryptographicValidity crypto, body;
+	} cases[] = {
+		{ "game.", "game!", GMIME_DKIM_SIGNATURE_STATUS_FAIL, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_INVALID, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_INVALID },
+		{ "dinner", "lunch", GMIME_DKIM_SIGNATURE_STATUS_FAIL, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_INVALID, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_VALID },
+		{ "v=1", "v=2", GMIME_DKIM_SIGNATURE_STATUS_PERMERROR, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_NOT_VERIFIED, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_NOT_VERIFIED },
+		{ "ed25519-sha256", "rsa-sha1", GMIME_DKIM_SIGNATURE_STATUS_POLICY, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_NOT_VERIFIED, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_NOT_VERIFIED }
+	};
+	DkimTestResolver *resolver = g_object_new (dkim_test_resolver_get_type (), NULL);
+	GMimeDkimSignatureValidationResult *result = verify_result (message, 1, G_RESOLVER (resolver));
+	gboolean expired;
+	guint64 length;
+
+	/* The result retains the selected signature and its metadata after the
+	 * parsed message is released; index 1 is the RFC vector's RSA signature. */
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (result), ==, GMIME_DKIM_SIGNATURE_STATUS_PASS);
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_cryptographic_validity (result), ==, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_VALID);
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_body_hash_status (result), ==, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_VALID);
+	g_assert_cmpstr (g_mime_dkim_signature_validation_result_get_domain (result), ==, "football.example.com");
+	g_assert_cmpstr (g_mime_dkim_signature_validation_result_get_identity (result), ==, "@football.example.com");
+	g_assert_cmpstr (g_mime_dkim_signature_validation_result_get_selector (result), ==, "test");
+	g_assert_cmpstr (g_mime_dkim_signature_validation_result_get_algorithm (result), ==, "rsa-sha256");
+	g_assert_nonnull (g_mime_dkim_signature_validation_result_get_header (result));
+	g_assert_nonnull (strstr (g_mime_header_get_value (g_mime_dkim_signature_validation_result_get_header (result)), "s=test;"));
+	g_assert_null (g_mime_dkim_signature_validation_result_get_error (result));
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_creation_timestamp (result), ==, 1528637909);
+	g_assert_true (g_mime_dkim_signature_validation_result_get_expired (result, &expired));
+	g_assert_false (expired);
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_body_coverage (result), ==, GMIME_DKIM_BODY_COVERAGE_FULL);
+	g_assert_false (g_mime_dkim_signature_validation_result_get_body_length_limit (result, &length));
+	g_object_unref (result);
+
+	for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
+		char *wire = replace (message, cases[i].search, cases[i].replacement);
+		result = verify_result (wire, 0, G_RESOLVER (resolver));
+		g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (result), ==, cases[i].status);
+		g_assert_cmpint (g_mime_dkim_signature_validation_result_get_cryptographic_validity (result), ==, cases[i].crypto);
+		g_assert_cmpint (g_mime_dkim_signature_validation_result_get_body_hash_status (result), ==, cases[i].body);
+		g_assert_nonnull (g_mime_dkim_signature_validation_result_get_reason (result));
+		g_object_unref (result);
+		g_free (wire);
+	}
+
+	char *weak = replace (message, "s=test", "s=weak");
+	result = verify_result (weak, 1, G_RESOLVER (resolver));
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (result), ==, GMIME_DKIM_SIGNATURE_STATUS_POLICY);
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_cryptographic_validity (result), ==, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_NOT_VERIFIED);
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_body_hash_status (result), ==, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_VALID);
+	g_object_unref (result);
+	g_free (weak);
+
+	resolver->temporary_failure = TRUE;
+	result = verify_result (message, 0, G_RESOLVER (resolver));
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (result), ==, GMIME_DKIM_SIGNATURE_STATUS_TEMPERROR);
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_cryptographic_validity (result), ==, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_NOT_VERIFIED);
+	g_assert_error (g_mime_dkim_signature_validation_result_get_error (result), G_RESOLVER_ERROR, G_RESOLVER_ERROR_TEMPORARY_FAILURE);
+	g_object_unref (result);
+	g_object_unref (resolver);
+}
+
+static void
+test_result_authentication_results (void)
+{
+	GResolver *resolver = g_object_new (dkim_test_resolver_get_type (), NULL);
+	char *folded = replace (message, "b=F45dVWDf", "b= F45d\r\n\tVWDf");
+	GMimeDkimSignatureValidationResult *result = verify_result (folded, 1, resolver);
+	GMimeAuthenticationMethodResult *method = g_mime_dkim_signature_validation_result_to_authentication_method_result (result);
+	const char *prefix = NULL;
+
+	g_assert_cmpstr (g_mime_authentication_method_result_get_method (method), ==, "dkim");
+	g_assert_cmpstr (g_mime_authentication_method_result_get_result (method), ==, "pass");
+	for (int i = 0; i < g_mime_authentication_method_result_get_property_count (method); i++) {
+		GMimeAuthenticationMethodProperty *property = g_mime_authentication_method_result_get_property (method, i);
+		if (!strcmp (g_mime_authentication_method_property_get_property_type (property), "header") &&
+		    !strcmp (g_mime_authentication_method_property_get_property (property), "b"))
+			prefix = g_mime_authentication_method_property_get_value (property);
+	}
+	g_assert_cmpstr (prefix, ==, "F45dVWDf");
+	g_object_unref (method);
+	g_object_unref (result);
+	g_free (folded);
+	g_object_unref (resolver);
 }
 
 static void
@@ -175,7 +307,6 @@ test_rfc (void)
 	}
 	g_assert_false (verify (bad_ed, 0, resolver));
 	g_assert_true (verify (bad_ed, 1, resolver));
-	g_assert_false (verify (message, 2, resolver));
 	g_free (bad_ed);
 	g_free (insertion);
 	g_free (header_change);
@@ -209,10 +340,167 @@ test_prefix (void)
 	g_assert_false (verify (slot, 0, resolver));
 	((DkimTestResolver *) resolver)->strict = TRUE;
 	g_assert_false (verify (vector, 0, resolver));
+	GMimeDkimSignatureValidationResult *result = verify_result (vector, 0, resolver);
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (result), ==, GMIME_DKIM_SIGNATURE_STATUS_PERMERROR);
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_cryptographic_validity (result), ==, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_NOT_VERIFIED);
+	g_object_unref (result);
 	g_free (slot);
 	g_free (ext);
 	g_free (tail);
 	g_free (prefix);
+	g_object_unref (resolver);
+}
+
+static void
+test_result_expiration (void)
+{
+	/* Independently signed with the fixture's Ed25519 key. Both t= and x=
+	 * are covered by b=; adding x= to an existing signature would invalidate it. */
+	static const char expired[] =
+		"DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/simple; d=football.example.com;\r\n"
+		" s=brisbane; t=1000; x=1001; h=from; l=3; bh=Jv/ViGJTkGo2p+oPbiYFb8NkcmJstIlLyxAKNNxp0ds=;\r\n"
+		" b=ym4gZWrXpRhq0+4/YdVO9v7Tc3Fy6fr59/54tLw10AegERd9llXyGCs4iGCSeTMgtQfDe398hIjraSrCpqv7Ag==\r\n"
+		"From: a\r\n\r\nA\r\n";
+	DkimTestResolver *resolver = g_object_new (dkim_test_resolver_get_type (), NULL);
+	GMimeMessage *parsed = testsuite_parse_message (expired, sizeof expired - 1);
+	gboolean is_expired;
+	GMimeDkimSignatureValidationResult *result;
+	GError *error = NULL;
+
+	result = check_signature (parsed, signature_header (parsed, 0), G_RESOLVER (resolver));
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (result), ==, GMIME_DKIM_SIGNATURE_STATUS_PERMERROR);
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_cryptographic_validity (result), ==, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_NOT_VERIFIED);
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_body_hash_status (result), ==, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_NOT_VERIFIED);
+	g_assert_true (g_mime_dkim_signature_validation_result_get_expired (result, &is_expired));
+	g_assert_true (is_expired);
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_body_coverage (result), ==, GMIME_DKIM_BODY_COVERAGE_UNKNOWN);
+	g_assert_cmpuint (resolver->lookups, ==, 0);
+	g_object_unref (result);
+
+	for (int tampered = 0; tampered <= 1; tampered++) {
+		if (tampered) {
+			char *changed = replace (expired, "From: a", "From: b");
+			g_object_unref (parsed);
+			parsed = testsuite_parse_message (changed, strlen (changed));
+			g_free (changed);
+		}
+		result = g_mime_dkim_verify (parsed, signature_header (parsed, 0), G_RESOLVER (resolver),
+					     GMIME_DKIM_VERIFY_FLAGS_VERIFY_EXPIRED_SIGNATURES, NULL, &error);
+		g_assert_no_error (error);
+		g_assert_nonnull (result);
+		g_assert_true (g_mime_dkim_signature_validation_result_get_expired (result, &is_expired));
+		g_assert_true (is_expired);
+		g_assert_cmpint (g_mime_dkim_signature_validation_result_get_creation_timestamp (result), ==, 1000);
+		g_assert_cmpint (g_mime_dkim_signature_validation_result_get_expiration_timestamp (result), ==, 1001);
+		g_assert_cmpint (g_mime_dkim_signature_validation_result_get_body_hash_status (result), ==, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_VALID);
+		if (tampered) {
+			g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (result), ==, GMIME_DKIM_SIGNATURE_STATUS_FAIL);
+			g_assert_cmpint (g_mime_dkim_signature_validation_result_get_cryptographic_validity (result), ==, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_INVALID);
+		} else {
+			g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (result), ==, GMIME_DKIM_SIGNATURE_STATUS_PERMERROR);
+			g_assert_cmpint (g_mime_dkim_signature_validation_result_get_cryptographic_validity (result), ==, GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_VALID);
+		}
+		g_object_unref (result);
+	}
+	g_object_unref (parsed);
+	g_object_unref (resolver);
+}
+
+static void
+test_result_coverage (void)
+{
+	static const char format[] =
+		"DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/simple; d=football.example.com;\r\n"
+		" s=brisbane; h=from; l=%u; bh=%s;\r\n b=%s\r\nFrom: a\r\n\r\nA\r\n%s\r\n";
+	static const char body_hash[] = "Jv/ViGJTkGo2p+oPbiYFb8NkcmJstIlLyxAKNNxp0ds=";
+	static const char signature[] = "YDGSrKjxfAV89K3Znwm5v3Z07qWrXvO7ERYcPDfRJ0wCTrOir5tP4EcuVLoqFLOh1VA8gTbn5xZSz4yYLaGxDA==";
+	static const struct {
+		guint limit, canonicalized;
+		const char *tail, *hash, *signature;
+		GMimeDkimSignatureStatus status;
+	} cases[] = {
+		{ 3, 3, "", body_hash, signature, GMIME_DKIM_SIGNATURE_STATUS_PASS },
+		{ 3, 6, "B\r\n", body_hash, signature, GMIME_DKIM_SIGNATURE_STATUS_PASS },
+		{ 0, 3, "", "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+		  "EXkkQeTwaDO1f8LXEEj6/vZdV2q1TcesM3a4BzKjogZNemYFMRGCrDVI9OFt3Ab5xupz8AyCMtNOZBMsqbkuDA==", GMIME_DKIM_SIGNATURE_STATUS_PASS },
+		{ 4, 3, "", body_hash, signature, GMIME_DKIM_SIGNATURE_STATUS_PERMERROR }
+	};
+	GResolver *resolver = g_object_new (dkim_test_resolver_get_type (), NULL);
+
+	for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
+		char *wire = g_strdup_printf (format, cases[i].limit, cases[i].hash, cases[i].signature, cases[i].tail);
+		guint64 signed_length, canonicalized;
+		GMimeDkimSignatureValidationResult *result = verify_result (wire, 0, resolver);
+
+		g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (result), ==, cases[i].status);
+		g_assert_true (g_mime_dkim_signature_validation_result_get_body_length_limit (result, &signed_length));
+		g_assert_cmpuint (signed_length, ==, cases[i].limit);
+		g_assert_true (g_mime_dkim_signature_validation_result_get_canonicalized_body_length (result, &canonicalized));
+		g_assert_cmpuint (canonicalized, ==, cases[i].canonicalized);
+		GMimeDkimBodyCoverage coverage = cases[i].limit > canonicalized ? GMIME_DKIM_BODY_COVERAGE_LENGTH_EXCEEDS_BODY :
+			cases[i].limit == canonicalized ? GMIME_DKIM_BODY_COVERAGE_FULL : GMIME_DKIM_BODY_COVERAGE_PARTIAL;
+		g_assert_cmpint (g_mime_dkim_signature_validation_result_get_body_coverage (result), ==, coverage);
+		if (coverage == GMIME_DKIM_BODY_COVERAGE_LENGTH_EXCEEDS_BODY)
+			g_assert_cmpint (g_mime_dkim_signature_validation_result_get_cryptographic_validity (result), ==,
+					 GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_NOT_VERIFIED);
+		g_assert_cmpint (g_mime_dkim_signature_validation_result_get_creation_timestamp (result), ==, -1);
+		g_assert_cmpint (g_mime_dkim_signature_validation_result_get_expiration_timestamp (result), ==, -1);
+		g_object_unref (result);
+		g_free (wire);
+	}
+	g_object_unref (resolver);
+}
+
+static void
+test_numeric_diagnostics (void)
+{
+	static const struct {
+		const char *tags;
+		gint64 creation, expiration;
+	} cases[] = {
+		{ "t=123; x=123", 123, -1 },
+		{ "t=12 3; x=253402300800", -1, -1 },
+		{ "t=123; t=123; malformed; x=456", -1, 456 },
+		{ "x=456; malformed; x=456; t=123", 123, -1 }
+	};
+	GResolver *resolver = g_object_new (dkim_test_resolver_get_type (), NULL);
+	for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
+		char *wire = g_strdup_printf ("DKIM-Signature: %s; l=0\r\nFrom: a\r\n\r\n", cases[i].tags);
+		GMimeDkimSignatureValidationResult *result = verify_result (wire, 0, resolver);
+		gboolean expired;
+		guint64 length;
+		g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (result), ==, GMIME_DKIM_SIGNATURE_STATUS_PERMERROR);
+		g_assert_cmpint (g_mime_dkim_signature_validation_result_get_creation_timestamp (result), ==, cases[i].creation);
+		g_assert_cmpint (g_mime_dkim_signature_validation_result_get_expiration_timestamp (result), ==, cases[i].expiration);
+		g_assert_cmpint (g_mime_dkim_signature_validation_result_get_expired (result, &expired), ==, cases[i].expiration >= 0);
+		if (cases[i].expiration >= 0)
+			g_assert_true (expired);
+		g_assert_true (g_mime_dkim_signature_validation_result_get_body_length_limit (result, &length));
+		g_assert_cmpuint (length, ==, 0);
+		g_object_unref (result);
+		g_free (wire);
+	}
+	g_object_unref (resolver);
+}
+
+static void
+test_result_missing (void)
+{
+	DkimTestResolver *resolver = g_object_new (dkim_test_resolver_get_type (), NULL);
+	GMimeMessage *parsed = testsuite_parse_message (message, strlen (message));
+	GMimeMessage *copy = testsuite_parse_message (message, strlen (message));
+	GMimeHeaderList *headers = g_mime_entity_get_header_list (GMIME_ENTITY (parsed));
+	GMimeHeader *invalid[] = { g_mime_header_list_get_header (headers, "From"), signature_header (copy, 0) };
+
+	for (guint i = 0; i < G_N_ELEMENTS (invalid); i++) {
+		GError *error = NULL;
+		g_assert_null (g_mime_dkim_verify (parsed, invalid[i], G_RESOLVER (resolver), GMIME_DKIM_VERIFY_FLAGS_NONE, NULL, &error));
+		g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+		g_clear_error (&error);
+	}
+	g_object_unref (copy);
+	g_object_unref (parsed);
+	g_assert_cmpuint (resolver->lookups, ==, 0);
 	g_object_unref (resolver);
 }
 
@@ -267,8 +555,9 @@ test_sign (void)
 			g_assert_cmpuint (len, >, sizeof binary - 1);
 			g_assert_cmpmem (data + len - sizeof binary + 1, sizeof binary - 1, binary, sizeof binary - 1);
 			parsed = testsuite_parse_message (data, len);
-			g_assert_true (g_mime_dkim_verify (parsed, 0, resolver, NULL, &error));
-			g_assert_no_error (error);
+			GMimeDkimSignatureValidationResult *result = check_signature (parsed, signature_header (parsed, 0), resolver);
+			g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (result), ==, GMIME_DKIM_SIGNATURE_STATUS_PASS);
+			g_object_unref (result);
 			g_object_unref (parsed);
 			g_bytes_unref (output);
 		}
@@ -300,11 +589,13 @@ test_constructed (void)
 					key, GMIME_DKIM_CANONICALIZATION_SIMPLE, GMIME_DKIM_CANONICALIZATION_SIMPLE, NULL, &error));
 	wire = testsuite_serialize_message (msg);
 	parsed = testsuite_parse_message (g_bytes_get_data (wire, NULL), g_bytes_get_size (wire));
-	g_assert_true (g_mime_dkim_verify (parsed, 0, resolver, NULL, &error));
+	GMimeDkimSignatureValidationResult *result = check_signature (parsed, signature_header (parsed, 0), resolver);
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (result), ==, GMIME_DKIM_SIGNATURE_STATUS_PASS);
+	g_object_unref (result);
 	g_mime_entity_set_content_type_parameter (g_mime_message_get_mime_part (parsed), "charset", "iso-8859-1");
-	g_assert_false (g_mime_dkim_verify (parsed, 0, resolver, NULL, &error));
-	g_assert_nonnull (error);
-	g_clear_error (&error);
+	result = check_signature (parsed, signature_header (parsed, 0), resolver);
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (result), ==, GMIME_DKIM_SIGNATURE_STATUS_FAIL);
+	g_object_unref (result);
 	g_object_unref (parsed);
 	g_bytes_unref (wire);
 	g_bytes_unref (key);
@@ -322,21 +613,24 @@ test_resolver_edges (void)
 	GError *error = NULL;
 
 	g_cancellable_cancel (cancel);
-	g_assert_false (g_mime_dkim_verify (parsed, 0, G_RESOLVER (resolver), cancel, &error));
+	GMimeHeader *header = signature_header (parsed, 0);
+	g_assert_null (g_mime_dkim_verify (parsed, header, G_RESOLVER (resolver), GMIME_DKIM_VERIFY_FLAGS_NONE, cancel, &error));
 	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
 	g_clear_error (&error);
 	g_assert_cmpuint (resolver->lookups, ==, 0);
 
 	resolver->invalid_point = TRUE;
-	g_assert_false (g_mime_dkim_verify (parsed, 0, G_RESOLVER (resolver), NULL, &error));
-	g_assert_nonnull (error);
-	g_clear_error (&error);
+	GMimeDkimSignatureValidationResult *result = check_signature (parsed, header, G_RESOLVER (resolver));
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (result), !=, GMIME_DKIM_SIGNATURE_STATUS_PASS);
+	g_assert_nonnull (g_mime_dkim_signature_validation_result_get_error (result));
+	g_object_unref (result);
 	/* GMime rejects multiple syntactically valid key records rather than
 	 * selecting one by trial verification. */
 	resolver->include_good_key = TRUE;
-	g_assert_false (g_mime_dkim_verify (parsed, 0, G_RESOLVER (resolver), NULL, &error));
-	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
-	g_clear_error (&error);
+	result = check_signature (parsed, header, G_RESOLVER (resolver));
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (result), ==, GMIME_DKIM_SIGNATURE_STATUS_PERMERROR);
+	g_assert_error (g_mime_dkim_signature_validation_result_get_error (result), G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+	g_object_unref (result);
 	g_object_unref (cancel);
 	g_object_unref (parsed);
 	g_object_unref (resolver);
@@ -350,9 +644,9 @@ test_google_message (gconstpointer path)
 	GMimeMessage *parsed = g_mime_message_load_from_file (NULL, path, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (parsed);
-	gboolean verified = g_mime_dkim_verify (parsed, 0, resolver, NULL, &error);
-	g_assert_no_error (error);
-	g_assert_true (verified);
+	GMimeDkimSignatureValidationResult *result = check_signature (parsed, signature_header (parsed, 0), resolver);
+	g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (result), ==, GMIME_DKIM_SIGNATURE_STATUS_PASS);
+	g_object_unref (result);
 	g_assert_cmpuint (((DkimTestResolver *) resolver)->lookups, ==, 1);
 	g_object_unref (parsed);
 	g_object_unref (resolver);
@@ -390,9 +684,9 @@ test_many_headers (void)
 		GBytes *raw = g_string_free_to_bytes (sig);
 		g_assert_true (g_mime_header_set_raw_value (header, raw, &error));
 		g_mime_header_list_insert_header (g_mime_entity_get_header_list (GMIME_ENTITY (parsed)), 0, header);
-		gboolean valid = g_mime_dkim_verify (parsed, 0, resolver, NULL, &error);
-		g_assert_no_error (error);
-		g_assert_true (valid);
+		GMimeDkimSignatureValidationResult *result = check_signature (parsed, header, resolver);
+		g_assert_cmpint (g_mime_dkim_signature_validation_result_get_status (result), ==, GMIME_DKIM_SIGNATURE_STATUS_PASS);
+		g_object_unref (result);
 		g_bytes_unref (raw);
 		g_object_unref (header);
 		g_object_unref (parsed);
@@ -446,6 +740,12 @@ main (int argc, char **argv)
 	g_test_add_func ("/dkim/rfc8463", test_rfc);
 	g_test_add_func ("/dkim/dmarc-identity", test_dmarc_identity);
 	g_test_add_func ("/dkim/prefix", test_prefix);
+	g_test_add_func ("/dkim/result/outcomes", test_result_outcomes);
+	g_test_add_func ("/dkim/result/authentication-results", test_result_authentication_results);
+	g_test_add_func ("/dkim/result/missing", test_result_missing);
+	g_test_add_func ("/dkim/result/numeric-diagnostics", test_numeric_diagnostics);
+	g_test_add_func ("/dkim/result/expiration", test_result_expiration);
+	g_test_add_func ("/dkim/result/coverage", test_result_coverage);
 	g_test_add_func ("/dkim/malformed", test_malformed);
 	g_test_add_func ("/dkim/sign", test_sign);
 	g_test_add_func ("/dkim/constructed", test_constructed);

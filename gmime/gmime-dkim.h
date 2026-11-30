@@ -23,6 +23,7 @@
 
 #include <gio/gio.h>
 #include <gmime/gmime-message.h>
+#include <gmime/gmime-dkim-result.h>
 
 G_BEGIN_DECLS
 
@@ -50,15 +51,25 @@ typedef enum {
 	GMIME_DKIM_CANONICALIZATION_RELAXED
 } GMimeDkimCanonicalization;
 
+/**
+ * GMimeDkimVerifyFlags:
+ * @GMIME_DKIM_VERIFY_FLAGS_NONE: Reject an expired signature without checking its hashes or querying DNS.
+ * @GMIME_DKIM_VERIFY_FLAGS_VERIFY_EXPIRED_SIGNATURES: Continue checking an expired signature for diagnostics.
+ *
+ * Checking an expired signature never makes it eligible for a passing DKIM result.
+ */
+typedef enum {
+	GMIME_DKIM_VERIFY_FLAGS_NONE = 0,
+	GMIME_DKIM_VERIFY_FLAGS_VERIFY_EXPIRED_SIGNATURES = 1 << 0
+} GMimeDkimVerifyFlags;
+
 gboolean g_mime_dkim_sign (GMimeMessage *message, const char *domain, const char *selector,
 			  GMimeDkimAlgorithm algorithm, GBytes *private_key,
 			  GMimeDkimCanonicalization header_canon, GMimeDkimCanonicalization body_canon,
 			  const char * const *headers, GError **error);
 
-gboolean g_mime_dkim_verify (GMimeMessage *message, guint signature_index, GResolver *resolver,
-			     GCancellable *cancellable, GError **error);
-gboolean g_mime_dkim_verify_full (GMimeMessage *message, guint signature_index, GResolver *resolver,
-				  GCancellable *cancellable, char **domain, char **selector, GError **error);
+GMimeDkimSignatureValidationResult *g_mime_dkim_verify (GMimeMessage *message, GMimeHeader *header, GResolver *resolver,
+							GMimeDkimVerifyFlags flags, GCancellable *cancellable, GError **error);
 
 G_END_DECLS
 #endif

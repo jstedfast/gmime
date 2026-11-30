@@ -27,6 +27,8 @@ G_GNUC_INTERNAL GBytes *_g_mime_dkim_sign_digest (gboolean ed25519, GBytes *pem,
 						  const guint8 digest[32], GError **error);
 G_GNUC_INTERNAL gboolean _g_mime_dkim_verify_digest (gboolean ed25519, GBytes *key,
 						     const guint8 digest[32], GBytes *signature, GError **error);
+G_GNUC_INTERNAL gboolean _g_mime_dkim_verify_digest_full (gboolean ed25519, GBytes *key, const guint8 digest[32],
+							  GBytes *signature, gboolean *weak_key, GError **error);
 G_GNUC_INTERNAL GBytes *_g_mime_dkim_lookup_key (GResolver *resolver, const char *domain, const char *selector,
 						 gboolean ed25519, GCancellable *cancellable, GError **error);
 G_GNUC_INTERNAL GBytes *_g_mime_dkim_lookup_key_full (GResolver *resolver, const char *domain, const char *selector,

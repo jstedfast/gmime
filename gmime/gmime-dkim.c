@@ -25,6 +25,7 @@
 #include <string.h>
 
 #include "gmime-dkim-private.h"
+#include "gmime-dkim-result-private.h"
 #include "gmime-dkim-backend-private.h"
 #include "gmime-internal.h"
 #include "gmime-object-private.h"
@@ -76,14 +77,15 @@ header_is (const char *raw, const char *name)
 	return strlen (name) == n && !g_ascii_strncasecmp (raw, name, n);
 }
 
-GPtrArray *
-_g_mime_dkim_get_headers (GMimeMessage *message, GError **error)
+static GPtrArray *
+get_headers (GMimeMessage *message, GMimeHeader *selected, guint *index, GError **error)
 {
 	GPtrArray *headers = _g_mime_message_merge_headers (message);
 	GPtrArray *fields = g_ptr_array_new_with_free_func (g_free);
 	GMimeFormatOptions *options = g_mime_format_options_new ();
 
 	g_mime_format_options_set_newline_format (options, GMIME_NEWLINE_FORMAT_DOS);
+
 	for (guint i = 0; i < headers->len; i++) {
 		GMimeHeader *header = headers->pdata[i];
 		const char *name, *data;
@@ -128,6 +130,9 @@ _g_mime_dkim_get_headers (GMimeMessage *message, GError **error)
 			g_string_append_c (field, data[j]);
 		}
 
+		if (header == selected)
+			*index = fields->len;
+
 		g_ptr_array_add (fields, g_string_free (field, FALSE));
 		g_bytes_unref (value);
 	}
@@ -143,6 +148,12 @@ done:
 	g_mime_format_options_unref (options);
 
 	return fields;
+}
+
+GPtrArray *
+_g_mime_dkim_get_headers (GMimeMessage *message, GError **error)
+{
+	return get_headers (message, NULL, NULL, error);
 }
 
 GMimeHeader *
@@ -467,43 +478,49 @@ finish_hash (GChecksum *sum, guint8 digest[32])
 	g_checksum_get_digest (sum, digest, &n);
 }
 
-static void
-hash_prefix (GChecksum *sum, const char *data, gsize len, guint64 *remaining)
-{
-	gsize take = MIN (len, *remaining);
-
-	hash_bytes (sum, data, take);
-	*remaining -= take;
-}
-
 /* Delay empty lines and relaxed whitespace until another nonempty run
  * commits them. A CRLF, or a run of whitespace, can span stream writes. */
 typedef struct {
 	GMimeStreamNull parent;
 	GChecksum *sum;
-	guint64 remaining, empty_lines;
+	guint64 remaining, canonicalized_length, empty_lines;
 	gboolean relaxed, pending_cr, pending_space, line_has_data, any_data;
 } DkimBodyStream;
 
 typedef GMimeStreamNullClass DkimBodyStreamClass;
+
 static GType dkim_body_stream_get_type (void);
+
 G_DEFINE_TYPE (DkimBodyStream, dkim_body_stream, GMIME_TYPE_STREAM_NULL)
+
+static void
+hash_prefix (DkimBodyStream *body, const char *data, gsize len)
+{
+	gsize take = MIN (len, body->remaining);
+
+	hash_bytes (body->sum, data, take);
+	body->remaining -= take;
+	body->canonicalized_length += len;
+}
 
 static void
 body_stream_content (DkimBodyStream *body, const char *data, size_t length)
 {
 	while (body->remaining && body->empty_lines) {
-		hash_prefix (body->sum, "\r\n", 2, &body->remaining);
+		hash_prefix (body, "\r\n", 2);
 		body->empty_lines--;
 	}
 
+	/* Beyond l=, count committed empty lines without replaying them. */
+	body->canonicalized_length += 2 * body->empty_lines;
 	body->empty_lines = 0;
+
 	if (body->pending_space)
-		hash_prefix (body->sum, " ", 1, &body->remaining);
+		hash_prefix (body, " ", 1);
 
 	body->pending_space = FALSE;
 	body->line_has_data = body->any_data = TRUE;
-	hash_prefix (body->sum, data, length, &body->remaining);
+	hash_prefix (body, data, length);
 }
 
 static ssize_t
@@ -519,9 +536,9 @@ body_stream_write (GMimeStream *stream, const char *data, size_t length)
 			if (!body->line_has_data)
 				body->empty_lines++;
 			else if (body->pending_cr)
-				hash_prefix (body->sum, "\r\n", 2, &body->remaining);
+				hash_prefix (body, "\r\n", 2);
 			else
-				hash_prefix (body->sum, "\n", 1, &body->remaining);
+				hash_prefix (body, "\n", 1);
 
 			body->pending_cr = body->pending_space = FALSE;
 			body->line_has_data = FALSE;
@@ -599,7 +616,7 @@ _g_mime_dkim_body_stream_finish (GMimeStream *stream, gboolean limited, guint8 d
 		body_stream_content (body, "\r", 1);
 
 	if (body->line_has_data || (!body->relaxed && !body->any_data))
-		hash_prefix (body->sum, "\r\n", 2, &body->remaining);
+		hash_prefix (body, "\r\n", 2);
 
 	if (limited && body->remaining)
 		return invalid (error, "Signed body length exceeds canonicalized body length");
@@ -611,7 +628,7 @@ _g_mime_dkim_body_stream_finish (GMimeStream *stream, gboolean limited, guint8 d
 
 static gboolean
 body_digest (GMimeMessage *message, gboolean relaxed, gboolean limited, guint64 remaining,
-	     guint8 digest[32], GError **error)
+	     guint8 digest[32], guint64 *canonicalized_length, GError **error)
 {
 	GMimeFormatOptions *options = g_mime_format_options_new ();
 	GMimeStream *body = _g_mime_dkim_body_stream_new (relaxed, remaining);
@@ -632,6 +649,9 @@ body_digest (GMimeMessage *message, gboolean relaxed, gboolean limited, guint64 
 		g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errsv), "Cannot hash MIME content: %s", g_strerror (errsv));
 	} else {
 		valid = _g_mime_dkim_body_stream_finish (body, limited, digest, error);
+
+		if (canonicalized_length)
+			*canonicalized_length = ((DkimBodyStream *) body)->canonicalized_length;
 	}
 
 	g_mime_format_options_unref (options);
@@ -726,7 +746,7 @@ _g_mime_dkim_sign_header (GMimeMessage *message, GPtrArray *fields, guint instan
 		}
 	}
 
-	if (!body_digest (message, bc, FALSE, G_MAXUINT64, digest, error))
+	if (!body_digest (message, bc, FALSE, G_MAXUINT64, digest, NULL, error))
 		goto done;
 
 	bh = g_base64_encode (digest, sizeof digest);
@@ -828,79 +848,71 @@ g_mime_dkim_sign (GMimeMessage *message, const char *domain, const char *selecto
 	return TRUE;
 }
 
+static gboolean verify_header (GMimeMessage *message, GPtrArray *fields, guint index, gboolean ams,
+			       GResolver *resolver, GCancellable *cancellable, GMimeDkimVerifyFlags flags,
+			       GMimeDkimSignatureValidationResult *result, GError **error);
+
 /**
  * g_mime_dkim_verify:
- * @message: message to verify, before modifying signed headers or content
- * @signature_index: zero-based DKIM-Signature occurrence, counting from the top
+ * @message: message to verify
+ * @header: the DKIM-Signature header from @message to verify
  * @resolver: (nullable): TXT record resolver, or %NULL for the default resolver
- * @cancellable: (nullable): optional cancellable for the synchronous DNS query
+ * @flags: verification options
+ * @cancellable: (nullable): optional cancellable
  * @error: return location for a #GError
  *
- * Verifies one signature independently of all other signatures. A valid
- * signature authenticates the signing domain, not necessarily the author.
- * With l=, only that many canonicalized body octets were signed; unsigned
- * fields and appended content are not authenticated.
+ * Returns a result even for a malformed selected signature, a DNS failure, or
+ * a signature mismatch. Cancellation, inability to collect the message headers
+ * and a header not belonging to the message instead return %NULL. Only PASS authenticates
+ * the signing domain. %GMIME_DKIM_VERIFY_FLAGS_VERIFY_EXPIRED_SIGNATURES distinguishes an otherwise valid
+ * expired signature from one that has not been cryptographically checked.
  *
- * Returns: %TRUE only when the selected signature and body hash both verify
+ * Returns: (transfer full) (nullable): the selected signature's result
  */
-gboolean
-g_mime_dkim_verify (GMimeMessage *message, guint signature_index, GResolver *resolver,
+GMimeDkimSignatureValidationResult *
+g_mime_dkim_verify (GMimeMessage *message, GMimeHeader *header, GResolver *resolver, GMimeDkimVerifyFlags flags,
 		    GCancellable *cancellable, GError **error)
 {
-	return g_mime_dkim_verify_full (message, signature_index, resolver, cancellable, NULL, NULL, error);
-}
-
-static gboolean verify_header (GMimeMessage *message, GPtrArray *fields, guint index, gboolean ams,
-			       GResolver *resolver, GCancellable *cancellable, char **domain, char **selector, GError **error);
-
-/**
- * g_mime_dkim_verify_full:
- * @message: message to verify
- * @signature_index: zero-based DKIM-Signature occurrence, counting from the top
- * @resolver: (nullable): TXT record resolver
- * @cancellable: (nullable): optional cancellable
- * @domain: (out) (optional) (transfer full): claimed signing domain, or %NULL
- * @selector: (out) (optional) (transfer full): claimed selector, or %NULL
- * @error: return location for a #GError
- *
- * Like g_mime_dkim_verify(), but also returns the d= and s= tags when
- * available. Do not treat either value as authenticated on failure.
- *
- * Returns: %TRUE if the selected signature and body hash verify
- */
-gboolean
-g_mime_dkim_verify_full (GMimeMessage *message, guint signature_index, GResolver *resolver,
-			 GCancellable *cancellable, char **domain, char **selector, GError **error)
-{
+	GMimeDkimSignatureValidationResult *result;
+	guint index = G_MAXUINT;
 	GPtrArray *fields;
 
-	g_return_val_if_fail (GMIME_IS_MESSAGE (message), FALSE);
-
-	if (domain)
-		*domain = NULL;
-
-	if (selector)
-		*selector = NULL;
+	g_return_val_if_fail (GMIME_IS_MESSAGE (message), NULL);
+	g_return_val_if_fail (GMIME_IS_HEADER (header), NULL);
+	g_return_val_if_fail ((flags & ~GMIME_DKIM_VERIFY_FLAGS_VERIFY_EXPIRED_SIGNATURES) == 0, NULL);
 
 	if (g_cancellable_set_error_if_cancelled (cancellable, error))
-		return FALSE;
+		return NULL;
 
-	if (!(fields = _g_mime_dkim_get_headers (message, error)))
-		return FALSE;
-
-	for (guint i = 0; i < fields->len; i++) {
-		if (header_is (fields->pdata[i], "DKIM-Signature") && !signature_index--) {
-			gboolean valid = verify_header (message, fields, i, FALSE, resolver, cancellable, domain, selector, error);
-
-			g_ptr_array_unref (fields);
-
-			return valid;
-		}
+	if (g_mime_header_get_id (header) != GMIME_HEADER_DKIM_SIGNATURE) {
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Expected a DKIM-Signature header");
+		return NULL;
 	}
+
+	if (!(fields = get_headers (message, header, &index, error)))
+		return NULL;
+
+	if (index == G_MAXUINT) {
+		g_ptr_array_unref (fields);
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "DKIM-Signature header not found in message");
+		return NULL;
+	}
+
+	result = g_object_new (GMIME_TYPE_DKIM_SIGNATURE_VALIDATION_RESULT, NULL);
+	result->header = g_object_ref (header);
+
+	if (verify_header (message, fields, index, FALSE, resolver, cancellable, flags, result, &result->error))
+		result->status = GMIME_DKIM_SIGNATURE_STATUS_PASS;
 
 	g_ptr_array_unref (fields);
 
-	return invalid (error, "DKIM signature not found");
+	if (g_error_matches (result->error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+		g_propagate_error (error, g_steal_pointer (&result->error));
+		g_object_unref (result);
+		return NULL;
+	}
+
+	return result;
 }
 
 static gboolean
@@ -994,14 +1006,14 @@ done:
 }
 
 static gboolean
-number (const char *str, gsize max_digits, guint64 *result)
+number_span (const char *str, gsize len, gsize max_digits, guint64 *result)
 {
 	guint64 n = 0;
 
-	if (!str || !*str || strlen (str) > max_digits)
+	if (!len || len > max_digits)
 		return FALSE;
 
-	for (; *str; str++) {
+	for (; len; len--, str++) {
 		if (!g_ascii_isdigit (*str) || n > (G_MAXUINT64 - (*str - '0')) / 10)
 			return FALSE;
 
@@ -1011,6 +1023,73 @@ number (const char *str, gsize max_digits, guint64 *result)
 	*result = n;
 
 	return TRUE;
+}
+
+static gboolean
+number (const char *str, gsize max_digits, guint64 *result)
+{
+	return str && number_span (str, strlen (str), max_digits, result);
+}
+
+/* The last UTC second representable by GDateTime and DateTimeOffset. */
+#define MAX_TIMESTAMP G_GUINT64_CONSTANT (253402300799)
+
+static void
+set_timestamps (GMimeDkimSignatureValidationResult *result, gboolean has_t, guint64 t,
+		gboolean has_x, guint64 x, gint64 now)
+{
+	if (has_t && t <= MAX_TIMESTAMP)
+		result->timestamp = t;
+
+	if (has_x && x <= MAX_TIMESTAMP && (!has_t || x > t)) {
+		result->expires = x;
+		result->expiry_known = TRUE;
+		result->expired = (gint64) x < now;
+	}
+}
+
+/* A rejected tag list can still contain useful diagnostics. Never use these
+ * independently recovered numbers to make an authentication decision. */
+static void
+recover_numeric_tags (GMimeDkimSignatureValidationResult *result, const char *raw, gint64 now)
+{
+	enum { CREATION, EXPIRATION, LENGTH };
+	const char *inptr = strchr (raw, ':') + 1;
+	gboolean usable[3] = { FALSE };
+	gboolean seen[3] = { FALSE };
+	guint64 values[3] = { 0 };
+
+	while (*inptr) {
+		const char *end = inptr + strcspn (inptr, ";");
+		const char *next = *end ? end + 1 : end;
+		int tag;
+
+		inptr += strspn (inptr, " \t\r\n");
+
+		if (*inptr == 't' || *inptr == 'x' || *inptr == 'l') {
+			tag = *inptr == 't' ? CREATION : *inptr == 'x' ? EXPIRATION : LENGTH;
+			inptr++;
+
+			inptr += strspn (inptr, " \t\r\n");
+
+			if (*inptr == '=') {
+				inptr++;
+				inptr += strspn (inptr, " \t\r\n");
+
+				while (end > inptr && (wsp (end[-1]) || end[-1] == '\r' || end[-1] == '\n'))
+					end--;
+
+				usable[tag] = !seen[tag] && number_span (inptr, end - inptr, tag == LENGTH ? 76 : 12, &values[tag]);
+				seen[tag] = TRUE;
+			}
+		}
+
+		inptr = next;
+	}
+
+	set_timestamps (result, usable[CREATION], values[CREATION], usable[EXPIRATION], values[EXPIRATION], now);
+	result->has_body_length = usable[LENGTH];
+	result->body_length = values[LENGTH];
 }
 
 static char *
@@ -1200,15 +1279,18 @@ canonicalizations (const char *c, gboolean *header, gboolean *body)
 
 static gboolean
 verify_tags (GMimeMessage *message, GPtrArray *fields, guint index, gboolean ams, GHashTable *tags,
-			    GResolver *resolver, GCancellable *cancellable, GError **error)
+	     GResolver *resolver, GCancellable *cancellable, GMimeDkimVerifyFlags flags,
+	     GMimeDkimSignatureValidationResult *result, GError **error)
 {
+	guint64 length = G_MAXUINT64, total = G_MAXUINT64, timestamp = 0, expires = 0, instance;
 	const char *a, *h, *domain, *selector, *identity, *l, *t, *x, *q, *z;
-	guint64 length = G_MAXUINT64, timestamp = 0, expires, instance;
+	gboolean expired, valid_t, valid_x, valid_l, hashed;
 	GBytes *signature = NULL, *bh = NULL, *key = NULL;
+	gint64 now = g_get_real_time () / G_USEC_PER_SEC;
+	gboolean valid = FALSE, weak_key = FALSE;
 	const char *raw = fields->pdata[index];
 	gboolean ed, hc, bc, subdomain = FALSE;
 	GError *verify_error = NULL;
-	gboolean valid = FALSE;
 	char **names = NULL;
 	char *blank = NULL;
 	guint8 digest[32];
@@ -1217,6 +1299,46 @@ verify_tags (GMimeMessage *message, GPtrArray *fields, guint index, gboolean ams
 		return invalid (error, "Unexpected signature field");
 
 	identity = g_hash_table_lookup (tags, "i");
+	domain = g_hash_table_lookup (tags, "d");
+	selector = g_hash_table_lookup (tags, "s");
+	a = g_hash_table_lookup (tags, "a");
+	t = g_hash_table_lookup (tags, "t");
+	x = g_hash_table_lookup (tags, "x");
+	l = g_hash_table_lookup (tags, "l");
+
+	valid_t = !t || number (t, 12, &timestamp);
+	valid_x = !x || number (x, 12, &expires);
+	valid_l = !l || number (l, 76, &length);
+	expired = x && valid_x && (gint64) expires < now;
+
+	if (result) {
+		const char *b = g_hash_table_lookup (tags, "b");
+		char prefix[9];
+		gsize n = 0;
+
+		for (; b && *b && n < sizeof (prefix) - 1; b++) {
+			if (!wsp (*b))
+				prefix[n++] = *b;
+		}
+
+		if (n)
+			result->signature = g_strndup (prefix, n);
+
+		result->domain = g_strdup (domain);
+		result->selector = g_strdup (selector);
+		result->identity = g_strdup (identity);
+		result->algorithm = g_strdup (a);
+
+		set_timestamps (result, t && valid_t, timestamp, x && valid_x, expires, now);
+
+		if (!x)
+			result->expiry_known = TRUE;
+
+		if (l && valid_l) {
+			result->has_body_length = TRUE;
+			result->body_length = length;
+		}
+	}
 
 	if (ams) {
 		if (!number (identity, 2, &instance) || instance < 1 || instance > 50)
@@ -1224,9 +1346,6 @@ verify_tags (GMimeMessage *message, GPtrArray *fields, guint index, gboolean ams
 	} else if (g_strcmp0 (g_hash_table_lookup (tags, "v"), "1")) {
 		return invalid (error, "Missing or unsupported DKIM version");
 	}
-
-	domain = g_hash_table_lookup (tags, "d");
-	selector = g_hash_table_lookup (tags, "s");
 
 	if (!_g_mime_dkim_valid_domain (domain, FALSE) || !_g_mime_dkim_valid_domain (selector, TRUE))
 		return invalid (error, "Invalid signing domain or selector");
@@ -1240,22 +1359,23 @@ verify_tags (GMimeMessage *message, GPtrArray *fields, guint index, gboolean ams
 	if ((q && !query_supported (q)) || (z && !valid_copies (z)))
 		return invalid (error, "Invalid query method or copied headers");
 
-	a = g_hash_table_lookup (tags, "a");
 	ed = !g_strcmp0 (a, "ed25519-sha256");
+
+	if (result && !g_strcmp0 (a, "rsa-sha1")) {
+		result->status = GMIME_DKIM_SIGNATURE_STATUS_POLICY;
+		return invalid (error, "RSA-SHA1 is disabled");
+	}
 
 	if (!ed && g_strcmp0 (a, "rsa-sha256"))
 		return invalid (error, "Missing or unsupported signature algorithm");
 
-	t = g_hash_table_lookup (tags, "t");
-	x = g_hash_table_lookup (tags, "x");
-	l = g_hash_table_lookup (tags, "l");
+	if (!valid_t || !valid_x || (t && x && expires <= timestamp))
+		return invalid (error, "Invalid DKIM signature timestamp or expiration");
 
-	if ((t && !number (t, 12, &timestamp)) ||
-	    (x && (!number (x, 12, &expires) || (t && expires <= timestamp) ||
-		   expires < (guint64) (g_get_real_time () / G_USEC_PER_SEC))))
-		return invalid (error, "Malformed timestamp or expired signature");
+	if (expired && !(flags & GMIME_DKIM_VERIFY_FLAGS_VERIFY_EXPIRED_SIGNATURES))
+		return invalid (error, "DKIM signature expired");
 
-	if (l && !number (l, 76, &length))
+	if (!valid_l)
 		return invalid (error, "Invalid signed body length");
 
 	if (!canonicalizations (g_hash_table_lookup (tags, "c"), &hc, &bc))
@@ -1280,25 +1400,66 @@ verify_tags (GMimeMessage *message, GPtrArray *fields, guint index, gboolean ams
 
 	/* A body hash mismatch already invalidates the signature; no
 	 * selector lookup or public-key operation is needed in that case. */
-	if (!body_digest (message, bc, l != NULL, length, digest, error))
+	hashed = body_digest (message, bc, l != NULL, length, digest, &total, error);
+
+	if (result && (hashed || total != G_MAXUINT64)) {
+		result->canonicalized_length = total;
+		result->has_canonicalized_length = TRUE;
+	}
+
+	if (!hashed) {
+		if (result && total == G_MAXUINT64)
+			result->status = GMIME_DKIM_SIGNATURE_STATUS_TEMPERROR;
+
 		goto done;
+	}
 
 	if (memcmp (digest, g_bytes_get_data (bh, NULL), 32)) {
+		if (result) {
+			result->body_hash_status = result->cryptographic_validity = GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_INVALID;
+			result->status = GMIME_DKIM_SIGNATURE_STATUS_FAIL;
+		}
+
 		invalid (error, "DKIM body hash mismatch");
 		goto done;
 	}
 
+	if (result)
+		result->body_hash_status = GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_VALID;
+
 	if (!header_digest (fields, index, (const char * const *) names, blank, hc, ams, digest, error))
 		goto done;
 
-	if (!(key = _g_mime_dkim_lookup_key_full (resolver, domain, selector, ed, subdomain, cancellable, error)))
+	if (!(key = _g_mime_dkim_lookup_key_full (resolver, domain, selector, ed, subdomain, cancellable, error))) {
+		if (result && !g_error_matches (*error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_NOT_FOUND) &&
+		    !g_error_matches (*error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT) &&
+		    !g_error_matches (*error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA))
+			result->status = GMIME_DKIM_SIGNATURE_STATUS_TEMPERROR;
 		goto done;
+	}
 
-	if (!(valid = _g_mime_dkim_verify_digest (ed, key, digest, signature, &verify_error))) {
-		if (verify_error)
+	if (!(valid = _g_mime_dkim_verify_digest_full (ed, key, digest, signature, &weak_key, &verify_error))) {
+		if (verify_error) {
+			if (result && weak_key)
+				result->status = GMIME_DKIM_SIGNATURE_STATUS_POLICY;
+			else if (result && !g_error_matches (verify_error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA))
+				result->status = GMIME_DKIM_SIGNATURE_STATUS_TEMPERROR;
+
 			g_propagate_error (error, verify_error);
-		else
+		} else {
+			if (result) {
+				result->cryptographic_validity = GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_INVALID;
+				result->status = GMIME_DKIM_SIGNATURE_STATUS_FAIL;
+			}
+
 			invalid (error, "DKIM signature mismatch");
+		}
+	} else {
+		if (result)
+			result->cryptographic_validity = GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_VALID;
+
+		if (expired)
+			valid = invalid (error, "DKIM signature expired");
 	}
 
 done:
@@ -1313,22 +1474,20 @@ done:
 
 static gboolean
 verify_header (GMimeMessage *message, GPtrArray *fields, guint index, gboolean ams,
-	       GResolver *resolver, GCancellable *cancellable, char **domain, char **selector, GError **error)
+	       GResolver *resolver, GCancellable *cancellable, GMimeDkimVerifyFlags flags,
+	       GMimeDkimSignatureValidationResult *result, GError **error)
 {
 	GHashTable *tags;
 	gboolean valid;
 
-	if (!(tags = _g_mime_dkim_parse_tags (fields->pdata[index], error)))
+	if (!(tags = _g_mime_dkim_parse_tags (fields->pdata[index], error))) {
+		if (result)
+			recover_numeric_tags (result, fields->pdata[index], g_get_real_time () / G_USEC_PER_SEC);
+
 		return FALSE;
+	}
 
-	/* Return d= from the same signature we verify. This is a claimed
-	 * identity until verification succeeds. */
-	if (domain)
-		*domain = g_strdup (g_hash_table_lookup (tags, "d"));
-	if (selector)
-		*selector = g_strdup (g_hash_table_lookup (tags, "s"));
-
-	valid = verify_tags (message, fields, index, ams, tags, resolver, cancellable, error);
+	valid = verify_tags (message, fields, index, ams, tags, resolver, cancellable, flags, result, error);
 	g_hash_table_unref (tags);
 
 	return valid;
@@ -1338,5 +1497,5 @@ gboolean
 _g_mime_dkim_verify_header (GMimeMessage *message, GPtrArray *fields, guint index, gboolean ams,
 			    GResolver *resolver, GCancellable *cancellable, GError **error)
 {
-	return verify_header (message, fields, index, ams, resolver, cancellable, NULL, NULL, error);
+	return verify_header (message, fields, index, ams, resolver, cancellable, GMIME_DKIM_VERIFY_FLAGS_NONE, NULL, error);
 }

@@ -21,29 +21,15 @@
 
 #include <gmime/gmime.h>
 
-static GMimeDmarcIdentifierStatus
-dkim_status (const GError *error)
-{
-	if (g_error_matches (error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_NOT_FOUND) ||
-	    g_error_matches (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT))
-		return GMIME_DMARC_IDENTIFIER_PERM_ERROR;
-
-	if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA))
-		return GMIME_DMARC_IDENTIFIER_FAIL;
-
-	return GMIME_DMARC_IDENTIFIER_TEMP_ERROR;
-}
-
 static gboolean
 verify_file (const char *path, GResolver *resolver, GMimeDmarcVerifier *verifier)
 {
-	static const char *const names[] = { "NONE", "PASS", "FAIL", "TEMPERROR", "PERMERROR" };
 	GMimeAuthenticationMethodResult *method;
 	GMimeHeaderList *headers;
 	GMimeDmarcResult *result;
 	GMimeMessage *message;
 	GError *error = NULL;
-	GPtrArray *domains;
+	GPtrArray *signatures;
 	char *formatted;
 	GArray *ids;
 
@@ -57,13 +43,12 @@ verify_file (const char *path, GResolver *resolver, GMimeDmarcVerifier *verifier
 
 	headers = g_mime_entity_get_header_list (GMIME_ENTITY (message));
 	ids = g_array_new (FALSE, FALSE, sizeof (GMimeDmarcIdentifier));
-	domains = g_ptr_array_new_with_free_func (g_free);
+	signatures = g_ptr_array_new_with_free_func (g_object_unref);
 
 	for (int i = 0; i < g_mime_header_list_get_count (headers); i++) {
 		GMimeHeader *header = g_mime_header_list_get_header_at (headers, i);
-		char *domain, *selector, *d, *s;
+		GMimeDkimSignatureValidationResult *signature;
 		GMimeDmarcIdentifier id;
-		gboolean valid;
 
 		if (g_mime_header_get_id (header) != GMIME_HEADER_DKIM_SIGNATURE)
 			continue;
@@ -73,23 +58,23 @@ verify_file (const char *path, GResolver *resolver, GMimeDmarcVerifier *verifier
 			break;
 		}
 
-		valid = g_mime_dkim_verify_full (message, ids->len, resolver, NULL, &domain, &selector, &error);
-		id.status = valid ? GMIME_DMARC_IDENTIFIER_PASS : dkim_status (error);
-		id.domain = domain;
-
+		signature = g_mime_dkim_verify (message, header, resolver, GMIME_DKIM_VERIFY_FLAGS_NONE, NULL, &error);
+		if (!signature) {
+			g_printerr ("%s: %s\n", path, error->message);
+			g_error_free (error);
+			g_array_unref (ids);
+			g_ptr_array_unref (signatures);
+			g_object_unref (message);
+			return FALSE;
+		}
+		g_mime_dmarc_identifier_from_dkim_result (&id, signature);
 		g_array_append_val (ids, id);
-		g_ptr_array_add (domains, domain);
-
-		d = g_strescape (domain ? domain : "?", NULL);
-		s = g_strescape (selector ? selector : "?", NULL);
-
-		g_print ("  DKIM d=%s; s=%s -> %s%s%s\n", d, s, names[id.status],
-			 error ? ": " : "", error ? error->message : "");
-
-		g_free (d);
-		g_free (s);
-		g_free (selector);
-		g_clear_error (&error);
+		g_ptr_array_add (signatures, signature);
+		method = g_mime_dkim_signature_validation_result_to_authentication_method_result (signature);
+		formatted = g_mime_authentication_method_result_to_string (method);
+		g_print ("  %s\n", formatted);
+		g_free (formatted);
+		g_object_unref (method);
 	}
 
 	if (!ids->len)
@@ -120,7 +105,7 @@ verify_file (const char *path, GResolver *resolver, GMimeDmarcVerifier *verifier
 	}
 
 	g_array_unref (ids);
-	g_ptr_array_unref (domains);
+	g_ptr_array_unref (signatures);
 	g_object_unref (message);
 
 	if (!result)

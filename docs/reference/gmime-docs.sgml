@@ -9,6 +9,7 @@
 <!ENTITY GMimeReceivedClause SYSTEM "xml/gmime-received-clause.xml">
 <!ENTITY GMimeReceived SYSTEM "xml/gmime-received.xml">
 <!ENTITY GMimeAuthenticationResults SYSTEM "xml/gmime-authentication-results.xml">
+<!ENTITY GMimeDkim SYSTEM "xml/gmime-dkim.xml">
 <!ENTITY GMimeAnonymizer SYSTEM "xml/gmime-anonymizer.xml">
 <!ENTITY GMimeHeaderListCollection SYSTEM "xml/gmime-header-list-collection.xml">
 <!ENTITY GMimeContentType SYSTEM "xml/gmime-content-type.xml">
@@ -311,6 +312,7 @@ string utilities, file utilities, a main loop abstraction, and so on.
       &GMimeReceivedClause;
       &GMimeReceived;
       &GMimeAuthenticationResults;
+      &GMimeDkim;
       &GMimeAnonymizer;
       &GMimeHeaderListCollection;
       &GMimeContentType;

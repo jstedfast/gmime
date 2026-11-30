@@ -182,8 +182,12 @@ verify_message (Zone *zone, const guint8 *data, gsize length, GMimeContentStorag
 		for (int i = 0; i < g_mime_header_list_get_count (list) && index < 16; i++) {
 			GMimeHeader *header = g_mime_header_list_get_header_at (list, i);
 			if (g_mime_header_get_id (header) == GMIME_HEADER_DKIM_SIGNATURE) {
-				gboolean ok = g_mime_dkim_verify (message, index++, G_RESOLVER (zone), NULL, &error);
-				record_result (trace, ok, !ok, error);
+				GMimeDkimSignatureValidationResult *result = g_mime_dkim_verify (message, header, G_RESOLVER (zone),
+												 GMIME_DKIM_VERIFY_FLAGS_NONE, NULL, &error);
+				int status = result ? (int) g_mime_dkim_signature_validation_result_get_status (result) : -1;
+				record_result (trace, status, result == NULL, error);
+				g_clear_object (&result);
+				index++;
 				error = NULL;
 			}
 		}
@@ -277,7 +281,7 @@ fuzz_dmarc_verifier (const guint8 *data, gsize length)
 	GMimeDmarcResult *direct, *supplied;
 	GMimeDmarcIdentifier input, *spf = NULL;
 	GMimeDmarcIdentifier ids[8];
-	char *domains[8] = { NULL };
+	GMimeDkimSignatureValidationResult *signatures[G_N_ELEMENTS (ids)];
 	guint count = 0;
 	gint64 start = g_get_real_time () / G_USEC_PER_SEC;
 
@@ -313,16 +317,16 @@ fuzz_dmarc_verifier (const guint8 *data, gsize length)
 	GMimeHeaderList *headers = g_mime_entity_get_header_list (GMIME_ENTITY (message));
 	for (int i = 0; i < g_mime_header_list_get_count (headers) && count < G_N_ELEMENTS (ids); i++) {
 		GMimeHeader *field = g_mime_header_list_get_header_at (headers, i);
-		GError *error = NULL;
 		if (g_mime_header_get_id (field) != GMIME_HEADER_DKIM_SIGNATURE)
 			continue;
-		gboolean ok = g_mime_dkim_verify_full (message, count, G_RESOLVER (zone), NULL, &domains[count], NULL, &error);
-		ids[count].status = ok ? GMIME_DMARC_IDENTIFIER_PASS :
-			g_error_matches (error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_TEMPORARY_FAILURE) ?
-			GMIME_DMARC_IDENTIFIER_TEMP_ERROR : GMIME_DMARC_IDENTIFIER_FAIL;
-		ids[count].domain = domains[count];
+		signatures[count] = g_mime_dkim_verify (message, field, G_RESOLVER (zone), GMIME_DKIM_VERIFY_FLAGS_NONE, NULL, NULL);
+		if (signatures[count]) {
+			g_mime_dmarc_identifier_from_dkim_result (&ids[count], signatures[count]);
+		} else {
+			ids[count].status = GMIME_DMARC_IDENTIFIER_PERM_ERROR;
+			ids[count].domain = NULL;
+		}
 		count++;
-		g_clear_error (&error);
 	}
 	supplied = g_mime_dmarc_verifier_verify_with_results (verifier, message, ids, count, spf, NULL, NULL);
 	FUZZ_CHECK (supplied != NULL, "No DMARC decision with precomputed DKIM results");
@@ -335,7 +339,7 @@ fuzz_dmarc_verifier (const guint8 *data, gsize length)
 			    g_mime_dmarc_result_get_spf_aligned (direct) == g_mime_dmarc_result_get_spf_aligned (supplied),
 			    "DMARC decision differs with precomputed DKIM results");
 	for (guint i = 0; i < count; i++)
-		g_free (domains[i]);
+		g_clear_object (&signatures[i]);
 	g_mime_dmarc_result_free (supplied);
 	g_mime_dmarc_result_free (direct);
 	g_object_unref (verifier);

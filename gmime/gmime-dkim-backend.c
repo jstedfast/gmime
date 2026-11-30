@@ -18,16 +18,11 @@
  *  02110-1301, USA.
  */
 
-/* The wire-format choices follow MimeKit's DkimPublicKeyRecord and
- * Ed25519DigestSigner (Jeffrey Stedfast); provider operations are native.
- */
-
 #ifdef HAVE_CONFIG_H
 #include <config.h>
 #endif
 
 #include <string.h>
-
 #include <gio/gio.h>
 
 #include "gmime-dkim-backend-private.h"
@@ -207,9 +202,9 @@ done:
 static gboolean
 import_public_key (gnutls_pubkey_t key, gboolean ed25519, GBytes *bytes)
 {
+	gnutls_datum_t data, modulus, exponent;
 	const guint8 *seq, *m, *e;
 	gsize len, mlen, elen;
-	gnutls_datum_t data, modulus, exponent;
 
 	if (g_bytes_get_size (bytes) > G_MAXINT)
 		return FALSE;
@@ -245,8 +240,8 @@ import_public_key (gnutls_pubkey_t key, gboolean ed25519, GBytes *bytes)
 }
 
 gboolean
-_g_mime_dkim_verify_digest (gboolean ed25519, GBytes *bytes, const guint8 digest[32],
-			    GBytes *signature, GError **error)
+_g_mime_dkim_verify_digest_full (gboolean ed25519, GBytes *bytes, const guint8 digest[32],
+				 GBytes *signature, gboolean *weak_key, GError **error)
 {
 	gnutls_datum_t hash = { (unsigned char *) digest, 32 }, sig;
 	gnutls_pubkey_t key;
@@ -267,6 +262,8 @@ _g_mime_dkim_verify_digest (gboolean ed25519, GBytes *bytes, const guint8 digest
 	type = gnutls_pubkey_get_pk_algorithm (key, &bits);
 
 	if (!valid_key (ed25519, type, bits)) {
+		if (weak_key)
+			*weak_key = !ed25519 && type == GNUTLS_PK_RSA && bits > 0 && bits < 1024;
 		invalid_key (error);
 		goto done;
 	}
@@ -381,8 +378,8 @@ _g_mime_dkim_sign_digest (gboolean ed25519, GBytes *pem, const guint8 digest[32]
 }
 
 gboolean
-_g_mime_dkim_verify_digest (gboolean ed25519, GBytes *bytes, const guint8 digest[32],
-			    GBytes *signature, GError **error)
+_g_mime_dkim_verify_digest_full (gboolean ed25519, GBytes *bytes, const guint8 digest[32],
+				 GBytes *signature, gboolean *weak_key, GError **error)
 {
 	const guint8 *seq, *data, *sig;
 	gsize len, size, slen;
@@ -408,6 +405,9 @@ _g_mime_dkim_verify_digest (gboolean ed25519, GBytes *bytes, const guint8 digest
 	}
 
 	if (!valid_key (ed25519, key)) {
+		if (weak_key)
+			*weak_key = !ed25519 && key && EVP_PKEY_base_id (key) == EVP_PKEY_RSA &&
+				EVP_PKEY_bits (key) > 0 && EVP_PKEY_bits (key) < 1024;
 		EVP_PKEY_free (key);
 		invalid_key (error);
 		return FALSE;
@@ -451,11 +451,17 @@ _g_mime_dkim_sign_digest (gboolean ed25519, GBytes *pem, const guint8 digest[32]
 }
 
 gboolean
-_g_mime_dkim_verify_digest (gboolean ed25519, GBytes *key, const guint8 digest[32],
-			    GBytes *signature, GError **error)
+_g_mime_dkim_verify_digest_full (gboolean ed25519, GBytes *key, const guint8 digest[32],
+				 GBytes *signature, gboolean *weak_key, GError **error)
 {
 	g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "DKIM crypto support is disabled");
 	return FALSE;
 }
 
 #endif
+
+gboolean
+_g_mime_dkim_verify_digest (gboolean ed25519, GBytes *key, const guint8 digest[32], GBytes *signature, GError **error)
+{
+	return _g_mime_dkim_verify_digest_full (ed25519, key, digest, signature, NULL, error);
+}

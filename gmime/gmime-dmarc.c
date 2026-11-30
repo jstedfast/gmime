@@ -470,27 +470,67 @@ discover_policy (TreeWalk *walk, GMimeDmarcResult *result)
 	return psd;
 }
 
+/**
+ * g_mime_dmarc_identifier_from_dkim_result:
+ * @identifier: (out caller-allocates): the DMARC identifier to initialize
+ * @result: a DKIM validation result
+ *
+ * Maps the overall DKIM verdict, not cryptographic validity, to DMARC evidence.
+ * The domain is borrowed from @result and is valid while @result is alive.
+ */
+void
+g_mime_dmarc_identifier_from_dkim_result (GMimeDmarcIdentifier *identifier, GMimeDkimSignatureValidationResult *result)
+{
+	g_return_if_fail (identifier != NULL);
+	g_return_if_fail (GMIME_IS_DKIM_SIGNATURE_VALIDATION_RESULT (result));
+
+	identifier->domain = g_mime_dkim_signature_validation_result_get_domain (result);
+
+	switch (g_mime_dkim_signature_validation_result_get_status (result)) {
+	case GMIME_DKIM_SIGNATURE_STATUS_PASS:
+		identifier->status = GMIME_DMARC_IDENTIFIER_PASS;
+		break;
+	case GMIME_DKIM_SIGNATURE_STATUS_POLICY:
+	case GMIME_DKIM_SIGNATURE_STATUS_FAIL:
+		identifier->status = GMIME_DMARC_IDENTIFIER_FAIL;
+		break;
+	case GMIME_DKIM_SIGNATURE_STATUS_TEMPERROR:
+		identifier->status = GMIME_DMARC_IDENTIFIER_TEMP_ERROR;
+		break;
+	case GMIME_DKIM_SIGNATURE_STATUS_PERMERROR:
+		identifier->status = GMIME_DMARC_IDENTIFIER_PERM_ERROR;
+		break;
+	}
+}
+
 static void
 verify_dkim (Verification *ctx)
 {
-	guint count = count_headers (ctx->message, GMIME_HEADER_DKIM_SIGNATURE);
+	GMimeHeaderList *headers = g_mime_entity_get_header_list (GMIME_ENTITY (ctx->message));
 
 	ctx->dkim = g_ptr_array_new_with_free_func (identifier_free);
-	for (guint i = 0; i < MIN (count, ctx->verifier->max_dkim_signatures) && !cancelled (ctx); i++) {
-		GMimeDmarcIdentifier *id = g_new0 (GMimeDmarcIdentifier, 1);
-		GError *error = NULL;
-		char *domain = NULL;
 
-		if (g_mime_dkim_verify_full (ctx->message, i, ctx->verifier->resolver, ctx->cancellable, &domain, NULL, &error))
-			id->status = GMIME_DMARC_IDENTIFIER_PASS;
-		else if (g_error_matches (error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_NOT_FOUND) ||
-			 g_error_matches (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT))
+	for (int i = 0; i < g_mime_header_list_get_count (headers) && ctx->dkim->len < ctx->verifier->max_dkim_signatures && !cancelled (ctx); i++) {
+		GMimeHeader *header = g_mime_header_list_get_header_at (headers, i);
+		GMimeDkimSignatureValidationResult *result;
+		GMimeDmarcIdentifier *id;
+		GError *error = NULL;
+
+		if (g_mime_header_get_id (header) != GMIME_HEADER_DKIM_SIGNATURE)
+			continue;
+
+		id = g_new0 (GMimeDmarcIdentifier, 1);
+		result = g_mime_dkim_verify (ctx->message, header, ctx->verifier->resolver, GMIME_DKIM_VERIFY_FLAGS_NONE,
+					     ctx->cancellable, &error);
+
+		if (result) {
+			g_mime_dmarc_identifier_from_dkim_result (id, result);
+			id->domain = g_strdup (id->domain);
+			g_object_unref (result);
+		} else {
 			id->status = GMIME_DMARC_IDENTIFIER_PERM_ERROR;
-		else if (error && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA))
-			id->status = GMIME_DMARC_IDENTIFIER_TEMP_ERROR;
-		else
-			id->status = GMIME_DMARC_IDENTIFIER_FAIL;
-		id->domain = domain;
+		}
+
 		g_ptr_array_add (ctx->dkim, id);
 		consume_error (ctx, error);
 	}

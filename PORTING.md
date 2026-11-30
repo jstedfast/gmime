@@ -1316,6 +1316,27 @@ MIME objects, compression, OpenPGP detection and parsing remain available
 to GNOME bindings, including builds without cryptography. Binding clients
 that need crypto must supply GPGME and integration bindings themselves.
 
+### Preserve DKIM verification warnings
+
+Pass the message and its `DKIM-Signature` header to `g_mime_dkim_verify()`.
+A non-NULL result does not mean success: it can also report a bad signature,
+a missing key, a temporary resolver failure, or a policy rejection.
+Only `GMIME_DKIM_SIGNATURE_STATUS_PASS` authenticates the signing
+domain. Cancellation returns `NULL` and a `GError`, not a signature verdict.
+
+By default, an expired signature returns `PERMERROR` without hashing the body
+or querying DNS. To report “valid, but expired”, use
+`GMIME_DKIM_VERIFY_FLAGS_VERIFY_EXPIRED_SIGNATURES`. Require `get_expired(result, &expired)`
+to return true, `expired` to be true, and `get_cryptographic_validity()` to
+return `GMIME_DKIM_CRYPTOGRAPHIC_VALIDITY_VALID`. This does not turn an
+expired signature into a DKIM or DMARC pass. If another check fails in this
+mode, its status and reason are returned and the expired flag remains set.
+
+To warn about an unsigned body suffix on a cryptographically valid signature,
+check `get_body_coverage()` for `GMIME_DKIM_BODY_COVERAGE_PARTIAL`. An `l=`
+equal to the canonicalized length covers the entire body. An oversized `l=`
+reports `LENGTH_EXCEEDS_BODY` and `PERMERROR`, even if the body hash matches.
+
 ### Migrate Autocrypt peer tracking
 
 The existing Autocrypt header and extraction APIs remain available. If your
