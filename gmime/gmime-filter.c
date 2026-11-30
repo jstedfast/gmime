@@ -26,8 +26,6 @@
 #include <string.h> /* for memcpy */
 
 #include "gmime-filter.h"
-
-
 #include "gmime-object-private.h"
 
 /**
@@ -56,7 +54,6 @@ static void filter_reset (GMimeFilter *filter);
 
 
 static GObjectClass *parent_class = NULL;
-
 
 
 G_DEFINE_ABSTRACT_TYPE_WITH_PRIVATE (GMimeFilter, g_mime_filter, G_TYPE_OBJECT)

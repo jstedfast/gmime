@@ -1163,7 +1163,7 @@ test_ah_injection (void)
 					throw (exception_new ("inner_after, but no encrypted part!\n"));
 				
 				gpgme_ctx_t ctx = test_crypto_context (GPGME_PROTOCOL_OpenPGP);
-				GMimeEntity *cleartext = g_mime_multipart_encrypted_decrypt (encrypted, ctx, NULL, NULL, &err);
+				GMimeEntity *cleartext = g_mime_multipart_encrypted_decrypt (encrypted, ctx, NULL, NULL, NULL, &err);
 				gpgme_release (ctx);
 
 				if (!cleartext)

@@ -174,7 +174,7 @@ test_mime (gpgme_ctx_t ctx, gpgme_key_t visible, gpgme_key_t hidden)
 			g_assert_nonnull (encrypted);
 			g_assert_cmpint (gpgme_get_armor (ctx), ==, sign);
 			g_assert_cmpint (gpgme_get_textmode (ctx), ==, !sign);
-			decrypted = g_mime_multipart_encrypted_decrypt (encrypted, ctx, &result, &verified, &error);
+			decrypted = g_mime_multipart_encrypted_decrypt (encrypted, ctx, NULL, &result, &verified, &error);
 			g_assert_no_error (error);
 			g_assert_true (GMIME_IS_TEXT_PART (decrypted));
 			check_recipients (result, keyid, 1);

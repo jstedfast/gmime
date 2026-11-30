@@ -239,6 +239,7 @@ g_mime_multipart_encrypted_encrypt (gpgme_ctx_t ctx, GMimeEntity *entity, gboole
  * g_mime_multipart_encrypted_decrypt: (skip)
  * @encrypted: a #GMimeMultipartEncrypted
  * @ctx: a borrowed GPGME OpenPGP context
+ * @options: (nullable): parser options for the decrypted entity, or %NULL for defaults
  * @decrypt_result: (out) (optional): a retained decryption result
  * @verify_result: (out) (optional): a retained verification result
  * @err: a #GError
@@ -257,7 +258,7 @@ g_mime_multipart_encrypted_encrypt (gpgme_ctx_t ctx, GMimeEntity *entity, gboole
  **/
 GMimeEntity *
 g_mime_multipart_encrypted_decrypt (GMimeMultipartEncrypted *encrypted, gpgme_ctx_t ctx,
-				    gpgme_decrypt_result_t *decrypt_result,
+				    GMimeParserOptions *options, gpgme_decrypt_result_t *decrypt_result,
 				    gpgme_verify_result_t *verify_result, GError **err)
 {
 	const char *value, *supported = "application/pgp-encrypted";
@@ -351,7 +352,7 @@ g_mime_multipart_encrypted_decrypt (GMimeMultipartEncrypted *encrypted, gpgme_ct
 	}
 	
 	g_object_unref (ciphertext);
-	decrypted = _g_mime_gpgme_parse (stream, err);
+	decrypted = _g_mime_gpgme_parse (stream, options, err);
 	g_object_unref (stream);
 	
 	return decrypted;

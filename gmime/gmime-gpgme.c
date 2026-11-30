@@ -597,7 +597,7 @@ _g_mime_gpgme_serialize (GMimeEntity *entity, GError **error)
 }
 
 GMimeEntity *
-_g_mime_gpgme_parse (GMimeStream *stream, GError **error)
+_g_mime_gpgme_parse (GMimeStream *stream, GMimeParserOptions *options, GError **error)
 {
 	GMimeFilter *filter = g_mime_filter_dos2unix_new (FALSE);
 	GMimeStream *normalized = g_mime_stream_mem_new ();
@@ -614,7 +614,7 @@ _g_mime_gpgme_parse (GMimeStream *stream, GError **error)
 	    g_mime_stream_flush ((GMimeStream *) filtered) < 0 || g_mime_stream_reset (normalized) < 0) {
 		_g_mime_gpgme_io_error (error);
 	} else {
-		entity = g_mime_entity_load (NULL, normalized, error);
+		entity = g_mime_entity_load (options, normalized, error);
 
 		if (!entity && (!error || !*error))
 			g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR,

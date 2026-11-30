@@ -104,6 +104,7 @@ then we have ourselves a winner I guess...\n"
 static void
 test_multipart_signed (gpgme_ctx_t ctx)
 {
+	GMimeParserOptions *options;
 	GMimeMessagePrivate *priv;
 	gpgme_verify_result_t signatures = NULL;
 	gpgme_sigsum_t status;
@@ -117,7 +118,16 @@ test_multipart_signed (gpgme_ctx_t ctx)
 	g_mime_text_part_set_text (part, MULTIPART_SIGNED_CONTENT);
 	
 	/* sign the part */
-	mps = g_mime_multipart_signed_sign (ctx, (GMimeEntity *) part, NULL, &err);
+	options = g_mime_parser_options_new ();
+	g_mime_parser_options_set_max_header_length (options, 1);
+
+	g_assert_null (g_mime_multipart_signed_sign (ctx, (GMimeEntity *) part, options, NULL, &err));
+	g_assert_error (err, GMIME_ERROR, GMIME_ERROR_HEADER_TOO_LONG);
+	g_clear_error (&err);
+
+	g_mime_parser_options_unref (options);
+
+	mps = g_mime_multipart_signed_sign (ctx, (GMimeEntity *) part, NULL, NULL, &err);
 	g_object_unref (part);
 	
 	if (err != NULL) {
@@ -232,6 +242,7 @@ test_multipart_encrypted (gpgme_ctx_t ctx, gboolean sign,
 			  GMimeStream *cleartext, GMimeStream *stream,
 			  const char *session_key)
 {
+	GMimeParserOptions *options;
 	GMimeMessagePrivate *priv;
 	GMimeFormatOptions *format = g_mime_format_options_get_default ();
 	gpgme_sigsum_t status;
@@ -269,7 +280,19 @@ test_multipart_encrypted (gpgme_ctx_t ctx, gboolean sign,
 	/* okay, now to test our decrypt function... */
 	g_assert_cmpuint (gpgme_set_ctx_flag (ctx, "export-session-key", "1"), ==, 0);
 	g_assert_cmpuint (gpgme_set_ctx_flag (ctx, "override-session-key", session_key ? session_key : ""), ==, 0);
-	decrypted = g_mime_multipart_encrypted_decrypt (mpe, ctx, &result, &signatures, &err);
+
+	options = g_mime_parser_options_new ();
+	g_mime_parser_options_set_max_header_length (options, 1);
+
+	g_assert_null (g_mime_multipart_encrypted_decrypt (mpe, ctx, options, &result, NULL, &err));
+	g_assert_error (err, GMIME_ERROR, GMIME_ERROR_HEADER_TOO_LONG);
+	g_assert_nonnull (result);
+
+	g_clear_pointer (&result, gpgme_result_unref);
+	g_mime_parser_options_unref (options);
+	g_clear_error (&err);
+
+	decrypted = g_mime_multipart_encrypted_decrypt (mpe, ctx, NULL, &result, &signatures, &err);
 	g_assert_cmpstr (gpgme_get_ctx_flag (ctx, "export-session-key"), ==, "1");
 	g_assert_cmpstr (gpgme_get_ctx_flag (ctx, "override-session-key"), ==, session_key ? session_key : "");
 	gpgme_set_ctx_flag (ctx, "override-session-key", "");
@@ -591,7 +614,7 @@ test_context_settings (gpgme_ctx_t ctx)
 			gpgme_set_armor (ctx, armor);
 			gpgme_set_textmode (ctx, textmode);
 			part = create_mime_part ();
-			signed_part = g_mime_multipart_signed_sign (ctx, GMIME_ENTITY (part), &signed_result, &error);
+			signed_part = g_mime_multipart_signed_sign (ctx, GMIME_ENTITY (part), NULL, &signed_result, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (signed_part);
 			assert_context (ctx, armor, textmode, key->subkeys->fpr);
@@ -601,6 +624,7 @@ test_context_settings (gpgme_ctx_t ctx)
 			assert_context (ctx, armor, textmode, key->subkeys->fpr);
 			gpgme_result_unref (verified);
 			gpgme_result_unref (signed_result);
+
 			{
 				GMimePart *signature = GMIME_PART (g_mime_multipart_get_part (GMIME_MULTIPART (signed_part), 1));
 				GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("invalid", 7);
@@ -617,13 +641,14 @@ test_context_settings (gpgme_ctx_t ctx)
 				g_clear_error (&error);
 				assert_context (ctx, armor, textmode, key->subkeys->fpr);
 			}
+
 			g_object_unref (signed_part);
 			encrypted = g_mime_multipart_encrypted_encrypt (ctx, GMIME_ENTITY (part), TRUE,
 								      GPGME_ENCRYPT_ALWAYS_TRUST, recipients, NULL, NULL, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (encrypted);
 			assert_context (ctx, armor, textmode, key->subkeys->fpr);
-			decrypted = g_mime_multipart_encrypted_decrypt (encrypted, ctx, &decrypted_result, &verified, &error);
+			decrypted = g_mime_multipart_encrypted_decrypt (encrypted, ctx, NULL, &decrypted_result, &verified, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (decrypted);
 			g_assert_nonnull (decrypted_result->session_key);
@@ -642,13 +667,14 @@ test_context_settings (gpgme_ctx_t ctx)
 				g_object_unref (stream);
 				decrypted_result = NULL;
 				verified = NULL;
-				g_assert_null (g_mime_multipart_encrypted_decrypt (encrypted, ctx, &decrypted_result, &verified, &error));
+				g_assert_null (g_mime_multipart_encrypted_decrypt (encrypted, ctx, NULL, &decrypted_result, &verified, &error));
 				g_assert_nonnull (error);
 				g_clear_pointer (&decrypted_result, gpgme_result_unref);
 				g_clear_pointer (&verified, gpgme_result_unref);
 				g_clear_error (&error);
 				assert_context (ctx, armor, textmode, key->subkeys->fpr);
 			}
+
 			g_object_unref (encrypted);
 			g_assert_true (g_mime_part_openpgp_sign (part, ctx, NULL, &error));
 			g_assert_no_error (error);
@@ -727,7 +753,7 @@ test_crypto_errors (gpgme_ctx_t ctx)
 	g_assert_null (g_mime_application_pkcs7_mime_sign (ctx, GMIME_ENTITY (part), &signed_result, &error));
 	g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PROTOCOL_ERROR);
 	g_clear_error (&error);
-	g_assert_false (g_mime_application_pkcs7_mime_verify (pkcs7, ctx, &entity, &verified, &error));
+	g_assert_false (g_mime_application_pkcs7_mime_verify (pkcs7, ctx, NULL, &entity, &verified, &error));
 	g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PROTOCOL_ERROR);
 	g_assert_null (entity);
 	g_assert_null (verified);
@@ -746,17 +772,17 @@ test_crypto_errors (gpgme_ctx_t ctx)
 	g_assert_nonnull (error);
 	g_assert_null (verified);
 	g_clear_error (&error);
-	g_assert_null (g_mime_multipart_encrypted_decrypt (encrypted, ctx, &decrypted, &verified, &error));
+	g_assert_null (g_mime_multipart_encrypted_decrypt (encrypted, ctx, NULL, &decrypted, &verified, &error));
 	g_assert_nonnull (error);
 	g_assert_null (decrypted);
 	g_assert_null (verified);
 	g_clear_error (&error);
-	g_assert_false (g_mime_application_pkcs7_mime_verify (pkcs7, cms, &entity, &verified, &error));
+	g_assert_false (g_mime_application_pkcs7_mime_verify (pkcs7, cms, NULL, &entity, &verified, &error));
 	g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
 	g_assert_null (entity);
 	g_assert_null (verified);
 	g_clear_error (&error);
-	g_assert_null (g_mime_application_pkcs7_mime_decrypt (pkcs7, cms, &decrypted, &error));
+	g_assert_null (g_mime_application_pkcs7_mime_decrypt (pkcs7, cms, NULL, &decrypted, &error));
 	g_assert_nonnull (error);
 	g_assert_null (decrypted);
 	g_clear_error (&error);

@@ -187,6 +187,7 @@ sign_prepare (GMimeEntity *mime_part)
  * g_mime_multipart_signed_sign: (skip)
  * @ctx: a borrowed GPGME OpenPGP or CMS context
  * @entity: MIME part to sign
+ * @options: (nullable): parser options for reconstructing the signed content, or %NULL for defaults
  * @result: (out) (optional): a retained native signing result
  * @err: a #GError
  *
@@ -201,12 +202,12 @@ sign_prepare (GMimeEntity *mime_part)
  **/
 GMimeMultipartSigned *
 g_mime_multipart_signed_sign (gpgme_ctx_t ctx, GMimeEntity *entity,
-			      gpgme_sign_result_t *result, GError **err)
+			      GMimeParserOptions *options, gpgme_sign_result_t *result, GError **err)
 {
-	GMimeStreamFilter *filtered;
-	GMimeStream *stream, *sigstream;
 	gpgme_sign_result_t signed_result = NULL;
+	GMimeStream *stream, *sigstream;
 	GMimeContentType *content_type;
+	GMimeStreamFilter *filtered;
 	GMimeMultipartSigned *mps;
 	GMimeContent *content;
 	GMimePart *signature;
@@ -303,7 +304,7 @@ g_mime_multipart_signed_sign (gpgme_ctx_t ctx, GMimeEntity *entity,
 	
 	/* construct the content part */
 	parser = g_mime_parser_new_with_stream (stream);
-	entity = g_mime_parser_construct_part (parser, NULL, err);
+	entity = g_mime_parser_construct_part (parser, options, err);
 	g_object_unref (stream);
 	g_object_unref (parser);
 

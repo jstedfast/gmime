@@ -16,7 +16,7 @@ G_GNUC_INTERNAL char *_g_mime_gpgme_micalg (gpgme_ctx_t ctx, gpgme_sign_result_t
 G_GNUC_INTERNAL gboolean _g_mime_gpgme_io_error (GError **error);
 G_GNUC_INTERNAL GMimeStream *_g_mime_gpgme_decode (GMimePart *part, GError **error);
 G_GNUC_INTERNAL GMimeStream *_g_mime_gpgme_serialize (GMimeEntity *entity, GError **error);
-G_GNUC_INTERNAL GMimeEntity *_g_mime_gpgme_parse (GMimeStream *stream, GError **error);
+G_GNUC_INTERNAL GMimeEntity *_g_mime_gpgme_parse (GMimeStream *stream, GMimeParserOptions *options, GError **error);
 
 #endif
 

@@ -38,6 +38,7 @@ gboolean g_mime_gpgme_decrypt (gpgme_ctx_t ctx, gboolean verify, GMimeStream *in
 			      GError **error);
 
 GMimeMultipartSigned *g_mime_multipart_signed_sign (gpgme_ctx_t ctx, GMimeEntity *entity,
+						   GMimeParserOptions *options,
 						   gpgme_sign_result_t *result, GError **err);
 gboolean g_mime_multipart_signed_verify (GMimeMultipartSigned *mps, gpgme_ctx_t ctx,
 					gpgme_verify_result_t *result, GError **err);
@@ -48,6 +49,7 @@ GMimeMultipartEncrypted *g_mime_multipart_encrypted_encrypt (gpgme_ctx_t ctx, GM
 							     gpgme_encrypt_result_t *encrypt_result,
 							     gpgme_sign_result_t *sign_result, GError **err);
 GMimeEntity *g_mime_multipart_encrypted_decrypt (GMimeMultipartEncrypted *encrypted, gpgme_ctx_t ctx,
+						GMimeParserOptions *options,
 						gpgme_decrypt_result_t *decrypt_result,
 						gpgme_verify_result_t *verify_result, GError **err);
 
@@ -55,10 +57,12 @@ GMimeApplicationPkcs7Mime *g_mime_application_pkcs7_mime_encrypt (gpgme_ctx_t ct
 								gpgme_encrypt_flags_t flags, gpgme_key_t *recipients,
 								gpgme_encrypt_result_t *result, GError **err);
 GMimeEntity *g_mime_application_pkcs7_mime_decrypt (GMimeApplicationPkcs7Mime *pkcs7_mime, gpgme_ctx_t ctx,
+						  GMimeParserOptions *options,
 						  gpgme_decrypt_result_t *result, GError **err);
 GMimeApplicationPkcs7Mime *g_mime_application_pkcs7_mime_sign (gpgme_ctx_t ctx, GMimeEntity *entity,
 							     gpgme_sign_result_t *result, GError **err);
 gboolean g_mime_application_pkcs7_mime_verify (GMimeApplicationPkcs7Mime *pkcs7_mime, gpgme_ctx_t ctx,
+					     GMimeParserOptions *options,
 					     GMimeEntity **entity, gpgme_verify_result_t *result, GError **err);
 
 gboolean g_mime_part_openpgp_encrypt (GMimePart *mime_part, gpgme_ctx_t ctx, gboolean sign,

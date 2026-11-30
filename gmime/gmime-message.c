@@ -3181,9 +3181,8 @@ GMimeAutocryptHeaderList *g_mime_message_get_autocrypt_gossip_headers (GMimeMess
 	if (!GMIME_IS_MULTIPART_ENCRYPTED (top_level))
 		return NULL;
 
-	inner_part = g_mime_multipart_encrypted_decrypt (GMIME_MULTIPART_ENCRYPTED (top_level),
-							 ctx, NULL, NULL,
-							 err);
+	inner_part = g_mime_multipart_encrypted_decrypt ((GMimeMultipartEncrypted *) top_level,
+							 ctx, NULL, NULL, NULL, err);
 
 	if (inner_part) {
 		ret = g_mime_message_get_autocrypt_gossip_headers_from_inner_part (message, now, inner_part);

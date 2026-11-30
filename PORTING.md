@@ -1148,6 +1148,13 @@ accompany successful verification. Decrypting OpenPGP can return separate
 native decrypt and verification results; CMS signed-data verification
 returns an extracted entity through an output parameter.
 
+`g_mime_multipart_signed_sign()`, `g_mime_multipart_encrypted_decrypt()`,
+`g_mime_application_pkcs7_mime_decrypt()`, and `g_mime_application_pkcs7_mime_verify()`
+take a borrowed `GMimeParserOptions *` before the output arguments. Pass the
+same options used for the outer message, or `NULL` for the defaults. They
+apply only when parsing the signed or decrypted MIME entity, not to the bytes
+signed or to signature verification.
+
 Optional native result outputs are initialized to NULL and independently
 retained with `gpgme_result_ref()`. Release every non-NULL result with
 `gpgme_result_unref()`, even when the operation fails: diagnostic results

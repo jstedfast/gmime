@@ -1176,6 +1176,7 @@ g_mime_application_pkcs7_mime_encrypt (gpgme_ctx_t ctx, GMimeEntity *entity, gpg
  * g_mime_application_pkcs7_mime_decrypt: (skip)
  * @pkcs7_mime: a #GMimeApplicationPkcs7Mime
  * @ctx: a borrowed GPGME CMS context
+ * @options: (nullable): parser options for the decrypted entity, or %NULL for defaults
  * @result: (out) (optional): a retained native decryption result
  * @err: a #GError
  *
@@ -1190,7 +1191,7 @@ g_mime_application_pkcs7_mime_encrypt (gpgme_ctx_t ctx, GMimeEntity *entity, gpg
  **/
 GMimeEntity *
 g_mime_application_pkcs7_mime_decrypt (GMimeApplicationPkcs7Mime *pkcs7_mime, gpgme_ctx_t ctx,
-				      gpgme_decrypt_result_t *result, GError **err)
+				      GMimeParserOptions *options, gpgme_decrypt_result_t *result, GError **err)
 {
 	GMimeStream *ciphertext, *stream;
 	GMimeEntity *decrypted;
@@ -1218,7 +1219,7 @@ g_mime_application_pkcs7_mime_decrypt (GMimeApplicationPkcs7Mime *pkcs7_mime, gp
 	}
 	
 	g_object_unref (ciphertext);
-	decrypted = _g_mime_gpgme_parse (stream, err);
+	decrypted = _g_mime_gpgme_parse (stream, options, err);
 	g_object_unref (stream);
 	
 	return decrypted;
@@ -1303,6 +1304,7 @@ g_mime_application_pkcs7_mime_sign (gpgme_ctx_t ctx, GMimeEntity *entity,
  * g_mime_application_pkcs7_mime_verify: (skip)
  * @pkcs7_mime: a #GMimeApplicationPkcs7Mime
  * @ctx: a borrowed GPGME CMS context
+ * @options: (nullable): parser options for the extracted entity, or %NULL for defaults
  * @entity: (out) (transfer full): the extracted entity
  * @result: (out) (optional): a retained native verification result
  * @err: a #GError
@@ -1315,7 +1317,8 @@ g_mime_application_pkcs7_mime_sign (gpgme_ctx_t ctx, GMimeEntity *entity,
  **/
 gboolean
 g_mime_application_pkcs7_mime_verify (GMimeApplicationPkcs7Mime *pkcs7_mime, gpgme_ctx_t ctx,
-				     GMimeEntity **entity, gpgme_verify_result_t *result, GError **err)
+				     GMimeParserOptions *options, GMimeEntity **entity,
+				     gpgme_verify_result_t *result, GError **err)
 {
 	GMimeStream *ciphertext, *stream;
 	
@@ -1345,7 +1348,7 @@ g_mime_application_pkcs7_mime_verify (GMimeApplicationPkcs7Mime *pkcs7_mime, gpg
 	}
 	
 	g_object_unref (ciphertext);
-	*entity = _g_mime_gpgme_parse (stream, err);
+	*entity = _g_mime_gpgme_parse (stream, options, err);
 	g_object_unref (stream);
 	
 	return *entity != NULL;

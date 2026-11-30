@@ -114,7 +114,7 @@ test_multipart_signed (gpgme_ctx_t ctx)
 	g_mime_text_part_set_text (part, MULTIPART_SIGNED_CONTENT);
 	
 	/* sign the part */
-	mps = g_mime_multipart_signed_sign (ctx, (GMimeEntity *) part, NULL, &err);
+	mps = g_mime_multipart_signed_sign (ctx, (GMimeEntity *) part, NULL, NULL, &err);
 	g_object_unref (part);
 	
 	if (err != NULL) {
@@ -160,6 +160,7 @@ test_multipart_signed (gpgme_ctx_t ctx)
 static void
 test_pkcs7_mime_sign (gpgme_ctx_t ctx)
 {
+	GMimeParserOptions *options;
 	GMimeMessagePrivate *priv;
 	GMimeApplicationPkcs7Mime *pkcs7_mime;
 	gpgme_verify_result_t signatures = NULL;
@@ -195,7 +196,17 @@ test_pkcs7_mime_sign (gpgme_ctx_t ctx)
 	
 	pkcs7_mime = (GMimeApplicationPkcs7Mime *) priv->mime_part;
 	
-	if (!g_mime_application_pkcs7_mime_verify (pkcs7_mime, ctx, &entity, &signatures, &err)) {
+	options = g_mime_parser_options_new ();
+	g_mime_parser_options_set_max_header_length (options, 1);
+	g_assert_false (g_mime_application_pkcs7_mime_verify (pkcs7_mime, ctx, options, &entity, &signatures, &err));
+	g_assert_error (err, GMIME_ERROR, GMIME_ERROR_HEADER_TOO_LONG);
+	g_assert_null (entity);
+	g_assert_nonnull (signatures);
+	g_clear_pointer (&signatures, gpgme_result_unref);
+	g_clear_error (&err);
+	g_mime_parser_options_unref (options);
+
+	if (!g_mime_application_pkcs7_mime_verify (pkcs7_mime, ctx, NULL, &entity, &signatures, &err)) {
 		g_clear_pointer (&signatures, gpgme_result_unref);
 		g_clear_object (&entity);
 		ex = exception_new ("verify failed: %s", err->message);
@@ -237,6 +248,7 @@ test_pkcs7_mime_sign (gpgme_ctx_t ctx)
 static void
 test_pkcs7_mime_encrypt (gpgme_ctx_t ctx)
 {
+	GMimeParserOptions *options;
 	GMimeMessagePrivate *priv;
 	GMimeApplicationPkcs7Mime *pkcs7_mime;
 	gpgme_decrypt_result_t result = NULL;
@@ -276,7 +288,16 @@ test_pkcs7_mime_encrypt (gpgme_ctx_t ctx)
 	
 	pkcs7_mime = (GMimeApplicationPkcs7Mime *) priv->mime_part;
 	
-	if (!(entity = g_mime_application_pkcs7_mime_decrypt (pkcs7_mime, ctx, &result, &err))) {
+	options = g_mime_parser_options_new ();
+	g_mime_parser_options_set_max_header_length (options, 1);
+	g_assert_null (g_mime_application_pkcs7_mime_decrypt (pkcs7_mime, ctx, options, &result, &err));
+	g_assert_error (err, GMIME_ERROR, GMIME_ERROR_HEADER_TOO_LONG);
+	g_assert_nonnull (result);
+	g_clear_pointer (&result, gpgme_result_unref);
+	g_clear_error (&err);
+	g_mime_parser_options_unref (options);
+
+	if (!(entity = g_mime_application_pkcs7_mime_decrypt (pkcs7_mime, ctx, NULL, &result, &err))) {
 		g_clear_pointer (&result, gpgme_result_unref);
 		ex = exception_new ("decrypt failed: %s", err->message);
 		g_object_unref (message);

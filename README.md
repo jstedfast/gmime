@@ -728,7 +728,7 @@ Passing NULL for both arrays selects native symmetric encryption. The stream and
 OpenPGP encryption APIs accept the same two arrays; hidden recipients are
 not supported for CMS. This does not remove Bcc headers from MIME content.
 
-Decrypt with `g_mime_multipart_encrypted_decrypt(encrypted, ctx,
+Decrypt with `g_mime_multipart_encrypted_decrypt(encrypted, ctx, NULL,
 &decrypt_result, &verify_result, &error)`. It returns an owned MIME entity,
 or NULL on failure. Inspect any verification result before treating the
 extracted content as authenticated.
@@ -736,13 +736,13 @@ extracted content as authenticated.
 S/MIME instead uses an `application/pkcs7-mime` part. With a CMS context,
 call `g_mime_application_pkcs7_mime_encrypt(ctx, body, flags, recipients,
 &result, &error)` or
-`g_mime_application_pkcs7_mime_decrypt(part, ctx, &result, &error)`.
+`g_mime_application_pkcs7_mime_decrypt(part, ctx, NULL, &result, &error)`.
 Signed content inside a decrypted CMS entity requires separate verification.
 
 ### Signing and verifying MIME content
 
 Both protocols support detached `multipart/signed` signatures:
-`g_mime_multipart_signed_sign(ctx, body, &result, &error)` uses the
+`g_mime_multipart_signed_sign(ctx, body, NULL, &result, &error)` uses the
 context's configured signers. To verify, supply a context matching the
 received MIME `protocol` parameter:
 
@@ -773,7 +773,7 @@ or context release; nested list nodes are borrowed from their result.
 
 CMS also supports opaque signed-data parts through
 `g_mime_application_pkcs7_mime_sign(ctx, body, &result, &error)` and
-`g_mime_application_pkcs7_mime_verify(part, ctx, &extracted, &result, &error)`.
+`g_mime_application_pkcs7_mime_verify(part, ctx, NULL, &extracted, &result, &error)`.
 The latter returns operational success and an owned extracted MIME entity.
 
 Release application-owned keys with `gpgme_key_unref()` and contexts with

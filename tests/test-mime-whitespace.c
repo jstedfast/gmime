@@ -313,7 +313,7 @@ test_protocol_whitespace (void)
 		g_free (value);
 		value = g_strconcat (space, "application/pgp-encrypted", space, NULL);
 		g_mime_entity_set_content_type_parameter (GMIME_ENTITY (encrypted), "protocol", value);
-		g_assert_null (g_mime_multipart_encrypted_decrypt (encrypted, ctx, NULL, NULL, &error));
+		g_assert_null (g_mime_multipart_encrypted_decrypt (encrypted, ctx, NULL, NULL, NULL, &error));
 		g_assert_error (error, GMIME_ERROR, (i < G_N_ELEMENTS (padding) ?
 				GMIME_ERROR_PROTOCOL_ERROR : GMIME_ERROR_PARSE_ERROR));
 		g_clear_error (&error);
