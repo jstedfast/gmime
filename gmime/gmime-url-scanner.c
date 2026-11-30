@@ -46,7 +46,7 @@ typedef enum {
 	ADDRESS,
 	MAILTO,
 	FILE_URL,
-	NEWS_GROUP,
+	NEWS,
 	WEB
 } PatternType;
 
@@ -62,7 +62,7 @@ static const Pattern patterns[] = { { "mailto:", "", MAILTO, 6 }, { "telnet://",
 				    { "callto:", "", WEB, 6 },    { "file://", "", FILE_URL, 4 },
 				    { "sftp://", "", WEB, 4 },    { "http://", "", WEB, 4 },
 				    { "news://", "", WEB, 4 },    { "nntp://", "", WEB, 4 },
-				    { "news:", "", NEWS_GROUP, 4 }, { "ftps://", "", WEB, 4 },
+				    { "news:", "", NEWS, 4 },     { "ftps://", "", WEB, 4 },
 				    { "h323:", "", WEB, 4 },      { "ftp://", "", WEB, 3 },
 				    { "sip:", "", WEB, 3 },       { "www.", "http://", WEB, 3 },
 				    { "ftp.", "ftp://", WEB, 3 }, { "@", "mailto:", ADDRESS, 0 } };
@@ -527,6 +527,72 @@ group_char (char c)
 }
 
 static gboolean
+news_article (const char *s, gsize end, gsize *index)
+{
+	gsize i = *index, component = i;
+
+	while (i < end) {
+		if (s[i] == '@') {
+			if (i == component)
+				return FALSE;
+
+			i++;
+
+			if (!address_domain (s, end, &i, FALSE))
+				return FALSE;
+
+			*index = i;
+			return TRUE;
+		} else if (s[i] == '.') {
+			if (i == component)
+				return FALSE;
+
+			component = ++i;
+		} else if (s[i] == '%') {
+			if (end - i < 3 || !g_ascii_isxdigit (s[i + 1]) || !g_ascii_isxdigit (s[i + 2]))
+				return FALSE;
+
+			i += 3;
+		} else if (group_char (s[i]) || (s[i] && strchr ("!$&'*=~", s[i]))) {
+			i++;
+		} else {
+			return FALSE;
+		}
+	}
+
+	return FALSE;
+}
+
+static gboolean
+news_target (const char *s, gsize end, gsize *index)
+{
+	gsize i = *index;
+
+	if (news_article (s, end, index))
+		return TRUE;
+
+	if (i == end || !group_char (s[i]))
+		return FALSE;
+
+	do {
+		while (i < end && group_char (s[i]))
+			i++;
+
+		if (end - i < 2 || s[i] != '.' || !group_char (s[i + 1]))
+			break;
+
+		i++;
+	} while (TRUE);
+
+	if (i < end && s[i] == '@')
+		return FALSE;
+
+	*index = i;
+
+	return TRUE;
+}
+
+static gboolean
 try_match (const Pattern *pattern, const char *s, gsize start, gsize at, gsize end, GMimeUrlMatch *match)
 {
 	gsize n = strlen (pattern->text), i = at + n;
@@ -563,21 +629,8 @@ try_match (const Pattern *pattern, const char *s, gsize start, gsize at, gsize e
 
 		if (!address_domain (s, end, &i, TRUE))
 			return FALSE;
-	} else if (pattern->type == NEWS_GROUP) {
-		if (i == end || !group_char (s[i]))
-			return FALSE;
-
-		do {
-			while (i < end && group_char (s[i]))
-				i++;
-
-			if (end - i < 2 || s[i] != '.' || !group_char (s[i + 1]))
-				break;
-
-			i++;
-		} while (TRUE);
-
-		if (i < end && s[i] == '@')
+	} else if (pattern->type == NEWS) {
+		if (!news_target (s, end, &i))
 			return FALSE;
 	} else if (pattern->type == FILE_URL) {
 		suffix (s, end, close, &i);
@@ -657,7 +710,7 @@ try_match (const Pattern *pattern, const char *s, gsize start, gsize at, gsize e
  * are examined. On failure to find a match, @match is left unchanged.
  *
  * Recognized schemes are mailto:, telnet://, webcal://, https://, callto:,
- * file://, sftp://, ftps://, http://, news://, news:group, nntp://, h323:,
+ * file://, sftp://, ftps://, http://, news://, news:group, news:id@host, nntp://, h323:,
  * ftp://, and sip:.
  * Scheme matching is case-insensitive. Bare www. and ftp. names and email
  * addresses are also recognized. Surrounding punctuation is excluded when
