@@ -1148,6 +1148,11 @@ accompany successful verification. Decrypting OpenPGP can return separate
 native decrypt and verification results; CMS signed-data verification
 returns an extracted entity through an output parameter.
 
+The low-level `g_mime_gpgme_decrypt()` accepts `verify = TRUE` for both
+OpenPGP and CMS. This asks GPGME to report signatures it encounters, not
+to require a valid signature. Verify a signed MIME entity inside a CMS
+envelope separately after decryption.
+
 `g_mime_multipart_signed_sign()`, `g_mime_multipart_encrypted_decrypt()`,
 `g_mime_application_pkcs7_mime_decrypt()`, and `g_mime_application_pkcs7_mime_verify()`
 take a borrowed `GMimeParserOptions *` before the output arguments. Pass the

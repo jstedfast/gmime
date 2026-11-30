@@ -437,7 +437,7 @@ g_mime_gpgme_encrypt (gpgme_ctx_t ctx, gboolean sign, gpgme_encrypt_flags_t flag
 /**
  * g_mime_gpgme_decrypt: (skip)
  * @ctx: a caller-owned OpenPGP or CMS context
- * @verify: whether to verify embedded signatures (OpenPGP only)
+ * @verify: whether to ask GPGME to verify signatures it encounters
  * @input: ciphertext stream
  * @output: plaintext stream
  * @decrypt_result: (out) (optional): a retained decryption result
@@ -446,6 +446,8 @@ g_mime_gpgme_encrypt (gpgme_ctx_t ctx, gboolean sign, gpgme_encrypt_flags_t flag
  *
  * Decrypts without changing network or session-key policies. Configure
  * export-session-key and override-session-key on @ctx when needed.
+ * Successful decryption does not imply a signature was present or valid.
+ * Verify any signed MIME entity inside a CMS envelope separately.
  *
  * Returns: TRUE if decryption completed.
  **/
@@ -463,9 +465,6 @@ g_mime_gpgme_decrypt (gpgme_ctx_t ctx, gboolean verify, GMimeStream *input, GMim
 		*verify_result = NULL;
 
 	if (!_g_mime_gpgme_signature_protocol (ctx, error))
-		return FALSE;
-
-	if (verify && !_g_mime_gpgme_check_protocol (ctx, GPGME_PROTOCOL_OpenPGP, error))
 		return FALSE;
 
 	if (!g_mime_gpgme_data_new (input, &in, error))

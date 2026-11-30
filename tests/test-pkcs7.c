@@ -155,12 +155,13 @@ test_encrypt (gpgme_ctx_t ctx, GMimeStream *cleartext, GMimeStream *ciphertext)
 }
 
 static void
-test_decrypt (gpgme_ctx_t ctx, GMimeStream *cleartext, GMimeStream *ciphertext)
+test_decrypt (gpgme_ctx_t ctx, GMimeStream *cleartext, GMimeStream *ciphertext, gboolean verify)
 {
 	GMimeStreamMemPrivate *cleartext_priv;
 	GMimeStreamMemPrivate *stream_priv;
 	gpgme_recipient_t recipients;
 	gpgme_decrypt_result_t result = NULL;
+	gpgme_verify_result_t signatures = NULL;
 	Exception *ex = NULL;
 	GMimeStream *stream;
 	GError *err = NULL;
@@ -168,7 +169,8 @@ test_decrypt (gpgme_ctx_t ctx, GMimeStream *cleartext, GMimeStream *ciphertext)
 	
 	stream = g_mime_stream_mem_new ();
 	
-	if (!g_mime_gpgme_decrypt (ctx, FALSE, ciphertext, stream, &result, NULL, &err)) {
+	if (!g_mime_gpgme_decrypt (ctx, verify, ciphertext, stream, &result, &signatures, &err)) {
+		g_clear_pointer (&signatures, gpgme_result_unref);
 		g_clear_pointer (&result, gpgme_result_unref);
 		g_object_unref (stream);
 		ex = exception_new ("%s", err->message);
@@ -176,6 +178,9 @@ test_decrypt (gpgme_ctx_t ctx, GMimeStream *cleartext, GMimeStream *ciphertext)
 		throw (ex);
 	}
 	
+	g_assert_true (!signatures || !signatures->signatures);
+	g_clear_pointer (&signatures, gpgme_result_unref);
+
 	if (!(recipients = result->recipients)) {
 		gpgme_result_unref (result);
 		g_object_unref (stream);
@@ -417,7 +422,9 @@ int main (int argc, char **argv)
 		testsuite_check ("%s", what);
 		g_mime_stream_reset (istream);
 		g_mime_stream_reset (ostream);
-		test_decrypt (ctx, istream, ostream);
+		test_decrypt (ctx, istream, ostream, FALSE);
+		g_mime_stream_reset (ostream);
+		test_decrypt (ctx, istream, ostream, TRUE);
 		testsuite_check_passed ();
 	} catch (ex) {
 		testsuite_check_failed ("%s failed: %s", what, ex->message);
