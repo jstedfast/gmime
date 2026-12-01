@@ -40,6 +40,9 @@ GMimeTextToHtml *g_mime_text_to_html_new (void);
 gboolean g_mime_text_to_html_get_output_html_fragment (GMimeTextToHtml *converter);
 void g_mime_text_to_html_set_output_html_fragment (GMimeTextToHtml *converter, gboolean value);
 
+gboolean g_mime_text_to_html_get_preserve_whitespace (GMimeTextToHtml *converter);
+void g_mime_text_to_html_set_preserve_whitespace (GMimeTextToHtml *converter, gboolean value);
+
 GMimeHeaderFooterFormat g_mime_text_to_html_get_header_format (GMimeTextToHtml *converter);
 void g_mime_text_to_html_set_header_format (GMimeTextToHtml *converter, GMimeHeaderFooterFormat value);
 

@@ -32,7 +32,8 @@
  * @short_description: RFC 3676 paragraphs and blockquotes
  *
  * Reassembles flowed paragraphs, removes space stuffing, and honors quote-depth
- * transitions and optional delsp processing. Generated paragraph separators
+ * transitions and optional delsp processing. Nonempty paragraphs use dir="auto"
+ * so the renderer can determine their direction. Generated paragraph separators
  * use LF regardless of the host platform.
  **/
 
@@ -52,7 +53,7 @@ flowed_convert (GMimeTextConverter *base, GMimeStream *input, GMimeStream *outpu
 {
 	GMimeFlowedToHtml *self = GMIME_FLOWED_TO_HTML (base);
 
-	return _g_mime_html_output_convert (base, input, output, TRUE, self->delete_space, self->fragment,
+	return _g_mime_html_output_convert (base, input, output, TRUE, self->delete_space, FALSE, self->fragment,
 					    self->header_format, self->footer_format, self->callback, self->user_data,
 					    error);
 }

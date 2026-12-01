@@ -57,12 +57,14 @@ G_GNUC_INTERNAL gboolean _g_mime_text_stream_propagate_error (GMimeStream *strea
  * generated newlines on every platform. */
 G_GNUC_INTERNAL gboolean _g_mime_html_output_convert (GMimeTextConverter *converter, GMimeStream *input,
 						      GMimeStream *output, gboolean flowed, gboolean delete_space,
-						      gboolean fragment, GMimeHeaderFooterFormat header_format,
+						      gboolean preserve_whitespace, gboolean fragment,
+						      GMimeHeaderFooterFormat header_format,
 						      GMimeHeaderFooterFormat footer_format,
 						      GMimeHtmlTagCallback callback, gpointer user_data,
 						      GError **error);
 
 G_GNUC_INTERNAL gboolean _g_mime_html_output_header_footer (GMimeHtmlWriter *writer, const char *text,
-							    GMimeHeaderFooterFormat format, GError **error);
+							    GMimeHeaderFooterFormat format,
+							    gboolean preserve_whitespace, GError **error);
 
 #endif

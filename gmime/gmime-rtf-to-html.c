@@ -404,7 +404,7 @@ handle_event (GMimeRtfEvent event, const GMimeRtfFormat *format, const char *tex
 
 		return (options->fragment || g_mime_html_writer_write_markup_text (state->writer, "<html><body>", -1, error)) &&
 			_g_mime_html_output_header_footer (state->writer,
-				g_mime_text_converter_get_header ((GMimeTextConverter *) options), options->header_format, error);
+				g_mime_text_converter_get_header ((GMimeTextConverter *) options), options->header_format, FALSE, error);
 	}
 
 	if (state->extracting) {
@@ -543,8 +543,8 @@ convert_extracted (RenderState *state, GMimeRtfInterpreter *interpreter, gboolea
 	EncapsulatedHtmlStream *stream = g_object_new (encapsulated_html_stream_get_type (), NULL);
 	GMimeRtfToHtml *options = state->options;
 	GMimeTextConverter *base = (GMimeTextConverter *) options;
-	GMimeTextConverter *html = (GMimeTextConverter *) filter;
 	GMimeHtmlToHtml *filter = options->extracted_html;
+	GMimeTextConverter *html = (GMimeTextConverter *) filter;
 	GError *html_error = NULL;
 	gboolean ok;
 
@@ -604,7 +604,7 @@ rtf_to_html_convert (GMimeTextConverter *base, GMimeStream *input, GMimeStream *
 
 		ok = ok && close_to (&state, 0, error) &&
 			_g_mime_html_output_header_footer (state.writer, g_mime_text_converter_get_footer (base),
-							   options->footer_format, error) &&
+							   options->footer_format, FALSE, error) &&
 			(options->fragment || g_mime_html_writer_write_markup_text (state.writer, "</body></html>", -1, error)) &&
 			g_mime_html_writer_finish (state.writer, error);
 	}

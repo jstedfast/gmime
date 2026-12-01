@@ -838,7 +838,7 @@ test_html_filter (void)
 	g_mime_html_to_html_set_output_html_fragment (html, FALSE);
 	g_mime_text_converter_set_header (converter, "<html>");
 	g_mime_text_converter_set_footer (converter, "</html>");
-	check (converter, "<body>x</body>", "&lt;html&gt;<br/><body>x</body>&lt;/html&gt;<br/>");
+	check (converter, "<body>x</body>", "<div dir=\"auto\">&lt;html&gt;</div><body>x</body><div dir=\"auto\">&lt;/html&gt;</div>");
 	g_mime_html_to_html_set_header_format (html, GMIME_HEADER_FOOTER_FORMAT_HTML);
 	g_mime_html_to_html_set_footer_format (html, GMIME_HEADER_FOOTER_FORMAT_HTML);
 	check (converter, "<body>x</body>", "<html><body>x</body></html>");

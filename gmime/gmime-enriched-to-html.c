@@ -901,10 +901,10 @@ enriched_convert (GMimeTextConverter *base, GMimeStream *input, GMimeStream *out
 	result =
 		(self->fragment || g_mime_html_writer_write_markup_text (enriched.html, "<html><body>", -1, error)) &&
 		_g_mime_html_output_header_footer (enriched.html, g_mime_text_converter_get_header (base),
-						   self->header_format, error) &&
+						   self->header_format, FALSE, error) &&
 		enriched_body (&enriched) &&
 		_g_mime_html_output_header_footer (enriched.html, g_mime_text_converter_get_footer (base),
-						   self->footer_format, error) &&
+						   self->footer_format, FALSE, error) &&
 		(self->fragment || g_mime_html_writer_write_markup_text (enriched.html, "</body></html>", -1, error)) &&
 		g_mime_html_writer_finish (enriched.html, error);
 

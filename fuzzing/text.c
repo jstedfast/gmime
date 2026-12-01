@@ -82,9 +82,9 @@ quote_callback (GMimeHtmlTagContext *context, GMimeHtmlWriter *writer, gpointer 
 }
 
 static void
-check_generated_html (GByteArray *output, guint mode, gboolean fragment)
+check_generated_html (GByteArray *output, guint mode, gboolean fragment, gboolean flowed)
 {
-	static const char *schemes[] = { "mailto", "http", "https", "ftp", "sftp", "file", "news",
+	static const char *schemes[] = { "mailto", "http", "https", "ftp", "ftps", "sftp", "file", "news",
 		"nntp", "telnet", "webcal", "callto", "h323", "sip" };
 	GMimeStream *stream = fuzz_stream_new (output->data, output->len, 4096);
 	GMimeHtmlTokenizer *reader = g_mime_html_tokenizer_new (stream);
@@ -98,7 +98,9 @@ check_generated_html (GByteArray *output, guint mode, gboolean fragment)
 			switch (tag) {
 			case GMIME_HTML_TAG_BODY: case GMIME_HTML_TAG_HTML: g_assert_false (fragment); break;
 			case GMIME_HTML_TAG_BLOCK_QUOTE: g_assert_cmpuint (mode, !=, 1); break;
-			case GMIME_HTML_TAG_P: case GMIME_HTML_TAG_BR: case GMIME_HTML_TAG_A: break;
+			case GMIME_HTML_TAG_P: g_assert_true (flowed); break;
+			case GMIME_HTML_TAG_DIV: g_assert_false (flowed); break;
+			case GMIME_HTML_TAG_BR: case GMIME_HTML_TAG_A: break;
 			default: g_error ("Unexpected generated tag %s", g_mime_html_token_get_name (token));
 			}
 			if (tag == GMIME_HTML_TAG_A && !end) {
@@ -110,6 +112,11 @@ check_generated_html (GByteArray *output, guint mode, gboolean fragment)
 				for (guint index = 0; scheme && index < G_N_ELEMENTS (schemes); index++)
 					allowed |= !g_ascii_strcasecmp (scheme, schemes[index]);
 				g_assert_true (allowed);
+			} else if (!end && (tag == GMIME_HTML_TAG_DIV || tag == GMIME_HTML_TAG_P)) {
+				const GMimeHtmlAttribute *dir = g_mime_html_token_lookup_attribute (token, "dir");
+				g_assert_cmpuint (g_mime_html_token_get_n_attributes (token), ==, 1);
+				g_assert_nonnull (dir);
+				g_assert_cmpstr (g_mime_html_attribute_get_value (dir), ==, "auto");
 			} else {
 				g_assert_cmpuint (g_mime_html_token_get_n_attributes (token), ==, 0);
 			}
@@ -221,6 +228,7 @@ fuzz_text_converters (const guint8 *data, gsize length)
 	g_mime_flowed_to_text_set_delete_space (GMIME_FLOWED_TO_TEXT (converters[2]), selector & 1);
 	g_mime_flowed_to_html_set_delete_space (GMIME_FLOWED_TO_HTML (converters[4]), selector & 1);
 	g_mime_text_to_html_set_output_html_fragment (GMIME_TEXT_TO_HTML (converters[3]), (selector & 2) != 0);
+	g_mime_text_to_html_set_preserve_whitespace (GMIME_TEXT_TO_HTML (converters[3]), (selector & 16) != 0);
 	g_mime_flowed_to_html_set_output_html_fragment (GMIME_FLOWED_TO_HTML (converters[4]), (selector & 2) != 0);
 	guint mode = (selector >> 2) % 4;
 	if (mode) {
@@ -232,7 +240,7 @@ fuzz_text_converters (const guint8 *data, gsize length)
 		if (index == 1)
 			check_flowed (output, text, length);
 		if (index >= 3)
-			check_generated_html (output, mode, (selector & 2) != 0);
+			check_generated_html (output, mode, (selector & 2) != 0, index == 4);
 		g_byte_array_unref (output);
 	}
 	g_free (text);

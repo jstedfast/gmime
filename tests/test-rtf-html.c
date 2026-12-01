@@ -43,8 +43,10 @@ test_render (void)
 	check (base, "", "<html><body></body></html>");
 	g_mime_text_converter_set_header (base, "<header>");
 	g_mime_text_converter_set_footer (base, "<p>footer</p>");
+	check (base, "{\\rtf1 x}", "<html><body><div dir=\"auto\">&lt;header&gt;</div><div>x</div>\n"
+	       "<div dir=\"auto\">&lt;p&gt;footer&lt;/p&gt;</div></body></html>");
 	g_mime_rtf_to_html_set_footer_format (rtf, GMIME_HEADER_FOOTER_FORMAT_HTML);
-	check (base, "{\\rtf1 x}", "<html><body>&lt;header&gt;<br/><div>x</div>\n<p>footer</p></body></html>");
+	check (base, "{\\rtf1 x}", "<html><body><div dir=\"auto\">&lt;header&gt;</div><div>x</div>\n<p>footer</p></body></html>");
 
 	g_mime_text_converter_set_header (base, NULL);
 	g_mime_text_converter_set_footer (base, NULL);
@@ -163,9 +165,9 @@ test_extract (void)
 	g_mime_rtf_to_html_set_output_html_fragment (rtf, TRUE);
 	g_mime_rtf_to_html_set_html_tag_callback (rtf, filter, NULL, NULL);
 	g_mime_text_converter_set_header (base, "&");
-	check (base, input, "&amp;<br/><p>a\r\nb\r\ncd</p>");
+	check (base, input, "<div dir=\"auto\">&amp;</div><p>a\r\nb\r\ncd</p>");
 	g_mime_rtf_to_html_set_no_script_handling (rtf, GMIME_HTML_NO_SCRIPT_HANDLING_SCRIPTING_DISABLED);
-	check (base, input, "&amp;<br/><noscript></noscript><p>a\r\nb\r\ncd</p>");
+	check (base, input, "<div dir=\"auto\">&amp;</div><noscript></noscript><p>a\r\nb\r\ncd</p>");
 
 	g_mime_text_converter_set_header (base, NULL);
 	g_mime_rtf_to_html_set_html_tag_callback (rtf, NULL, NULL, NULL);

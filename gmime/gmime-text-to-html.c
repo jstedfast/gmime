@@ -37,6 +37,7 @@
  * @short_description: Quoting, hyperlink detection, and HTML callbacks
  *
  * Implements MimeKit's line-oriented plain and flowed HTML output algorithms.
+ * Each nonempty plain-text line is a div with dir="auto"; empty lines use br.
  * Input accepts CRLF, LF, and CR; generated output newlines are always LF.
  * Headers and footers in text format are independently converted without the
  * body's callback. HTML-format headers and footers are copied as raw markup.
@@ -44,7 +45,7 @@
 
 struct _GMimeTextToHtml {
 	GMimeTextConverter parent_object;
-	gboolean fragment;
+	gboolean fragment, preserve_whitespace;
 	GMimeHeaderFooterFormat header_format, footer_format;
 	GMimeHtmlTagCallback callback;
 	gpointer user_data;
@@ -61,12 +62,13 @@ typedef struct {
 
 	/* Index of the element suppressing inner content, or -1. */
 	gssize suppressed;
+	gboolean preserve_whitespace;
 } Output;
 
 static GMimeHtmlTagContext *
-new_context (const char *name, const char *href)
+new_context (const char *name, const char *attribute, const char *value)
 {
-	GMimeHtmlAttribute *attr = href ? g_mime_html_attribute_new ("href", href) : NULL;
+	GMimeHtmlAttribute *attr = attribute ? g_mime_html_attribute_new (attribute, value) : NULL;
 	GMimeHtmlToken *token =
 		g_mime_html_token_new_tag (name, FALSE, !strcmp (name, "br"), attr ? &attr : NULL, attr ? 1 : 0);
 	GMimeHtmlTagContext *context = g_mime_html_tag_context_new (token);
@@ -125,6 +127,32 @@ pop_context (Output *out, GError **error)
 }
 
 static gboolean
+write_visible_text (Output *out, const char *text, gsize length, gsize start, gsize end, GError **error)
+{
+	static const char spaces[] = "\xc2\xa0\xc2\xa0\xc2\xa0\xc2\xa0";
+	gboolean last_was_space = start == 0;
+
+	if (out->preserve_whitespace) {
+		for (gsize i = start; i < end; i++) {
+			if (text[i] == '\t' || (text[i] == ' ' && (last_was_space || i == length - 1))) {
+				if (i > start && !g_mime_html_writer_write_text (out->writer, text + start, i - start, error))
+					return FALSE;
+
+				if (!g_mime_html_writer_write_text (out->writer, spaces, text[i] == '\t' ? 8 : 2, error))
+					return FALSE;
+
+				start = i + 1;
+				last_was_space = FALSE;
+			} else {
+				last_was_space = text[i] == ' ';
+			}
+		}
+	}
+
+	return start == end || g_mime_html_writer_write_text (out->writer, text + start, end - start, error);
+}
+
+static gboolean
 write_text (Output *out, const char *text, gsize length, GError **error)
 {
 	gsize start = 0;
@@ -136,20 +164,18 @@ write_text (Output *out, const char *text, gsize length, GError **error)
 			GMimeHtmlTagContext *ctx;
 			gboolean result;
 
-			if (match.start > start &&
-			    !g_mime_html_writer_write_text (out->writer, text + start, match.start - start, error))
+			if (!write_visible_text (out, text, length, start, match.start, error))
 				return FALSE;
 
 			url = g_strndup (text + match.start, match.end - match.start);
 			href = g_strconcat (match.prefix, url, NULL);
-			ctx = new_context ("a", href);
+			ctx = new_context ("a", "href", href);
 			g_free (href);
 			g_free (url);
 
 			result = invoke (out, ctx, error) &&
 				 (g_mime_html_tag_context_get_suppress_inner_content (ctx) ||
-				  g_mime_html_writer_write_text (out->writer, text + match.start,
-								 match.end - match.start, error)) &&
+				  write_visible_text (out, text, length, match.start, match.end, error)) &&
 				 end_context (out, ctx, error);
 
 			g_mime_html_tag_context_free (ctx);
@@ -159,7 +185,7 @@ write_text (Output *out, const char *text, gsize length, GError **error)
 
 			start = match.end;
 		} else {
-			return g_mime_html_writer_write_text (out->writer, text + start, length - start, error);
+			return write_visible_text (out, text, length, start, length, error);
 		}
 	} while (start < length);
 	return TRUE;
@@ -172,7 +198,7 @@ write_paragraph (Output *out, const char *text, gsize length, guint depth, gbool
 	gboolean result;
 
 	while (out->stack->len < depth) {
-		ctx = new_context ("blockquote", NULL);
+		ctx = new_context ("blockquote", NULL, NULL);
 
 		if (out->suppressed == -1) {
 			if (!invoke (out, ctx, error)) {
@@ -195,24 +221,15 @@ write_paragraph (Output *out, const char *text, gsize length, guint depth, gbool
 	if (out->suppressed != -1)
 		return TRUE;
 
-	if (!flowed) {
-		if (!write_text (out, text, length, error))
-			return FALSE;
+	ctx = length ? new_context (flowed ? "p" : "div", "dir", "auto") : new_context ("br", NULL, NULL);
+	result = invoke (out, ctx, error);
 
-		ctx = new_context ("br", NULL);
-		result = invoke (out, ctx, error);
-	} else {
-		ctx = new_context (length ? "p" : "br", NULL);
-		result = invoke (out, ctx, error);
+	if (result && length)
+		result = (g_mime_html_tag_context_get_suppress_inner_content (ctx) ||
+			  write_text (out, text, length, error)) && end_context (out, ctx, error);
 
-		if (result && length)
-			result = (g_mime_html_tag_context_get_suppress_inner_content (ctx) ||
-				  write_text (out, text, length, error)) &&
-				 end_context (out, ctx, error);
-
-		if (result && !g_mime_html_tag_context_get_delete_tag (ctx))
-			result = g_mime_html_writer_write_markup_text (out->writer, "\n", 1, error);
-	}
+	if (result && flowed && !g_mime_html_tag_context_get_delete_tag (ctx))
+		result = g_mime_html_writer_write_markup_text (out->writer, "\n", 1, error);
 
 	g_mime_html_tag_context_free (ctx);
 
@@ -221,11 +238,11 @@ write_paragraph (Output *out, const char *text, gsize length, guint depth, gbool
 
 static gboolean
 convert_body (GMimeStream *input, GMimeHtmlWriter *writer, gboolean flowed, gboolean delete_space,
-	      GMimeHtmlTagCallback callback, gpointer data, GError **error)
+	      gboolean preserve_whitespace, GMimeHtmlTagCallback callback, gpointer data, GError **error)
 {
 	GMimeTextReader reader = { .stream = input };
 	Output out = { writer, callback, data,
-		       g_ptr_array_new_with_free_func ((GDestroyNotify) g_mime_html_tag_context_free), -1 };
+		       g_ptr_array_new_with_free_func ((GDestroyNotify) g_mime_html_tag_context_free), -1, preserve_whitespace };
 	GString *line = g_string_new (NULL), *para = g_string_new (NULL);
 	guint para_depth = 0;
 	gboolean eof, result = FALSE;
@@ -310,7 +327,7 @@ done:
 
 gboolean
 _g_mime_html_output_header_footer (GMimeHtmlWriter *writer, const char *text, GMimeHeaderFooterFormat format,
-				   GError **error)
+				   gboolean preserve_whitespace, GError **error)
 {
 	GMimeStream *input;
 	gboolean result;
@@ -322,7 +339,7 @@ _g_mime_html_output_header_footer (GMimeHtmlWriter *writer, const char *text, GM
 		return g_mime_html_writer_write_markup_text (writer, text, -1, error);
 
 	input = g_mime_stream_mem_new_with_buffer (text, strlen (text));
-	result = convert_body (input, writer, FALSE, FALSE, NULL, NULL, error);
+	result = convert_body (input, writer, FALSE, FALSE, preserve_whitespace, NULL, NULL, error);
 	g_object_unref (input);
 
 	return result;
@@ -330,17 +347,17 @@ _g_mime_html_output_header_footer (GMimeHtmlWriter *writer, const char *text, GM
 
 gboolean
 _g_mime_html_output_convert (GMimeTextConverter *converter, GMimeStream *input, GMimeStream *output, gboolean flowed,
-			     gboolean delete_space, gboolean fragment, GMimeHeaderFooterFormat header_format,
-			     GMimeHeaderFooterFormat footer_format, GMimeHtmlTagCallback callback, gpointer user_data,
-			     GError **error)
+			     gboolean delete_space, gboolean preserve_whitespace, gboolean fragment,
+			     GMimeHeaderFooterFormat header_format, GMimeHeaderFooterFormat footer_format,
+			     GMimeHtmlTagCallback callback, gpointer user_data, GError **error)
 {
 	GMimeHtmlWriter *writer = g_mime_html_writer_new (output);
 	gboolean result = (fragment || g_mime_html_writer_write_markup_text (writer, "<html><body>", -1, error)) &&
 			  _g_mime_html_output_header_footer (writer, g_mime_text_converter_get_header (converter),
-							     header_format, error) &&
-			  convert_body (input, writer, flowed, delete_space, callback, user_data, error) &&
+							     header_format, preserve_whitespace, error) &&
+			  convert_body (input, writer, flowed, delete_space, preserve_whitespace, callback, user_data, error) &&
 			  _g_mime_html_output_header_footer (writer, g_mime_text_converter_get_footer (converter),
-							     footer_format, error) &&
+							     footer_format, preserve_whitespace, error) &&
 			  (fragment || g_mime_html_writer_write_markup_text (writer, "</body></html>", -1, error)) &&
 			  g_mime_html_writer_finish (writer, error);
 
@@ -354,8 +371,8 @@ text_convert (GMimeTextConverter *base, GMimeStream *input, GMimeStream *output,
 {
 	GMimeTextToHtml *self = GMIME_TEXT_TO_HTML (base);
 
-	return _g_mime_html_output_convert (base, input, output, FALSE, FALSE, self->fragment, self->header_format,
-					    self->footer_format, self->callback, self->user_data, error);
+	return _g_mime_html_output_convert (base, input, output, FALSE, FALSE, self->preserve_whitespace, self->fragment,
+					    self->header_format, self->footer_format, self->callback, self->user_data, error);
 }
 
 static void
@@ -384,7 +401,6 @@ g_mime_text_to_html_class_init (GMimeTextToHtmlClass *klass)
 static void
 g_mime_text_to_html_init (GMimeTextToHtml *self)
 {
-	(void) self;
 }
 
 /**
@@ -432,6 +448,39 @@ g_mime_text_to_html_set_output_html_fragment (GMimeTextToHtml *converter, gboole
 	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
 	converter->fragment = value;
+}
+
+/**
+ * g_mime_text_to_html_get_preserve_whitespace:
+ * @converter: a #GMimeTextToHtml
+ *
+ * Returns: whether to preserve spacing in visible text (default %FALSE).
+ **/
+gboolean
+g_mime_text_to_html_get_preserve_whitespace (GMimeTextToHtml *converter)
+{
+	g_return_val_if_fail (GMIME_IS_TEXT_TO_HTML (converter), FALSE);
+
+	return converter->preserve_whitespace;
+}
+
+/**
+ * g_mime_text_to_html_set_preserve_whitespace:
+ * @converter: a #GMimeTextToHtml
+ * @value: whether to preserve visible spacing
+ *
+ * Uses nonbreaking spaces to preserve leading, repeated and trailing spaces,
+ * and expands each tab to four nonbreaking spaces. Single spaces between
+ * words remain breakable. Also applies to plain-text headers and footers,
+ * but never changes hyperlink targets.
+ **/
+void
+g_mime_text_to_html_set_preserve_whitespace (GMimeTextToHtml *converter, gboolean value)
+{
+	g_return_if_fail (GMIME_IS_TEXT_TO_HTML (converter));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
+
+	converter->preserve_whitespace = value;
 }
 
 /**

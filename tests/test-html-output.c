@@ -189,26 +189,64 @@ test_plain_flowed (void)
 	GMimeTextConverter *plain_base = GMIME_TEXT_CONVERTER (plain);
 	GMimeFlowedToHtml *flowed = g_mime_flowed_to_html_new ();
 
-	assert_conversion (plain_base, "This is the html body", "<html><body>This is the html body<br/></body></html>");
+	assert_conversion (plain_base, "This is the html body", "<html><body><div dir=\"auto\">This is the html body</div></body></html>");
 	g_mime_text_to_html_set_output_html_fragment (plain, TRUE);
 	assert_conversion (plain_base, "> one\r\n> > two\rthree\n",
-			   "<blockquote>one<br/><blockquote>two<br/></blockquote></blockquote>three<br/>");
-	assert_conversion (plain_base, "\xf0\x9f\x98\xb1", "&#128561;<br/>");
+			   "<blockquote><div dir=\"auto\">one</div><blockquote><div dir=\"auto\">two</div>"
+			   "</blockquote></blockquote><div dir=\"auto\">three</div>");
+	assert_conversion (plain_base, "\xf0\x9f\x98\xb1", "<div dir=\"auto\">&#128561;</div>");
+	assert_conversion (plain_base, "one\n\n> \xd7\x90\n>\nlast",
+			   "<div dir=\"auto\">one</div><br/><blockquote><div dir=\"auto\">&#1488;</div><br/></blockquote>"
+			   "<div dir=\"auto\">last</div>");
 	assert_conversion (plain_base, "", "");
 	g_mime_text_converter_set_header (plain_base, "header &");
 	g_mime_text_converter_set_footer (plain_base, "<b>footer</b>");
 	g_mime_text_to_html_set_footer_format (plain, GMIME_HEADER_FOOTER_FORMAT_HTML);
-	assert_conversion (plain_base, "body", "header &amp;<br/>body<br/><b>footer</b>");
+	assert_conversion (plain_base, "body", "<div dir=\"auto\">header &amp;</div><div dir=\"auto\">body</div><b>footer</b>");
 	g_mime_flowed_to_html_set_output_html_fragment (flowed, TRUE);
 	assert_conversion (GMIME_TEXT_CONVERTER (flowed), "a \r\nb\r\n\r\n> quote \n>> deeper\n From here\n",
-			   "<p>a b</p>\n<br/>\n<blockquote><p>quote </p>\n<blockquote><p>deeper</p>\n</blockquote></blockquote><p>From here</p>\n");
+			   "<p dir=\"auto\">a b</p>\n<br/>\n<blockquote><p dir=\"auto\">quote </p>\n"
+			   "<blockquote><p dir=\"auto\">deeper</p>\n</blockquote></blockquote><p dir=\"auto\">From here</p>\n");
+	assert_conversion (GMIME_TEXT_CONVERTER (flowed), "> \xd7\x90 \n> abc\n\nxyz",
+			   "<blockquote><p dir=\"auto\">&#1488; abc</p>\n</blockquote><br/>\n<p dir=\"auto\">xyz</p>\n");
 	g_mime_flowed_to_html_set_delete_space (flowed, TRUE);
 	assert_conversion (GMIME_TEXT_CONVERTER (flowed), "> body \n> -- \n> Alice",
-			   "<blockquote><p>body</p>\n<p>-- </p>\n<p>Alice</p>\n</blockquote>");
-	assert_conversion (GMIME_TEXT_CONVERTER (flowed), "a \nb \nc", "<p>abc</p>\n");
-	assert_conversion (GMIME_TEXT_CONVERTER (flowed), "a ", "<p>a</p>\n");
+			   "<blockquote><p dir=\"auto\">body</p>\n<p dir=\"auto\">-- </p>\n<p dir=\"auto\">Alice</p>\n</blockquote>");
+	assert_conversion (GMIME_TEXT_CONVERTER (flowed), "a \nb \nc", "<p dir=\"auto\">abc</p>\n");
+	assert_conversion (GMIME_TEXT_CONVERTER (flowed), "a ", "<p dir=\"auto\">a</p>\n");
 	g_object_unref (plain);
 	g_object_unref (flowed);
+}
+
+static void
+test_preserve_whitespace (void)
+{
+	GMimeTextToHtml *plain = g_mime_text_to_html_new ();
+	GMimeTextConverter *base = GMIME_TEXT_CONVERTER (plain);
+	const char *text = "  one  two words \n\t\n ";
+	const char *unpreserved = "<div dir=\"auto\">  one  two words </div><div dir=\"auto\">\t</div><div dir=\"auto\"> </div>";
+
+	g_mime_text_to_html_set_output_html_fragment (plain, TRUE);
+	g_assert_false (g_mime_text_to_html_get_preserve_whitespace (plain));
+	assert_conversion (base, text, unpreserved);
+	g_mime_text_to_html_set_preserve_whitespace (plain, TRUE);
+	g_assert_true (g_mime_text_to_html_get_preserve_whitespace (plain));
+	assert_conversion (base, text, "<div dir=\"auto\">&#160; one &#160;two words&#160;</div>"
+			   "<div dir=\"auto\">&#160;&#160;&#160;&#160;</div><div dir=\"auto\">&#160;</div>");
+	assert_conversion (base, "Email \"two  words\"@example.org now",
+			   "<div dir=\"auto\">Email <a href=\"mailto:&quot;two  words&quot;@example.org\">"
+			   "&quot;two &#160;words&quot;@example.org</a> now</div>");
+	g_mime_text_to_html_set_preserve_whitespace (plain, FALSE);
+	assert_conversion (base, text, unpreserved);
+
+	g_mime_text_to_html_set_preserve_whitespace (plain, TRUE);
+	g_mime_text_converter_set_header (base, " header");
+	g_mime_text_converter_set_footer (base, "footer ");
+	assert_conversion (base, "", "<div dir=\"auto\">&#160;header</div><div dir=\"auto\">footer&#160;</div>");
+	g_mime_text_to_html_set_header_format (plain, GMIME_HEADER_FOOTER_FORMAT_HTML);
+	g_mime_text_to_html_set_footer_format (plain, GMIME_HEADER_FOOTER_FORMAT_HTML);
+	assert_conversion (base, "", " headerfooter ");
+	g_object_unref (plain);
 }
 
 static const struct {
@@ -345,6 +383,11 @@ test_enriched (void)
 			   "<div>should REALLY be called</div>"
 			   "<div style=\"margin-left: 4ch;\">&lt;tinier&gt;</div>"
 			   "<div>and that I am always right.</div><div>-- the end</div></div>");
+	g_mime_text_converter_set_header (GMIME_TEXT_CONVERTER (converter), "<head>");
+	g_mime_text_converter_set_footer (GMIME_TEXT_CONVERTER (converter), "&tail");
+	assert_conversion (GMIME_TEXT_CONVERTER (converter), "body",
+			   "<div dir=\"auto\">&lt;head&gt;</div><div style=\"white-space: pre-wrap;\"><div>body</div></div>"
+			   "<div dir=\"auto\">&amp;tail</div>");
 	g_object_unref (converter);
 }
 
@@ -646,7 +689,7 @@ assert_url_conversion (GMimeTextConverter *converter, const char *input, const c
 		char *attribute = g_mime_html_attribute_encode (href);
 
 		expected =
-			g_strdup_printf ("%s<a href=%s>%s</a>%s<br/>", encoded_before, attribute, encoded_url, after);
+			g_strdup_printf ("<div dir=\"auto\">%s<a href=%s>%s</a>%s</div>", encoded_before, attribute, encoded_url, after);
 		g_free (before);
 		g_free (encoded_before);
 		g_free (after);
@@ -656,7 +699,7 @@ assert_url_conversion (GMimeTextConverter *converter, const char *input, const c
 	} else {
 		char *encoded = g_mime_html_encode (input);
 
-		expected = g_strconcat (encoded, "<br/>", NULL);
+		expected = g_strconcat ("<div dir=\"auto\">", encoded, "</div>", NULL);
 		g_free (encoded);
 	}
 
@@ -676,12 +719,13 @@ test_urls (void)
 	}
 
 	assert_conversion (GMIME_TEXT_CONVERTER (converter), "See www.example.com & a@example.com.",
-			   "See <a href=\"http://www.example.com\">www.example.com</a> &amp; <a href=\"mailto:a@example.com\">a@example.com</a>.<br/>");
+			   "<div dir=\"auto\">See <a href=\"http://www.example.com\">www.example.com</a> &amp; "
+			   "<a href=\"mailto:a@example.com\">a@example.com</a>.</div>");
 	assert_conversion (GMIME_TEXT_CONVERTER (converter), "http://user%xx@example.com/",
-			   "<a href=\"http://user\">http://user</a><a href=\"mailto:%xx@example.com\">%xx@example.com</a>/<br/>");
+			   "<div dir=\"auto\"><a href=\"http://user\">http://user</a><a href=\"mailto:%xx@example.com\">%xx@example.com</a>/</div>");
 	assert_conversion (GMIME_TEXT_CONVERTER (converter), "Bad http://[1:2:3:4:5:6:7:] then www.example.com#f and a@[1.2.3.4]",
-			   "Bad http://[1:2:3:4:5:6:7:] then <a href=\"http://www.example.com#f\">www.example.com#f</a>"
-			   " and <a href=\"mailto:a@[1.2.3.4]\">a@[1.2.3.4]</a><br/>");
+			   "<div dir=\"auto\">Bad http://[1:2:3:4:5:6:7:] then <a href=\"http://www.example.com#f\">www.example.com#f</a>"
+			   " and <a href=\"mailto:a@[1.2.3.4]\">a@[1.2.3.4]</a></div>");
 	g_object_unref (converter);
 }
 
@@ -766,15 +810,15 @@ test_custom_blockquotes (void)
 		const char *input, *plain, *flowed;
 	} cases[] = {
 		{ "Intro\n> outer & text\n>> www.example.com\n> outer again\nBack\n>> tail",
-		  "Intro<br/><blockquote class=\"quote level_001\">outer &amp; text<br/>"
-		  "<blockquote class=\"quote level_002\"><a href=\"http://www.example.com\">www.example.com</a><br/>"
-		  "</blockquote>outer again<br/></blockquote>Back<br/>"
-		  "<blockquote class=\"quote level_001\"><blockquote class=\"quote level_002\">tail<br/>"
+		  "<div dir=\"auto\">Intro</div><blockquote class=\"quote level_001\"><div dir=\"auto\">outer &amp; text</div>"
+		  "<blockquote class=\"quote level_002\"><div dir=\"auto\"><a href=\"http://www.example.com\">www.example.com</a></div>"
+		  "</blockquote><div dir=\"auto\">outer again</div></blockquote><div dir=\"auto\">Back</div>"
+		  "<blockquote class=\"quote level_001\"><blockquote class=\"quote level_002\"><div dir=\"auto\">tail</div>"
 		  "</blockquote></blockquote>",
-		  "<p>Intro</p>\n<blockquote class=\"quote level_001\"><p>outer &amp; text</p>\n"
-		  "<blockquote class=\"quote level_002\"><p><a href=\"http://www.example.com\">www.example.com</a></p>\n"
-		  "</blockquote><p>outer again</p>\n</blockquote><p>Back</p>\n"
-		  "<blockquote class=\"quote level_001\"><blockquote class=\"quote level_002\"><p>tail</p>\n"
+		  "<p dir=\"auto\">Intro</p>\n<blockquote class=\"quote level_001\"><p dir=\"auto\">outer &amp; text</p>\n"
+		  "<blockquote class=\"quote level_002\"><p dir=\"auto\"><a href=\"http://www.example.com\">www.example.com</a></p>\n"
+		  "</blockquote><p dir=\"auto\">outer again</p>\n</blockquote><p dir=\"auto\">Back</p>\n"
+		  "<blockquote class=\"quote level_001\"><blockquote class=\"quote level_002\"><p dir=\"auto\">tail</p>\n"
 		  "</blockquote></blockquote>" },
 		{ ">\n>>\n",
 		  "<blockquote class=\"quote level_001\"><br/><blockquote class=\"quote level_002\"><br/>"
@@ -852,12 +896,15 @@ test_output_configuration (void)
 		gboolean fragment, delete_space = FALSE;
 		CallbackState first = { 0 }, second = { 0 };
 		gpointer data = NULL;
+		const char *document = flowed ?
+			"<html><body><div dir=\"auto\">&lt;b&gt;head&lt;/b&gt; </div><div dir=\"auto\">next</div>"
+			"<p dir=\"auto\">one two</p>\n<div dir=\"auto\">&lt;i&gt;tail&lt;/i&gt;</div></body></html>" :
+			"<html><body><div dir=\"auto\">&lt;b&gt;head&lt;/b&gt; </div><div dir=\"auto\">next</div>"
+			"<div dir=\"auto\">one </div><div dir=\"auto\">two</div><div dir=\"auto\">&lt;i&gt;tail&lt;/i&gt;</div></body></html>";
 
 		g_mime_text_converter_set_header (converter, "<b>head</b> \nnext");
 		g_mime_text_converter_set_footer (converter, "<i>tail</i>");
-		assert_conversion (converter, "one \ntwo", flowed ?
-				   "<html><body>&lt;b&gt;head&lt;/b&gt; <br/>next<br/><p>one two</p>\n&lt;i&gt;tail&lt;/i&gt;<br/></body></html>" :
-				   "<html><body>&lt;b&gt;head&lt;/b&gt; <br/>next<br/>one <br/>two<br/>&lt;i&gt;tail&lt;/i&gt;<br/></body></html>");
+		assert_conversion (converter, "one \ntwo", document);
 
 		if (flowed) {
 			fragment = g_mime_flowed_to_html_get_output_html_fragment (flow);
@@ -882,10 +929,10 @@ test_output_configuration (void)
 		}
 		g_assert_true (data == &first);
 		assert_conversion (converter, "one \ntwo", flowed ?
-				   "<b>head</b> \nnext<p>onetwo</p>\n<i>tail</i>" :
-				   "<b>head</b> \nnextone <br/>two<br/><i>tail</i>");
-		g_assert_cmpuint (first.calls, ==, 4);
-		g_assert_cmpuint (first.ends, ==, flowed ? 2 : 0);
+				   "<b>head</b> \nnext<p dir=\"auto\">onetwo</p>\n<i>tail</i>" :
+				   "<b>head</b> \nnext<div dir=\"auto\">one </div><div dir=\"auto\">two</div><i>tail</i>");
+		g_assert_cmpuint (first.calls, ==, flowed ? 4 : 8);
+		g_assert_cmpuint (first.ends, ==, flowed ? 2 : 4);
 		g_assert_cmpuint (first.destroyed, ==, 0);
 
 		if (flowed) {
@@ -901,10 +948,8 @@ test_output_configuration (void)
 			g_mime_text_to_html_set_html_tag_callback (plain, callback, &second, callback_destroy);
 		}
 		g_assert_cmpuint (first.destroyed, ==, 1);
-		assert_conversion (converter, "one \ntwo", flowed ?
-				   "<html><body>&lt;b&gt;head&lt;/b&gt; <br/>next<br/><p>one two</p>\n&lt;i&gt;tail&lt;/i&gt;<br/></body></html>" :
-				   "<html><body>&lt;b&gt;head&lt;/b&gt; <br/>next<br/>one <br/>two<br/>&lt;i&gt;tail&lt;/i&gt;<br/></body></html>");
-		g_assert_cmpuint (second.calls, ==, 4);
+		assert_conversion (converter, "one \ntwo", document);
+		g_assert_cmpuint (second.calls, ==, flowed ? 4 : 8);
 		g_object_unref (converter);
 		g_assert_cmpuint (first.destroyed, ==, 1);
 		g_assert_cmpuint (second.destroyed, ==, 1);
@@ -937,12 +982,12 @@ test_flowed_callback_errors (void)
 		const char *input, *expected;
 		guint fail_at;
 	} cases[] = {
-		{ "> quote", "<blockquote><p>quote</p>\n</blockquote>", 1 },
-		{ "> quote", "<blockquote><p>quote</p>\n</blockquote>", 4 },
-		{ "> quote\nplain", "<blockquote><p>quote</p>\n</blockquote><p>plain</p>\n", 4 },
-		{ "quote \n> deeper", "<p>quote </p>\n<blockquote><p>deeper</p>\n</blockquote>", 1 },
-		{ "tail ", "<p>tail </p>\n", 1 },
-		{ "www.example.com", "<p><a href=\"http://www.example.com\">www.example.com</a></p>\n", 3 },
+		{ "> quote", "<blockquote><p dir=\"auto\">quote</p>\n</blockquote>", 1 },
+		{ "> quote", "<blockquote><p dir=\"auto\">quote</p>\n</blockquote>", 4 },
+		{ "> quote\nplain", "<blockquote><p dir=\"auto\">quote</p>\n</blockquote><p dir=\"auto\">plain</p>\n", 4 },
+		{ "quote \n> deeper", "<p dir=\"auto\">quote </p>\n<blockquote><p dir=\"auto\">deeper</p>\n</blockquote>", 1 },
+		{ "tail ", "<p dir=\"auto\">tail </p>\n", 1 },
+		{ "www.example.com", "<p dir=\"auto\"><a href=\"http://www.example.com\">www.example.com</a></p>\n", 3 },
 		{ "\n", "<br/>\n", 1 }
 	};
 	GMimeFlowedToHtml *converter = g_mime_flowed_to_html_new ();
@@ -965,7 +1010,51 @@ test_flowed_callback_errors (void)
 		}
 	}
 	g_mime_flowed_to_html_set_html_tag_callback (converter, NULL, NULL, NULL);
-	assert_conversion (GMIME_TEXT_CONVERTER (converter), "> restored", "<blockquote><p>restored</p>\n</blockquote>");
+	assert_conversion (GMIME_TEXT_CONVERTER (converter), "> restored", "<blockquote><p dir=\"auto\">restored</p>\n</blockquote>");
+	g_object_unref (converter);
+}
+
+typedef struct {
+	guint ends;
+	gboolean delete_end;
+} LineCallbackState;
+
+static gboolean
+line_callback (GMimeHtmlTagContext *context, GMimeHtmlWriter *writer, gpointer user_data, GError **error)
+{
+	LineCallbackState *state = user_data;
+
+	g_assert_cmpint (g_mime_html_tag_context_get_tag_id (context), ==, GMIME_HTML_TAG_DIV);
+	if (g_mime_html_tag_context_get_is_end_tag (context)) {
+		state->ends++;
+	} else {
+		const GMimeHtmlAttribute *dir = g_mime_html_tag_context_get_attribute (context, 0);
+
+		g_assert_nonnull (dir);
+		g_assert_cmpint (g_mime_html_attribute_get_id (dir), ==, GMIME_HTML_ATTRIBUTE_DIR);
+		g_assert_cmpstr (g_mime_html_attribute_get_value (dir), ==, "auto");
+		g_mime_html_tag_context_set_suppress_inner_content (context, TRUE);
+		g_mime_html_tag_context_set_invoke_callback_for_end_tag (context, TRUE);
+		g_mime_html_tag_context_set_delete_end_tag (context, state->delete_end);
+	}
+
+	return g_mime_html_tag_context_write_tag (context, writer, TRUE, error);
+}
+
+static void
+test_line_callback (void)
+{
+	GMimeTextToHtml *converter = g_mime_text_to_html_new ();
+	LineCallbackState state = { 0 };
+
+	g_mime_text_to_html_set_output_html_fragment (converter, TRUE);
+	g_mime_text_to_html_set_html_tag_callback (converter, line_callback, &state, NULL);
+	assert_conversion (GMIME_TEXT_CONVERTER (converter), "See https://example.org", "<div dir=\"auto\"></div>");
+	g_assert_cmpuint (state.ends, ==, 2);
+	state.delete_end = TRUE;
+	state.ends = 0;
+	assert_conversion (GMIME_TEXT_CONVERTER (converter), "See https://example.org", "<div dir=\"auto\">");
+	g_assert_cmpuint (state.ends, ==, 0);
 	g_object_unref (converter);
 }
 
@@ -982,14 +1071,14 @@ test_callbacks_errors (void)
 	g_mime_text_to_html_set_output_html_fragment (converter, TRUE);
 	g_mime_text_to_html_set_html_tag_callback (converter, callback, &state, callback_destroy);
 	assert_conversion (base, "> hidden\n>> nested\nwww.example.com",
-			   "<a href=\"http://www.example.com\">www.example.com</a><br/>");
-	g_assert_cmpuint (state.ends, ==, 2);
+			   "<div dir=\"auto\"><a href=\"http://www.example.com\">www.example.com</a></div>");
+	g_assert_cmpuint (state.ends, ==, 4);
 	state.fail = TRUE;
 	g_assert_null (g_mime_text_converter_convert_to_string (base, "x", -1, &error));
 	g_assert_error (error, GMIME_ERROR, EACCES);
 	g_clear_error (&error);
 	state.fail = FALSE;
-	assert_conversion (base, "x", "x<br/>");
+	assert_conversion (base, "x", "<div dir=\"auto\">x</div>");
 	g_mime_text_to_html_set_html_tag_callback (converter, NULL, NULL, NULL);
 	g_assert_cmpuint (state.destroyed, ==, 1);
 	reader->text = "x";
@@ -1019,6 +1108,8 @@ main (int argc, char **argv)
 	g_mime_init ();
 	g_test_add_func ("/html-output/writer", test_writer);
 	g_test_add_func ("/html-output/plain-flowed", test_plain_flowed);
+	g_test_add_func ("/html-output/preserve-whitespace", test_preserve_whitespace);
+	g_test_add_func ("/html-output/line-callback", test_line_callback);
 	g_test_add_func ("/html-output/enriched", test_enriched);
 	g_test_add_func ("/html-output/enriched-limits", test_enriched_limits);
 	g_test_add_func ("/html-output/urls", test_urls);
