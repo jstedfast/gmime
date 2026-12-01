@@ -293,6 +293,10 @@ call overhead. See `benchmarks/data/README` for fixture provenance and
 deliberate input differences. HTML conversion distinguishes writing to a null
 stream, returning a string, and filtering tags with a callback. The RTF cases
 distinguish extracting encapsulated HTML from rendering its RTF alternative.
+`g_mime_rtf_to_html_set_html_compliance_logger()` reports positions in the
+extracted HTML; `g_mime_rtf_to_html_set_compliance_logger()` reports positions
+in the RTF source. HTML formatting recovery and structural limit behavior
+apply only to extraction.
 The UTF-8 cases compare GMime's scalar and CPU-dispatched implementations.
 
 Existing complementary targets remain available: `benchmark-compliance-validators`

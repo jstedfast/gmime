@@ -40,19 +40,17 @@
  * placeholders. Outlook HTML encapsulation is detected before rendering.
  * The extracted text is fed through #GMimeHtmlToHtml so filtering, fragment
  * output and noscript handling work as for a standalone HTML document.
- * Neither converter is an HTML sanitizer. Compliance checks apply to RTF,
- * not the embedded HTML. Raw HTML headers and footers bypass callbacks.
+ * Neither converter is an HTML sanitizer. Separate compliance loggers report
+ * positions in the RTF source and the extracted HTML, respectively.
+ * Raw HTML headers and footers bypass callbacks.
  **/
 
 struct _GMimeRtfToHtml {
 	GMimeTextConverter parent_object;
 	gboolean extract, fragment;
-	guint max_groups, max_fonts, max_colors, max_elements;
+	guint max_groups, max_fonts, max_colors;
 	GMimeHeaderFooterFormat header_format, footer_format;
-	GMimeHtmlNoScriptHandling noscript;
-	GMimeHtmlTagCallback tag_callback;
-	gpointer tag_data;
-	GDestroyNotify tag_destroy;
+	GMimeHtmlToHtml *extracted_html;
 	GMimeRtfToHtmlAttachmentPlaceholderCallback attachment_callback;
 	gpointer attachment_data;
 	GDestroyNotify attachment_destroy;
@@ -118,12 +116,13 @@ suppressed (RenderState *state)
 static gboolean
 write_tag (RenderState *state, GMimeHtmlTagContext *context, GError **error)
 {
-	GMimeRtfToHtml *options = state->options;
+	GMimeHtmlTagCallback callback;
+	gpointer data;
 
-	if (!options->tag_callback)
+	if (!(callback = g_mime_html_to_html_get_html_tag_callback (state->options->extracted_html, &data)))
 		return g_mime_html_tag_context_write_tag (context, state->writer, TRUE, error);
 
-	if (options->tag_callback (context, state->writer, options->tag_data, error))
+	if (callback (context, state->writer, data, error))
 		return TRUE;
 
 	if (error && !*error)
@@ -542,10 +541,10 @@ convert_extracted (RenderState *state, GMimeRtfInterpreter *interpreter, gboolea
 		   GMimeStream *output, GError **error)
 {
 	EncapsulatedHtmlStream *stream = g_object_new (encapsulated_html_stream_get_type (), NULL);
-	GMimeHtmlToHtml *filter = g_mime_html_to_html_new ();
 	GMimeRtfToHtml *options = state->options;
 	GMimeTextConverter *base = (GMimeTextConverter *) options;
 	GMimeTextConverter *html = (GMimeTextConverter *) filter;
+	GMimeHtmlToHtml *filter = options->extracted_html;
 	GError *html_error = NULL;
 	gboolean ok;
 
@@ -558,9 +557,6 @@ convert_extracted (RenderState *state, GMimeRtfInterpreter *interpreter, gboolea
 	g_mime_html_to_html_set_header_format (filter, options->header_format);
 	g_mime_html_to_html_set_footer_format (filter, options->footer_format);
 	g_mime_html_to_html_set_output_html_fragment (filter, options->fragment);
-	g_mime_html_to_html_set_no_script_handling (filter, options->noscript);
-	g_mime_html_to_html_set_max_element_depth (filter, options->max_elements);
-	g_mime_html_to_html_set_html_tag_callback (filter, options->tag_callback, options->tag_data, NULL);
 
 	/* Already UTF-8: charset conversion and flushing belong to the outer converter. */
 	ok = GMIME_TEXT_CONVERTER_GET_CLASS (html)->convert (html, (GMimeStream *) stream, output, &html_error);
@@ -573,7 +569,8 @@ convert_extracted (RenderState *state, GMimeRtfInterpreter *interpreter, gboolea
 		g_propagate_error (error, html_error);
 	}
 
-	g_object_unref (html);
+	g_mime_text_converter_set_header (html, NULL);
+	g_mime_text_converter_set_footer (html, NULL);
 	g_object_unref (stream);
 
 	return ok;
@@ -629,8 +626,7 @@ rtf_to_html_finalize (GObject *object)
 {
 	GMimeRtfToHtml *self = GMIME_RTF_TO_HTML (object);
 
-	if (self->tag_destroy)
-		self->tag_destroy (self->tag_data);
+	g_object_unref (self->extracted_html);
 	if (self->attachment_destroy)
 		self->attachment_destroy (self->attachment_data);
 	if (self->logger_destroy)
@@ -725,7 +721,8 @@ static void
 g_mime_rtf_to_html_init (GMimeRtfToHtml *self)
 {
 	self->extract = TRUE;
-	self->max_groups = self->max_fonts = self->max_colors = self->max_elements = 4096;
+	self->max_groups = self->max_fonts = self->max_colors = 4096;
+	self->extracted_html = g_mime_html_to_html_new ();
 	self->compliance = g_mime_rtf_compliance_options_new ();
 
 	g_mime_text_converter_set_input_charset ((GMimeTextConverter *) self, "iso-8859-1", NULL);
@@ -875,7 +872,7 @@ g_mime_rtf_to_html_get_no_script_handling (GMimeRtfToHtml *converter)
 {
 	g_return_val_if_fail (GMIME_IS_RTF_TO_HTML (converter), GMIME_HTML_NO_SCRIPT_HANDLING_UNWRAP);
 
-	return converter->noscript;
+	return g_mime_html_to_html_get_no_script_handling (converter->extracted_html);
 }
 
 /**
@@ -890,10 +887,8 @@ void
 g_mime_rtf_to_html_set_no_script_handling (GMimeRtfToHtml *converter, GMimeHtmlNoScriptHandling value)
 {
 	g_return_if_fail (GMIME_IS_RTF_TO_HTML (converter));
-	g_return_if_fail (value >= GMIME_HTML_NO_SCRIPT_HANDLING_UNWRAP &&
-			  value <= GMIME_HTML_NO_SCRIPT_HANDLING_SCRIPTING_DISABLED);
 
-	converter->noscript = value;
+	g_mime_html_to_html_set_no_script_handling (converter->extracted_html, value);
 }
 
 /**
@@ -997,7 +992,7 @@ g_mime_rtf_to_html_get_max_element_depth (GMimeRtfToHtml *converter)
 {
 	g_return_val_if_fail (GMIME_IS_RTF_TO_HTML (converter), 0);
 
-	return converter->max_elements;
+	return g_mime_html_to_html_get_max_element_depth (converter->extracted_html);
 }
 
 /**
@@ -1006,15 +1001,15 @@ g_mime_rtf_to_html_get_max_element_depth (GMimeRtfToHtml *converter)
  * @value: maximum element depth (at least 1)
  *
  * Sets the #GMimeHtmlToHtml depth limit for encapsulated HTML. Once it
- * is exceeded the remaining markup is treated as literal text.
+ * is exceeded the remaining markup is treated as literal text by default.
+ * See g_mime_rtf_to_html_set_limit_exceeded_behavior().
  **/
 void
 g_mime_rtf_to_html_set_max_element_depth (GMimeRtfToHtml *converter, guint value)
 {
 	g_return_if_fail (GMIME_IS_RTF_TO_HTML (converter));
-	g_return_if_fail (value > 0);
 
-	converter->max_elements = value;
+	g_mime_html_to_html_set_max_element_depth (converter->extracted_html, value);
 }
 
 /**
@@ -1036,12 +1031,7 @@ g_mime_rtf_to_html_set_html_tag_callback (GMimeRtfToHtml *converter, GMimeHtmlTa
 	g_return_if_fail (GMIME_IS_RTF_TO_HTML (converter));
 	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
 
-	if (converter->tag_destroy)
-		converter->tag_destroy (converter->tag_data);
-
-	converter->tag_callback = callback;
-	converter->tag_data = user_data;
-	converter->tag_destroy = destroy;
+	g_mime_html_to_html_set_html_tag_callback (converter->extracted_html, callback, user_data, destroy);
 }
 
 /**
@@ -1056,10 +1046,7 @@ g_mime_rtf_to_html_get_html_tag_callback (GMimeRtfToHtml *converter, gpointer *u
 {
 	g_return_val_if_fail (GMIME_IS_RTF_TO_HTML (converter), NULL);
 
-	if (user_data)
-		*user_data = converter->tag_data;
-
-	return converter->tag_callback;
+	return g_mime_html_to_html_get_html_tag_callback (converter->extracted_html, user_data);
 }
 
 /**
@@ -1114,8 +1101,9 @@ g_mime_rtf_to_html_get_attachment_placeholder_callback (GMimeRtfToHtml *converte
  * @user_data: (nullable): logger data
  * @destroy: (nullable): destroy notifier for @user_data
  *
- * Reports RTF diagnostics during conversion. Encapsulated HTML markup
- * is not checked. Pass %NULL to disable reporting. The registration cannot
+ * Reports issues in the RTF source. For extracted HTML, use
+ * g_mime_rtf_to_html_set_html_compliance_logger(). Pass %NULL to disable
+ * RTF reporting. The registration cannot
  * change during conversion and is destroyed when replaced or finalized.
  **/
 void
@@ -1183,4 +1171,130 @@ g_mime_rtf_to_html_set_compliance_options (GMimeRtfToHtml *converter, GMimeRtfCo
 	g_mime_rtf_compliance_options_unref (converter->compliance);
 
 	converter->compliance = options;
+}
+
+/**
+ * g_mime_rtf_to_html_get_formatting_recovery_enabled:
+ * @converter: a #GMimeRtfToHtml
+ *
+ * Returns: whether extracted HTML tracks reconstructable formatting (default %FALSE)
+ **/
+gboolean
+g_mime_rtf_to_html_get_formatting_recovery_enabled (GMimeRtfToHtml *converter)
+{
+	g_return_val_if_fail (GMIME_IS_RTF_TO_HTML (converter), FALSE);
+
+	return g_mime_html_to_html_get_formatting_recovery_enabled (converter->extracted_html);
+}
+
+/**
+ * g_mime_rtf_to_html_set_formatting_recovery_enabled:
+ * @converter: a #GMimeRtfToHtml
+ * @enabled: whether to track formatting that browsers may reconstruct
+ *
+ * Applies only to encapsulated HTML, not to RTF formatting.
+ **/
+void
+g_mime_rtf_to_html_set_formatting_recovery_enabled (GMimeRtfToHtml *converter, gboolean enabled)
+{
+	g_return_if_fail (GMIME_IS_RTF_TO_HTML (converter));
+
+	g_mime_html_to_html_set_formatting_recovery_enabled (converter->extracted_html, enabled);
+}
+
+/**
+ * g_mime_rtf_to_html_get_limit_exceeded_behavior:
+ * @converter: a #GMimeRtfToHtml
+ *
+ * Returns: the extracted HTML limit behavior (default %GMIME_HTML_LIMIT_EXCEEDED_BEHAVIOR_LITERAL_TEXT)
+ **/
+GMimeHtmlLimitExceededBehavior
+g_mime_rtf_to_html_get_limit_exceeded_behavior (GMimeRtfToHtml *converter)
+{
+	g_return_val_if_fail (GMIME_IS_RTF_TO_HTML (converter), GMIME_HTML_LIMIT_EXCEEDED_BEHAVIOR_LITERAL_TEXT);
+
+	return g_mime_html_to_html_get_limit_exceeded_behavior (converter->extracted_html);
+}
+
+/**
+ * g_mime_rtf_to_html_set_limit_exceeded_behavior:
+ * @converter: a #GMimeRtfToHtml
+ * @value: behavior when extracted HTML exceeds a structural limit
+ *
+ * By default the remaining markup is treated as literal text. In fail mode
+ * conversion stops with %GMIME_ERROR_PARSE_ERROR; output already written is
+ * not rolled back. This setting does not affect RTF limits.
+ **/
+void
+g_mime_rtf_to_html_set_limit_exceeded_behavior (GMimeRtfToHtml *converter, GMimeHtmlLimitExceededBehavior value)
+{
+	g_return_if_fail (GMIME_IS_RTF_TO_HTML (converter));
+
+	g_mime_html_to_html_set_limit_exceeded_behavior (converter->extracted_html, value);
+}
+
+/**
+ * g_mime_rtf_to_html_set_html_compliance_logger:
+ * @converter: a #GMimeRtfToHtml
+ * @logger: (nullable) (scope notified) (closure user_data) (destroy destroy): the HTML compliance logger
+ * @user_data: (nullable): data passed to @logger
+ * @destroy: (nullable): destroy notifier for @user_data
+ *
+ * Reports locations in extracted HTML, not in the RTF source. Pass %NULL to
+ * disable HTML diagnostics. The registration cannot change during conversion;
+ * @destroy is called on replacement or finalization.
+ **/
+void
+g_mime_rtf_to_html_set_html_compliance_logger (GMimeRtfToHtml *converter, GMimeHtmlComplianceLogger logger,
+					      gpointer user_data, GDestroyNotify destroy)
+{
+	g_return_if_fail (GMIME_IS_RTF_TO_HTML (converter));
+	g_return_if_fail (!_g_mime_text_converter_is_active ((GMimeTextConverter *) converter));
+
+	g_mime_html_to_html_set_compliance_logger (converter->extracted_html, logger, user_data, destroy);
+}
+
+/**
+ * g_mime_rtf_to_html_get_html_compliance_logger: (skip)
+ * @converter: a #GMimeRtfToHtml
+ * @user_data: (out) (optional) (nullable) (transfer none): receives the borrowed logger data
+ *
+ * Returns: (nullable): the logger for issues in extracted HTML
+ **/
+GMimeHtmlComplianceLogger
+g_mime_rtf_to_html_get_html_compliance_logger (GMimeRtfToHtml *converter, gpointer *user_data)
+{
+	g_return_val_if_fail (GMIME_IS_RTF_TO_HTML (converter), NULL);
+
+	return g_mime_html_to_html_get_compliance_logger (converter->extracted_html, user_data);
+}
+
+/**
+ * g_mime_rtf_to_html_get_html_compliance_options:
+ * @converter: a #GMimeRtfToHtml
+ *
+ * Returns: (transfer none): the compliance options for extracted HTML
+ **/
+GMimeHtmlComplianceOptions *
+g_mime_rtf_to_html_get_html_compliance_options (GMimeRtfToHtml *converter)
+{
+	g_return_val_if_fail (GMIME_IS_RTF_TO_HTML (converter), NULL);
+
+	return g_mime_html_to_html_get_compliance_options (converter->extracted_html);
+}
+
+/**
+ * g_mime_rtf_to_html_set_html_compliance_options:
+ * @converter: a #GMimeRtfToHtml
+ * @options: (transfer none): the options used by the HTML compliance logger
+ *
+ * Retains a reference to @options. Issue counts restart for each extracted
+ * HTML document.
+ **/
+void
+g_mime_rtf_to_html_set_html_compliance_options (GMimeRtfToHtml *converter, GMimeHtmlComplianceOptions *options)
+{
+	g_return_if_fail (GMIME_IS_RTF_TO_HTML (converter));
+
+	g_mime_html_to_html_set_compliance_options (converter->extracted_html, options);
 }

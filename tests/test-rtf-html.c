@@ -213,6 +213,98 @@ test_diagnostics (void)
 }
 
 static void
+record_html_issue (const GMimeHtmlComplianceIssue *issue, gpointer user_data)
+{
+	g_array_append_val ((GArray *) user_data, *issue);
+}
+
+static void
+count_rtf_issue (const GMimeRtfComplianceIssue *issue, gpointer user_data)
+{
+	g_assert_cmpint (issue->violation, ==, GMIME_RTF_COMPLIANCE_VIOLATION_UNBALANCED_GROUP_END);
+	(*(guint *) user_data)++;
+}
+
+static void
+test_extract_diagnostics (void)
+{
+	const char *input = "{\\rtf1\\fromhtml1 {\\*\\htmltag &#0;&#0;&#0;}}}";
+	GMimeRtfToHtml *rtf = g_mime_rtf_to_html_new ();
+	GMimeTextConverter *base = GMIME_TEXT_CONVERTER (rtf);
+	GMimeHtmlComplianceOptions *options = g_mime_html_compliance_options_new ();
+	GArray *issues = g_array_new (FALSE, FALSE, sizeof (GMimeHtmlComplianceIssue));
+	GError *error = NULL;
+	guint count = 0;
+
+	g_mime_rtf_to_html_set_html_compliance_logger (rtf, record_html_issue, issues, NULL);
+	g_mime_rtf_to_html_set_compliance_logger (rtf, count_rtf_issue, &count, NULL);
+	g_mime_html_compliance_options_set_max_issues_per_violation (options, 1);
+	g_mime_rtf_to_html_set_html_compliance_options (rtf, options);
+	g_mime_html_compliance_options_unref (options);
+
+	for (guint i = 0; i < 3; i++) {
+		if (i == 2)
+			g_mime_rtf_to_html_set_extract_encapsulated_html (rtf, FALSE);
+		g_free (g_mime_text_converter_convert_to_string (base, input, -1, &error));
+		g_assert_no_error (error);
+		g_assert_cmpuint (count, ==, i + 1);
+		g_assert_cmpuint (issues->len, ==, i == 2 ? 0 : 2);
+		if (i < 2) {
+			GMimeHtmlComplianceIssue *issue = &g_array_index (issues, GMimeHtmlComplianceIssue, 0);
+
+			g_assert_cmpint (issue[0].violation, ==, GMIME_HTML_COMPLIANCE_VIOLATION_NULL_CHARACTER_REFERENCE);
+			g_assert_cmpint (issue[0].offset, ==, 0);
+			g_assert_cmpint (issue[1].violation, ==, GMIME_HTML_COMPLIANCE_VIOLATION_TOO_MANY_COMPLIANCE_ISSUES);
+			g_assert_cmpint (issue[1].offset, ==, 4);
+			g_array_set_size (issues, 0);
+		}
+	}
+
+	g_mime_rtf_to_html_set_extract_encapsulated_html (rtf, TRUE);
+	g_mime_rtf_to_html_set_max_element_depth (rtf, 1);
+	g_mime_rtf_to_html_set_limit_exceeded_behavior (rtf, GMIME_HTML_LIMIT_EXCEEDED_BEHAVIOR_FAIL);
+	input = "{\\rtf1\\fromhtml1 {\\*\\htmltag <div><span>tail}}";
+	g_assert_null (g_mime_text_converter_convert_to_string (base, input, -1, &error));
+	g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
+	g_clear_error (&error);
+	g_assert_cmpuint (issues->len, ==, 1);
+	GMimeHtmlComplianceIssue issue = g_array_index (issues, GMimeHtmlComplianceIssue, 0);
+	g_assert_cmpint (issue.violation, ==, GMIME_HTML_COMPLIANCE_VIOLATION_ELEMENT_DEPTH_LIMIT_EXCEEDED);
+	g_assert_cmpint (issue.offset, ==, 10);
+	g_assert_cmpint (issue.line_number, ==, 1);
+	g_assert_cmpint (issue.line_position, ==, 11);
+
+	g_object_unref (rtf);
+	g_array_unref (issues);
+}
+
+static void
+test_extract_recovery (void)
+{
+	const char *input = "{\\rtf1\\fromhtml1 {\\*\\htmltag <font><p><custom-note></font><p>footer</p>}}";
+	GMimeRtfToHtml *rtf = g_mime_rtf_to_html_new ();
+	GMimeTextConverter *base = GMIME_TEXT_CONVERTER (rtf);
+	GError *error = NULL;
+	char *output;
+
+	g_mime_rtf_to_html_set_output_html_fragment (rtf, TRUE);
+	output = g_mime_text_converter_convert_to_string (base, input, -1, &error);
+	g_assert_no_error (error);
+	g_assert_true (g_str_has_suffix (output, "<p>footer</p>"));
+	g_free (output);
+	g_mime_rtf_to_html_set_formatting_recovery_enabled (rtf, TRUE);
+	output = g_mime_text_converter_convert_to_string (base, input, -1, &error);
+	g_assert_no_error (error);
+	g_assert_true (g_str_has_suffix (output, "&lt;p&gt;footer&lt;/p&gt;"));
+	g_free (output);
+	g_mime_rtf_to_html_set_limit_exceeded_behavior (rtf, GMIME_HTML_LIMIT_EXCEEDED_BEHAVIOR_FAIL);
+	g_assert_null (g_mime_text_converter_convert_to_string (base, input, -1, &error));
+	g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
+	g_clear_error (&error);
+	g_object_unref (rtf);
+}
+
+static void
 test_extract_stops_reading (void)
 {
 	GMimeRtfToHtml *rtf = g_mime_rtf_to_html_new ();
@@ -249,6 +341,8 @@ main (int argc, char **argv)
 	g_test_add_func ("/rtf-html/wire-bytes", test_wire_bytes);
 	g_test_add_func ("/rtf-html/callbacks", test_callbacks);
 	g_test_add_func ("/rtf-html/extract", test_extract);
+	g_test_add_func ("/rtf-html/extract-diagnostics", test_extract_diagnostics);
+	g_test_add_func ("/rtf-html/extract-recovery", test_extract_recovery);
 	g_test_add_func ("/rtf-html/extract-stops-reading", test_extract_stops_reading);
 	g_test_add_func ("/rtf-html/diagnostics", test_diagnostics);
 	result = g_test_run ();
