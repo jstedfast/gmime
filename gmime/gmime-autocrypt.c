@@ -80,6 +80,12 @@ encode_autocrypt_address (GMimeMailboxAddress *mailbox)
 	if (!addr || !g_utf8_validate (addr, -1, NULL) || !is_exact_addrspec (addr))
 		return NULL;
 
+	/* Some IDN backends discard a trailing Unicode label separator. */
+	switch (g_utf8_get_char (g_utf8_prev_char (addr + strlen (addr)))) {
+	case 0x3002: case 0xff0e: case 0xff61:
+		return NULL;
+	}
+
 	encoded = g_mime_mailbox_address_get_address (mailbox, TRUE);
 
 	/* IDN mapping can introduce syntax, such as a trailing dot, that
