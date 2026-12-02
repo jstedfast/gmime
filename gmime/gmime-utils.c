@@ -1435,8 +1435,9 @@ rfc2047_token_new_encoded_word (const char *word, size_t len)
 	rfc2047_token *token;
 	const char *payload;
 	const char *charset;
-	const char *inptr;
-	char *buf, *lang;
+	const char *inptr, *end;
+	const char *lang;
+	char *buf;
 	char encoding;
 	size_t n;
 	
@@ -1454,15 +1455,11 @@ rfc2047_token_new_encoded_word (const char *word, size_t len)
 	}
 	
 	/* skip to the end of the charset */
-	if (!(inptr = memchr (inptr, '?', len - 2)) || inptr[2] != '?')
+	end = word + len - 2;
+	if (!(inptr = memchr (charset, '?', end - charset)) || end - inptr < 3 || inptr[2] != '?')
 		return NULL;
 	
-	/* copy the charset into a buffer */
 	n = (size_t) (inptr - charset);
-	buf = g_alloca (n + 1);
-	memcpy (buf, charset, n);
-	buf[n] = '\0';
-	charset = buf;
 	
 	/* rfc2231 updates rfc2047 encoded words...
 	 * The ABNF given in RFC 2047 for encoded-words is:
@@ -1472,15 +1469,11 @@ rfc2047_token_new_encoded_word (const char *word, size_t len)
 	 */
 	
 	/* trim off the 'language' part if it's there... */
-	if ((lang = strchr (charset, '*')))
-		*lang = '\0';
+	if ((lang = memchr (charset, '*', n)))
+		n = (size_t) (lang - charset);
 	
 	/* skip over the '?' */
 	inptr++;
-	
-	/* make sure the first char after the encoding is another '?' */
-	if (inptr[1] != '?')
-		return NULL;
 	
 	switch (*inptr++) {
 	case 'B': case 'b':
@@ -1496,15 +1489,10 @@ rfc2047_token_new_encoded_word (const char *word, size_t len)
 	/* the payload begins right after the '?' */
 	payload = inptr + 1;
 	
-	/* find the end of the payload */
-	inptr = word + len - 2;
-	
-	/* make sure that we don't have something like: =?iso-8859-1?Q?= */
-	if (payload > inptr)
-		return NULL;
-	
-	token = rfc2047_token_new (payload, inptr - payload);
-	token->charset = g_mime_charset_iconv_name (charset);
+	token = rfc2047_token_new (payload, end - payload);
+	buf = g_strndup (charset, n);
+	token->charset = g_mime_charset_iconv_name (buf);
+	g_free (buf);
 	token->encoding = encoding;
 	
 	return token;

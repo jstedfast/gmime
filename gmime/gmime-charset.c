@@ -424,20 +424,6 @@ is_shift_jis (const char *name)
 	return FALSE;
 }
 
-static const char *
-strdown (char *str)
-{
-	register char *s = str;
-	
-	while (*s) {
-		if (*s >= 'A' && *s <= 'Z')
-			*s += 0x20;
-		s++;
-	}
-	
-	return str;
-}
-
 /**
  * g_mime_charset_iconv_name:
  * @charset: charset name
@@ -454,15 +440,14 @@ g_mime_charset_iconv_name (const char *charset)
 	if (charset == NULL)
 		return NULL;
 	
-	name = g_alloca (strlen (charset) + 1);
-	strcpy (name, charset);
-	strdown (name);
+	name = g_ascii_strdown (charset, -1);
 	
 	CHARSET_LOCK ();
 	
 	iconv_name = g_hash_table_lookup (iconv_charsets, name);
 	if (iconv_name) {
 		CHARSET_UNLOCK ();
+		g_free (name);
 		return iconv_name;
 	}
 	
@@ -523,7 +508,7 @@ g_mime_charset_iconv_name (const char *charset)
 		iconv_name = g_strdup (charset);
 	}
 	
-	g_hash_table_insert (iconv_charsets, g_strdup (name), iconv_name);
+	g_hash_table_insert (iconv_charsets, name, iconv_name);
 	
 	CHARSET_UNLOCK ();
 	

@@ -315,21 +315,6 @@ param_parse_lang (const char *lang, size_t inlen)
 	return g_strndup (lang, (size_t) (inptr - lang));
 }
 
-static char *
-param_parse (const char *enriched, const char *inptr, size_t inlen)
-{
-	guint i;
-	
-	for (i = 0; i < G_N_ELEMENTS (enriched_tags); i++) {
-		if (!g_ascii_strcasecmp (enriched, enriched_tags[i].enriched))
-			return enriched_tags[i].parse_param (inptr, inlen);
-	}
-	
-	g_assert_not_reached ();
-	
-	return NULL;
-}
-
 #define IS_RICHTEXT GMIME_FILTER_ENRICHED_IS_RICHTEXT
 
 static void
@@ -478,17 +463,14 @@ enriched_to_html (GMimeFilter *filter, char *in, size_t inlen, size_t prespace,
 				}
 			} else {
 				const char *fmt, *html_tag = NULL;
-				char *enriched_tag;
 				size_t len;
 				guint i;
 				
 				len = inptr - tag;
-				enriched_tag = g_alloca (len + 1);
-				memcpy (enriched_tag, tag, len);
-				enriched_tag[len] = '\0';
 				
 				for (i = 0; i < G_N_ELEMENTS (enriched_tags); i++) {
-					if (!g_ascii_strcasecmp (enriched_tag, enriched_tags[i].enriched)) {
+					if (strlen (enriched_tags[i].enriched) == len &&
+					    !g_ascii_strncasecmp (tag, enriched_tags[i].enriched, len)) {
 						html_tag = enriched_tags[i].html;
 						break;
 					}
@@ -531,7 +513,7 @@ enriched_to_html (GMimeFilter *filter, char *in, size_t inlen, size_t prespace,
 						}
 						
 						len = inptr - start;
-						param = param_parse (enriched_tag, start, len);
+						param = enriched_tags[i].parse_param (start, len);
 						len = strlen (param);
 						
 						inptr += 7;

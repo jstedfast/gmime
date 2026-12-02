@@ -205,6 +205,24 @@ error:
 }
 
 static void
+test_enriched_tag_length (void)
+{
+	char input[] = "<bold\0suffix>x</bold\0suffix><BoLd>y</BoLd>";
+	const char expected[] = "x<b>y</b>";
+	GMimeFilter *filter = g_mime_filter_enriched_new (0);
+	size_t outlen, prespace;
+	char *out;
+
+	testsuite_check ("Enriched tag matching uses the entire tag");
+	g_mime_filter_complete (filter, input, sizeof (input) - 1, 0, &out, &outlen, &prespace);
+	if (outlen == sizeof (expected) - 1 && !memcmp (out, expected, outlen))
+		testsuite_check_passed ();
+	else
+		testsuite_check_failed ("unexpected enriched tag conversion");
+	g_object_unref (filter);
+}
+
+static void
 test_gzip (const char *datadir, const char *filename)
 {
 	char *name = g_strdup_printf ("%s.gz", filename);
@@ -505,6 +523,7 @@ int main (int argc, char **argv)
 	test_charset_conversion (datadir, "japanese", "shift-jis", "utf-8");
 	
 	test_enriched (datadir, "enriched.txt", "enriched.html");
+	test_enriched_tag_length ();
 	
 	test_gzip (datadir, "lorem-ipsum.txt");
 	test_gunzip (datadir, "lorem-ipsum.txt");
