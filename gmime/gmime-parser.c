@@ -1268,13 +1268,21 @@ step_headers (GMimeParser *parser, struct _StepHeadersState *state, GMimeParserO
 		}
 		
 		if (!state->valid && priv->headers->len == 0) {
-			if (len > 0 && priv->preheader == NULL) {
-				if (inptr[-1] == '\r')
+			if (priv->preheader == NULL) {
+				len = (size_t) (inptr - start);
+				if (len > 0 && start[len - 1] == '\r')
 					len--;
-				len--;
-				
+
+				if (state->midline) {
+					header_buffer_append (priv, start, len);
+					start = priv->headerbuf;
+					len = (size_t) (priv->headerptr - start);
+				}
+
 				priv->preheader = g_strndup (start, len);
 			}
+
+			header_buffer_reset (priv);
 			
 			state->scanning_field_name = TRUE;
 			state->check_folded = FALSE;

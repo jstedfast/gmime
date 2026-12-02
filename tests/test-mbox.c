@@ -271,6 +271,58 @@ streams_match (GMimeStream *istream, GMimeStream *ostream)
 	return FALSE;
 }
 
+static void
+test_preheader_fragments (void)
+{
+	static const struct {
+		const char *name, *ending;
+		gboolean fragmented;
+	} cases[] = {
+		{ "LF", "\n", FALSE },
+		{ "CRLF", "\r\n", FALSE },
+		{ "LF in a separate read", "\n", TRUE },
+		{ "fragmented CRLF", "\r\n", TRUE }
+	};
+	const char *marker = "From sender@example.org Sat Jan  1 00:00:00 2000";
+	GMimeMessage *message, *nested;
+	GMimeObject *part;
+	GMimeStream *stream;
+	GMimeParser *parser;
+	char *input;
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS (cases); i++) {
+		const char *eol = cases[i].ending;
+
+		testsuite_check ("message preheader with %s", cases[i].name);
+		input = g_strconcat ("Content-Type: message/rfc822", eol, eol,
+				     marker, eol, "Subject: after marker", eol, eol, NULL);
+		stream = g_mime_stream_mem_new_with_buffer (input, strlen (input));
+		if (cases[i].fragmented) {
+			GMimeStream *onebyte = test_stream_onebyte_new (stream);
+			g_object_unref (stream);
+			stream = onebyte;
+		}
+		parser = g_mime_parser_new_with_stream (stream);
+		message = g_mime_parser_construct_message (parser, NULL);
+		part = message ? g_mime_message_get_mime_part (message) : NULL;
+		nested = GMIME_IS_MESSAGE_PART (part) ? g_mime_message_part_get_message (GMIME_MESSAGE_PART (part)) : NULL;
+
+		if (!nested || g_strcmp0 (nested->marker, marker) != 0)
+			testsuite_check_failed ("From line was not preserved without its terminator");
+		else if (g_strcmp0 (g_mime_message_get_subject (nested), "after marker") != 0)
+			testsuite_check_failed ("header following the From line was not parsed");
+		else
+			testsuite_check_passed ();
+
+		if (message)
+			g_object_unref (message);
+		g_object_unref (parser);
+		g_object_unref (stream);
+		g_free (input);
+	}
+}
+
 int main (int argc, char **argv)
 {
 	const char *datadir = "data/mbox";
@@ -302,6 +354,7 @@ int main (int argc, char **argv)
 	}
 	
 	testsuite_start ("Mbox parser");
+	test_preheader_fragments ();
 	
 	if (stat (path, &st) == -1)
 		goto exit;
