@@ -299,15 +299,25 @@ static int
 stream_close (GMimeStream *stream)
 {
 	GMimeStreamGIO *gio = (GMimeStreamGIO *) stream;
+	GError *err = NULL;
+	int saved_errno = 0;
 	
 	if (gio->istream) {
-		g_input_stream_close (gio->istream, NULL, NULL);
+		if (!g_input_stream_close (gio->istream, NULL, &err)) {
+			set_errno (err);
+			saved_errno = errno ? errno : EIO;
+			err = NULL;
+		}
 		g_object_unref (gio->istream);
 		gio->istream = NULL;
 	}
 	
 	if (gio->ostream) {
-		g_output_stream_close (gio->ostream, NULL, NULL);
+		if (!g_output_stream_close (gio->ostream, NULL, &err)) {
+			set_errno (err);
+			if (!saved_errno)
+				saved_errno = errno ? errno : EIO;
+		}
 		g_object_unref (gio->ostream);
 		gio->ostream = NULL;
 	}
@@ -317,6 +327,11 @@ stream_close (GMimeStream *stream)
 	
 	gio->file = NULL;
 	
+	if (saved_errno) {
+		errno = saved_errno;
+		return -1;
+	}
+
 	return 0;
 }
 

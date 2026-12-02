@@ -708,6 +708,42 @@ gen_test_data (const char *datadir, char **stream_name)
 	return 0;
 }
 
+static void
+test_gio_close_errors (gboolean fail_input)
+{
+	GMimeStream *stream = g_mime_stream_gio_new (g_file_new_for_path ("."));
+	GMimeStreamGIO *gio = GMIME_STREAM_GIO (stream);
+	GInputStream *input = g_memory_input_stream_new ();
+	GOutputStream *sink;
+	char buf[1];
+	int expected = fail_input ? EIO : ENOSPC;
+
+	/* The buffered write fits now, but cannot fit in the sink at close. */
+	sink = g_memory_output_stream_new (buf, sizeof (buf), NULL, NULL);
+	gio->ostream = g_buffered_output_stream_new (sink);
+	gio->istream = g_object_ref (input);
+
+	testsuite_check ("GIO close with %s failure", fail_input ? "input and output" : "output");
+	if (g_output_stream_write (gio->ostream, "ab", 2, NULL, NULL) != 2)
+		testsuite_check_failed ("could not buffer test data");
+	else if (fail_input && !g_input_stream_set_pending (input, NULL))
+		testsuite_check_failed ("could not mark input as pending");
+	else if (g_mime_stream_close (stream) != -1 || errno != expected)
+		testsuite_check_failed ("expected close to fail with %s", g_strerror (expected));
+	else if (!g_output_stream_is_closed (sink) || gio->istream || gio->ostream || gio->file)
+		testsuite_check_failed ("close did not release all backing resources");
+	else if (g_mime_stream_close (stream) != 0)
+		testsuite_check_failed ("second close failed");
+	else
+		testsuite_check_passed ();
+
+	if (fail_input)
+		g_input_stream_clear_pending (input);
+	g_object_unref (stream);
+	g_object_unref (input);
+	g_object_unref (sink);
+}
+
 int main (int argc, char **argv)
 {
 	const char *datadir = "data/streams";
@@ -730,6 +766,8 @@ int main (int argc, char **argv)
 	}
 	
 	testsuite_start ("Stream tests");
+	test_gio_close_errors (FALSE);
+	test_gio_close_errors (TRUE);
 	
 	p = g_stpcpy (path, datadir);
 	*p++ = G_DIR_SEPARATOR;
