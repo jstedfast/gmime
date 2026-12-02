@@ -1,7 +1,7 @@
 # Porting applications to GMime 4.0
 
-This guide covers migration from **GMime 3.2.15**, the latest released 3.x
-version when this guide was written. GMime 4 is neither source nor ABI
+This guide covers migration from **GMime 3.2.16** to **GMime 4.0**.
+GMime 4 is neither source nor ABI
 compatible with 3.x. Rebuild applications, bindings, plugins, and subclasses;
 do not mix headers or libraries from the two major versions.
 
@@ -661,10 +661,18 @@ now share the instance instead of cloning its settings.
 Use `clone()` when you need independent settings. Existing internal cloning
 is unchanged, including parser/header snapshots, reader/parser compliance
 settings, and scoped writer options.
-Parser clones still borrow warning callback data and do not copy its destroy
-notification; keep that data alive for all users of the clones.
 Reference counting is atomic, but concurrent setting changes require external
 synchronization.
+
+GMime 4 has one parser warning callback setter. When porting from 3.2.16:
+
+* For `g_mime_parser_options_set_warning_callback(options, callback, data)`,
+  pass `NULL` as the fourth argument.
+* For `g_mime_parser_options_set_warning_callback_full(options, callback, data, notify)`,
+  drop the `_full` suffix and keep all four arguments, including `notify`.
+
+Cloned parser options still borrow the callback data and do not copy the
+destroy notifier. Keep the data alive for as long as any clone can use it.
 
 `get_default()` returns a borrowed reference owned by GMime. Do not unref
 that borrowed reference; acquire your own reference to retain it. Shutdown
