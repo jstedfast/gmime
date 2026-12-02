@@ -1,3 +1,30 @@
+### GMime 3.2.16
+
+* Fixed quadratic address-list parsing that could cause excessive CPU use
+  when processing untrusted mail. Reported by Zhaoyang Li and Xiang Li
+  from AOSP Lab @Nankai University.
+* Fixed a length underflow that could abort parsing when a preheader ended
+  at a stream read boundary. Fragmented reads now preserve the entire
+  From line and the header that follows it.
+* Removed input-sized stack allocations when decoding RFC 2047 words,
+  parsing RFC 2231 parameters, looking up charsets, and converting
+  text/enriched tags to HTML.
+* Restored the three-argument g_mime_parser_options_set_warning_callback()
+  API. Callers using a destroy notifier must switch to
+  g_mime_parser_options_set_warning_callback_full() (issue #172).
+* Fixed the GMIME_TYPE_PARSER_OPTIONS, GMIME_TYPE_FORMAT_OPTIONS, and
+  GMIME_TYPE_REFERENCES macros (issue #178).
+* Warn about unexpected text after the media type and subtype in a
+  Content-Type header while continuing to parse its parameters (issue #181).
+* Fixed the direction of conversion in g_mime_iconv_locale_to_utf8() and
+  g_mime_iconv_utf8_to_locale() (issue #183).
+* GMimeStreamGIO now reports the first close error instead of silently
+  succeeding when a buffered write fails during close.
+* Fixed a leak when PKCS#7 context initialization fails.
+* Fixed builds with parser warnings enabled and with 32-bit GCC 14 on
+  Windows. Updated the Autotools build for Autoconf 2.71 and 2.72,
+  Automake 1.17 and 1.18, and newer Libtool versions.
+
 ### GMime 3.2.15
 
 * Fixed the g_mime_object_get_header API definition to note that it can return null
