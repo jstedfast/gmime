@@ -1,0 +1,129 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full 40-character commit SHA at the selected branch or tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gmime-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Confirm release commit
+        env:
+          RELEASE_COMMIT: ${{ inputs.commit }}
+        run: |
+          if [[ ! "$RELEASE_COMMIT" =~ ^[[:xdigit:]]{40}$ || "${RELEASE_COMMIT,,}" != "$GITHUB_SHA" ]]; then
+            echo "::error::Select the branch or tag at the exact commit you want to release."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential autoconf automake libtool gtk-doc-tools \
+            pkg-config libglib2.0-dev zlib1g-dev libidn2-dev libgpgme-dev libgpg-error-dev \
+            gnupg gpgsm valac gobject-introspection libgirepository1.0-dev
+
+      - name: Configure Autotools distribution build
+        run: ./autogen.sh --enable-gtk-doc --enable-introspection
+
+      - name: Determine release version
+        id: version
+        run: |
+          version=$(sed -n 's/^Version: //p' gmime.pc)
+          if [[ ! "$version" =~ ^3\.2\.[0-9]+$ ]]; then
+            echo "::error::Expected a configured GMime 3.2.x release version."
+            exit 1
+          fi
+          if git show-ref --verify --quiet "refs/tags/$version" &&
+             [[ "$(git rev-parse "refs/tags/$version^{commit}")" != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag $version already points to another commit."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build, test and checksum the source distribution
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          make -j2 distcheck
+          sha256sum "gmime-$VERSION.tar.xz" > "gmime-$VERSION.sha256sum"
+          sha256sum --strict --check "gmime-$VERSION.sha256sum"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: source-distribution
+          if-no-files-found: error
+          path: |
+            gmime-${{ steps.version.outputs.version }}.tar.xz
+            gmime-${{ steps.version.outputs.version }}.sha256sum
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: source-distribution
+          path: ${{ runner.temp }}/release
+
+      - name: Verify release assets
+        working-directory: ${{ runner.temp }}/release
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: sha256sum --strict --check "gmime-$VERSION.sha256sum"
+
+      - name: Attest the source archive
+        uses: actions/attest@v4
+        with:
+          subject-path: ${{ runner.temp }}/release/gmime-${{ needs.build.outputs.version }}.tar.xz
+
+      - name: Tag and publish maintenance release
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          TAGGER_EMAIL: ${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com
+        run: |
+          if git show-ref --verify --quiet "refs/tags/$VERSION"; then
+            if [[ "$(git rev-parse "refs/tags/$VERSION^{commit}")" != "$GITHUB_SHA" ]]; then
+              echo "::error::Tag $VERSION already points to another commit."
+              exit 1
+            fi
+          else
+            git -c user.name="$GITHUB_ACTOR" -c user.email="$TAGGER_EMAIL" \
+              tag -a "$VERSION" "$GITHUB_SHA" -m "GMime $VERSION"
+          fi
+          git push origin "refs/tags/$VERSION"
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "GMime $VERSION" --generate-notes --latest=false \
+            "$RUNNER_TEMP/release/gmime-$VERSION.tar.xz" \
+            "$RUNNER_TEMP/release/gmime-$VERSION.sha256sum"
