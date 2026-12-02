@@ -74,6 +74,21 @@ casts, type checks, signal/property types, binding names, and direct includes.
 | `InternetAddressMailbox` | `internet_address_mailbox_` | `GMimeMailboxAddress` | `g_mime_mailbox_address_` |
 | `InternetAddressGroup` | `internet_address_group_` | `GMimeGroupAddress` | `g_mime_group_address_` |
 | `InternetAddressList` | `internet_address_list_` | `GMimeInternetAddressList` | `g_mime_internet_address_list_` |
+| `GMimeTextPart` (for `text/rfc822-headers` only) | `g_mime_text_part_` | `GMimeTextRfc822Headers` | `g_mime_text_rfc822_headers_` |
+
+The `text/rfc822-headers` row is a parser type change, not a rename:
+`GMimeTextRfc822Headers` derives from `GMimeMessagePart`, not `GMimeTextPart`.
+To recognize this media type when handling a legacy protected-headers display
+part, test the entity's content type directly:
+
+```c
+g_mime_content_type_is_type (g_mime_entity_get_content_type (entity),
+                             "text", "rfc822-headers")
+```
+
+Do not also require `GMIME_IS_TEXT_PART (entity)` or cast the entity to
+`GMimeTextPart`. The extra type check silently skips these parts in display,
+reply, and indexing code.
 
 Rename the corresponding `Class` types too. In macro names, replace `OBJECT`
 with `ENTITY` and `DATA_WRAPPER` with `CONTENT`; for example,
@@ -429,6 +444,55 @@ the older `get_charset()` / `set_charset()` operate on the raw parameter.
 for an absent or unsupported name. A failed checked assignment preserves the
 previous parameter, and NULL removes it.
 
+For outbound attachments, give `GMimeContent` the **source** encoding and
+the part its **target** encoding. For example, wrap the original, unencoded
+bytes with `g_mime_content_new_with_stream(source, GMIME_CONTENT_ENCODING_UNSPECIFIED)`,
+assign the content to the part, then call
+`g_mime_part_set_content_encoding(part, GMIME_CONTENT_ENCODING_BASE64)`.
+The MIME writer finishes the encoding, including the last one or two source
+bytes and their padding. No intermediate Base64 filter is needed. If porting
+code that writes through a `GMimeStreamFilter` directly, do not rely on
+unref to finish it: flush the filter stream and check for failure.
+
+### Split storage and IMAP fetches
+
+If a store keeps headers and bodies separately, use
+`g_mime_entity_write_content_to_stream(entity, options, output)` to serialize
+the MIME body of a `GMimeMessage` or an individual part without its own
+headers. This retains the part's target transfer encoding and, for a
+multipart, writes its delimiters and children. Use
+`g_mime_entity_write_to_stream()` for the complete entity. Neither a body
+selector nor a UTF-8 text getter produces the bytes an IMAP client fetches.
+Serialization honors format options; when exact input octets matter, retain
+the source bytes rather than assuming serialization reproduces them.
+
+Keep these two separators distinct when splitting or reassembling a message:
+
+* **Headers from body:** `Subject: x\r\n` at EOF has no separator;
+  `Subject: x\r\n\r\n` has a separator and an empty body. GMime preserves
+  the former without inventing a blank line. A zero-length body blob cannot
+  distinguish them: record the separator separately instead of appending a
+  blank line to every set of header rows.
+* **Body from multipart delimiter:** in `abc\r\n--b`, the CRLF introduces
+  `--b`; it is not part of the child payload `abc`. In `abc\r\n\r\n--b`,
+  the first CRLF *is* payload. Do not trim every trailing newline or add one
+  both to the body blob and to the delimiter.
+
+The model has no public separator getter, and the multipart preamble and
+epilogue getters return strings, not raw byte views. For raw ingestion,
+`GMimeReader` reports `body_separator` only when present and supplies its
+source offsets. `content_read` delivers counted wire bytes for leaf bodies,
+preambles, and epilogues. `boundary_read` starts at the first hyphen, so
+account for the preceding newline from the source offsets. Opening delimiters
+include their line ending; a closing delimiter leaves its line ending for
+the epilogue.
+
+Verify a split store by comparing the reassembled **bytes and IMAP fetch
+offsets** with the input, including empty bodies, missing separators, and
+embedded NULs. Use explicit lengths through the SQL and IMAP layers; passing
+C-string fixtures or comparing decoded bodies does not establish binary-safe
+round-tripping across database backends.
+
 ### Decoded message bodies
 
 Use `g_mime_message_get_text_body(message, error)` for plain text,
@@ -513,6 +577,15 @@ Attachment status is determined by Content-Disposition, not by a filename.
 Traversal excludes multipart containers and does not enter attached messages.
 A multipart marked as an attachment still contributes its individual leaves,
 not the container itself.
+
+Treat a decoded attachment filename as data, not as pre-escaped IMAP syntax.
+A legacy RFC 2047 encoded word inside a quoted MIME parameter can decode to
+both `\` and `"`. If sending that value as an IMAP quoted string, escape each
+backslash and double quote at the IMAP output layer, or use a length-counted
+IMAP literal. Do not write those escapes back into the stored filename.
+An RFC 2231 parameter for the same attachment need not have identical wire
+bytes or decode to the same spelling; retain the raw header if that distinction
+matters.
 
 `GMimeBodyBuilder` combines plain and HTML bodies as multipart/alternative,
 wraps HTML with linked resources as multipart/related, and adds attachments
@@ -686,7 +759,14 @@ colon, folds, and terminating newline, and is per header, not per header block.
 Bare local addresses such as `postmaster` are now rejected by default, but
 `<postmaster>` is still accepted; this is not SMTP envelope validation.
 The deprecated `allow_addresses_without_domain` option restores the previous
-behavior when set to `TRUE`.
+behavior when set to `TRUE`. For archive imports that need it, scope
+`g_mime_parser_options_set_allow_addresses_without_domain(options, TRUE)` to
+that address-list parsing path. There is no nondeprecated equivalent switch.
+For long-term display and indexing, retain the original header alongside any
+parsed addresses; a bare `undisclosed-recipients` token is not the empty group
+`undisclosed-recipients:;`. Do not invent a domain or a deliverable recipient.
+For outbound input, parse a single mailbox separately and validate it for the
+intended transport rather than reusing the archive's permissive list policy.
 
 `UnexpectedNullBytesInHeader` identifies the first NUL in each header.
 `Unexpected8BitBytesInHeader` identifies the leading byte of the first malformed
