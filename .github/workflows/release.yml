@@ -1,0 +1,136 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full 40-character commit SHA at the selected branch or tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gmime-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Confirm release commit
+        env:
+          RELEASE_COMMIT: ${{ inputs.commit }}
+        run: |
+          if [[ ! "$RELEASE_COMMIT" =~ ^[[:xdigit:]]{40}$ || "${RELEASE_COMMIT,,}" != "$GITHUB_SHA" ]]; then
+            echo "::error::Select the branch or tag at the exact commit you want to release."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build libgnutls28-dev pkg-config libglib2.0-dev zlib1g-dev \
+            libidn2-dev libgpgme-dev libgpg-error-dev gnupg gpgsm \
+            valac gobject-introspection libgirepository1.0-dev
+
+      - uses: ./.github/actions/setup-libgcrypt
+
+      - name: Configure Meson distribution build
+        run: |
+          meson setup _build --buildtype=release -Db_ndebug=false -Dtests=true \
+            -Dcrypto=enabled -Ddkim-crypto=gnutls -Dlibidn=enabled \
+            -Dintrospection=enabled -Dvapi=enabled
+
+      - name: Determine release version
+        id: version
+        run: |
+          version=$(meson introspect _build --projectinfo | python3 -c 'import json, sys; print(json.load(sys.stdin)["version"])')
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a numeric major.minor.micro project version."
+            exit 1
+          fi
+          if git show-ref --verify --quiet "refs/tags/$version" &&
+             [[ "$(git rev-parse "refs/tags/$version^{commit}")" != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag $version already points to another commit."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build, test and checksum the source distribution
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          meson dist -C _build --formats xztar
+          cd _build/meson-dist
+          mv "gmime-$VERSION.tar.xz.sha256sum" "gmime-$VERSION.sha256sum"
+          sha256sum --strict --check "gmime-$VERSION.sha256sum"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: source-distribution
+          if-no-files-found: error
+          path: |
+            _build/meson-dist/gmime-${{ steps.version.outputs.version }}.tar.xz
+            _build/meson-dist/gmime-${{ steps.version.outputs.version }}.sha256sum
+
+  publish:
+    needs: build
+    runs-on: ubuntu-26.04
+    environment: release
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: source-distribution
+          path: ${{ runner.temp }}/release
+
+      - name: Verify release assets
+        working-directory: ${{ runner.temp }}/release
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          sha256sum --strict --check "gmime-$VERSION.sha256sum"
+
+      - name: Attest the source archive
+        uses: actions/attest@v4
+        with:
+          subject-path: ${{ runner.temp }}/release/gmime-${{ needs.build.outputs.version }}.tar.xz
+
+      - name: Tag and publish GitHub Release
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          TAGGER_EMAIL: ${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com
+        run: |
+          if git show-ref --verify --quiet "refs/tags/$VERSION"; then
+            if [[ "$(git rev-parse "refs/tags/$VERSION^{commit}")" != "$GITHUB_SHA" ]]; then
+              echo "::error::Tag $VERSION already points to another commit."
+              exit 1
+            fi
+          else
+            git -c user.name="$GITHUB_ACTOR" -c user.email="$TAGGER_EMAIL" \
+              tag -a "$VERSION" "$GITHUB_SHA" -m "GMime $VERSION"
+          fi
+          git push origin "refs/tags/$VERSION"
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "GMime $VERSION" --generate-notes \
+            "$RUNNER_TEMP/release/gmime-$VERSION.tar.xz" \
+            "$RUNNER_TEMP/release/gmime-$VERSION.sha256sum"

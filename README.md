@@ -118,6 +118,26 @@ The GMime library is Copyright (C) Jeffrey Stedfast and is licensed under the LG
 You can download official public release tarballs of GMime from the
 [GitHub release page](https://github.com/jstedfast/gmime/releases) of this repository.
 
+Maintainers publish from **Actions → Release → Run workflow**. Select the
+release branch or tag and enter its full commit SHA. The workflow on `master`
+reads the version from Meson, tests the source distribution with `meson dist`,
+then publishes
+`gmime-VERSION.tar.xz` and `gmime-VERSION.sha256sum` under the numeric version
+tag. Configure required reviewers on the `release` GitHub environment if
+publication needs approval. An existing tag must point to the selected commit;
+the workflow does not overwrite published releases.
+
+The workflow file must be present on the default branch for manual dispatch,
+and on the selected ref because GitHub runs that ref's workflow definition.
+
+With both assets downloaded into the same directory, verify the checksum and
+the GitHub build provenance (replace `VERSION` with the release number):
+
+```sh
+sha256sum --check gmime-VERSION.sha256sum
+gh attestation verify gmime-VERSION.tar.xz --repo jstedfast/gmime
+```
+
 If you would like to contribute to the GMime project, it is recommended that you grab the
 source code from the official GitHub repository at
 [https://github.com/jstedfast/gmime](https://github.com/jstedfast/gmime). Cloning this repository
