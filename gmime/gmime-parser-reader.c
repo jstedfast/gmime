@@ -22,7 +22,6 @@
 #include <config.h>
 #endif
 
-#include <errno.h>
 #include <string.h>
 
 #include "gmime-parser-reader-private.h"
@@ -123,7 +122,8 @@ parser_reader_header_read (GMimeReader *base, const guint8 *buffer, gsize length
 	g_ptr_array_add (reader->headers, header);
 
 	if (reader->header_callback) {
-		if (!reader->header_callback (header, reader->stack->len == 0, reader->header_data, error))
+		if (!reader->header_callback (header, reader->stack->len == 0, reader->header_data, error) ||
+		    (error && *error) || g_cancellable_set_error_if_cancelled (_g_mime_reader_get_cancellable (base), error))
 			return FALSE;
 
 		options = _g_mime_reader_get_options (base);
@@ -180,10 +180,11 @@ parser_reader_check_repeated_header (GMimeParserOptions *options, gboolean messa
 				    header->name);
 }
 
-static void
-parser_reader_copy_headers (GMimeParserReader *reader, GMimeEntity *entity, gboolean toplevel)
+static gboolean
+parser_reader_copy_headers (GMimeParserReader *reader, GMimeEntity *entity, gboolean toplevel, GError **error)
 {
 	GMimeEntityPrivate *priv = _g_mime_entity_get_private (entity);
+	GCancellable *cancellable = _g_mime_reader_get_cancellable ((GMimeReader *) reader);
 	gboolean message = GMIME_IS_MESSAGE (entity);
 	gboolean cache_valid;
 	guint64 version;
@@ -211,6 +212,8 @@ parser_reader_copy_headers (GMimeParserReader *reader, GMimeEntity *entity, gboo
 		gboolean content = _g_mime_header_is_content (header);
 		GMimeHeader *existing;
 
+		if (cancellable && g_cancellable_is_cancelled (cancellable))
+			break;
 		if ((message && content) || (!message && toplevel && !content))
 			continue;
 
@@ -230,6 +233,8 @@ parser_reader_copy_headers (GMimeParserReader *reader, GMimeEntity *entity, gboo
 	}
 
 	_g_mime_entity_unblock_header_list_changed (entity);
+	if (g_cancellable_set_error_if_cancelled (cancellable, error))
+		return FALSE;
 
 	if (!message)
 		priv->headers->has_body_separator = reader->has_body_separator;
@@ -243,6 +248,9 @@ parser_reader_copy_headers (GMimeParserReader *reader, GMimeEntity *entity, gboo
 	for (i = 0; i < count && (guint) i < priv->headers->array->len; i++) {
 		GMimeHeader *header = priv->headers->array->pdata[i];
 
+		if (cancellable && g_cancellable_set_error_if_cancelled (cancellable, error))
+			return FALSE;
+
 		/* Observers may edit the list during import or cache initialization. */
 		cache_valid = cache_valid && priv->headers->version == version;
 		if (!header->invalid && header->id != GMIME_HEADER_CONTENT_TYPE &&
@@ -250,6 +258,8 @@ parser_reader_copy_headers (GMimeParserReader *reader, GMimeEntity *entity, gboo
 		     g_hash_table_lookup (priv->headers->hash, header->name) == header))
 			GMIME_ENTITY_GET_CLASS (entity)->header_added (entity, header);
 	}
+
+	return !g_cancellable_set_error_if_cancelled (cancellable, error);
 }
 
 static GMimeEntity *
@@ -342,7 +352,10 @@ parser_reader_entity_begin (GMimeReader *base, GMimeReaderEntityType type, GMime
 		return FALSE;
 	}
 
-	parser_reader_copy_headers (reader, entity, parent && GMIME_IS_MESSAGE (parent));
+	if (!parser_reader_copy_headers (reader, entity, parent && GMIME_IS_MESSAGE (parent), error)) {
+		g_object_unref (entity);
+		return FALSE;
+	}
 	_g_mime_entity_set_content_type (entity, content_type);
 
 	if (type == GMIME_READER_ENTITY_MULTIPART) {
@@ -434,7 +447,10 @@ parser_reader_message_begin (GMimeReader *base, gint64 begin, guint64 line, GErr
 	if (marker)
 		priv->raw_marker = g_byte_array_free_to_bytes (marker);
 
-	parser_reader_copy_headers (reader, (GMimeEntity *) message, FALSE);
+	if (!parser_reader_copy_headers (reader, (GMimeEntity *) message, FALSE, error)) {
+		g_object_unref (message);
+		return FALSE;
+	}
 
 	if (parent)
 		g_mime_message_part_set_message (GMIME_MESSAGE_PART (parent), message);
@@ -552,17 +568,6 @@ parser_reader_content_begin (GMimeReader *base, GMimeReaderContentType type,
 }
 
 static gboolean
-parser_reader_io_error (GError **error, const char *operation)
-{
-	int err = errno;
-
-	g_set_error (error, GMIME_ERROR, err ? err : GMIME_ERROR_GENERAL,
-		     "Failed to %s MIME content: %s", operation, err ? g_strerror (err) : "stream operation failed");
-
-	return FALSE;
-}
-
-static gboolean
 parser_reader_content_read (GMimeReader *base, GMimeReaderContentType type,
 			    const guint8 *buffer, gsize length, GError **error)
 {
@@ -584,9 +589,9 @@ parser_reader_content_read (GMimeReader *base, GMimeReaderContentType type,
 		g_byte_array_append (reader->content_text, buffer, (guint) length);
 	}
 
-	errno = 0;
-	if (reader->content && _g_mime_stream_write_all (reader->content, (const char *) buffer, length) < 0)
-		return parser_reader_io_error (error, "buffer");
+	if (reader->content && _g_mime_stream_write_all (reader->content, (const char *) buffer, length,
+							_g_mime_reader_get_cancellable (base), error) < 0)
+		return FALSE;
 
 	return TRUE;
 }
@@ -654,20 +659,21 @@ parser_reader_content_end (GMimeReader *base, GMimeReaderContentType type,
 		return TRUE;
 	}
 
-	errno = 0;
-
 	if (reader->persistent) {
-		reader->content = g_mime_stream_substream (reader->stream, begin, end);
+		reader->content = g_mime_stream_substream (reader->stream, begin, end,
+							  _g_mime_reader_get_cancellable (base), error);
 
 		if (!reader->content)
-			return parser_reader_io_error (error, "reference persistent");
+			return FALSE;
 	} else {
 		/* The reader only delivers bytes within [begin, end), so this
 		 * normally does nothing. Keep the cheap safeguard so content
 		 * always matches the reported offsets, then rewind for reading. */
-		if (g_mime_stream_block_set_length (GMIME_STREAM_BLOCK (reader->content), end - begin) < 0 ||
-		    g_mime_stream_seek (reader->content, 0, GMIME_STREAM_SEEK_SET) != 0)
-			return parser_reader_io_error (error, "rewind buffered");
+		if (g_mime_stream_block_set_length (GMIME_STREAM_BLOCK (reader->content), end - begin, error) < 0)
+			return FALSE;
+		if (g_mime_stream_seek (reader->content, 0, GMIME_STREAM_SEEK_SET,
+					_g_mime_reader_get_cancellable (base), error) != 0)
+			return FALSE;
 	}
 
 	content = _g_mime_content_new_take_stream (g_steal_pointer (&reader->content),
@@ -744,7 +750,7 @@ _g_mime_parser_reader_set_stream (GMimeReader *base, GMimeStream *stream, GMimeF
 	reader->marker_offset = -1;
 	reader->headers_begin = reader->headers_end = -1;
 	g_set_object (&reader->stream, stream);
-	reader->persistent = reader->persist && g_mime_stream_tell (stream) >= 0;
+	reader->persistent = reader->persist && _g_mime_reader_is_seekable (base);
 }
 
 void
@@ -753,7 +759,7 @@ _g_mime_parser_reader_set_persist (GMimeReader *base, gboolean persist)
 	GMimeParserReader *reader = (GMimeParserReader *) base;
 
 	reader->persist = persist;
-	reader->persistent = persist && reader->stream && g_mime_stream_tell (reader->stream) >= 0;
+	reader->persistent = persist && _g_mime_reader_is_seekable (base);
 }
 
 void
@@ -779,7 +785,7 @@ _g_mime_parser_reader_get_headers_end (GMimeReader *base)
 }
 
 static gboolean
-parser_reader_initialize (GMimeReader *base, GError **error)
+parser_reader_initialize (GMimeReader *base, GCancellable *cancellable, GError **error)
 {
 	GMimeParserReader *reader = (GMimeParserReader *) base;
 	GMimeStream *stream = _g_mime_reader_get_stream (base);
@@ -789,18 +795,17 @@ parser_reader_initialize (GMimeReader *base, GError **error)
 	reader->marker_offset = -1;
 	reader->headers_begin = reader->headers_end = -1;
 
-	if (stream != reader->stream) {
-		g_set_object (&reader->stream, stream);
-		reader->persistent = reader->persist && g_mime_stream_tell (stream) >= 0;
-	}
+	g_set_object (&reader->stream, stream);
+	reader->persistent = reader->persist && _g_mime_reader_is_seekable (base);
 
 	/* If a previously parsed part's content has been read, the source
 	 * position may have moved and must be restored before parsing again. */
-	return g_mime_stream_tell (stream) < 0 || _g_mime_reader_restore_stream_position (base, error);
+	return _g_mime_reader_restore_stream_position (base, cancellable, error);
 }
 
 GMimeHeaderList *
-_g_mime_parser_reader_construct_headers (GMimeReader *base, gboolean stop_at_separator, GError **error)
+_g_mime_parser_reader_construct_headers (GMimeReader *base, gboolean stop_at_separator,
+					 GCancellable *cancellable, GError **error)
 {
 	GMimeParserReader *reader = (GMimeParserReader *) base;
 	GMimeHeaderList *headers;
@@ -811,9 +816,9 @@ _g_mime_parser_reader_construct_headers (GMimeReader *base, gboolean stop_at_sep
 
 	headers = g_mime_header_list_new (_g_mime_reader_get_options (base));
 
-	if (!parser_reader_initialize (base, error) ||
-	    !(stop_at_separator ? _g_mime_reader_read_headers_to_separator (base, error) :
-	      g_mime_reader_read_headers (base, error))) {
+	if (!parser_reader_initialize (base, cancellable, error) ||
+	    !(stop_at_separator ? _g_mime_reader_read_headers_to_separator (base, cancellable, error) :
+	      g_mime_reader_read_headers (base, cancellable, error))) {
 		parser_reader_reset (reader);
 		reader->headers_begin = reader->headers_end = -1;
 		g_object_unref (headers);
@@ -836,7 +841,7 @@ _g_mime_parser_reader_construct_headers (GMimeReader *base, gboolean stop_at_sep
 }
 
 GMimeEntity *
-_g_mime_parser_reader_construct_part (GMimeReader *base, GError **error)
+_g_mime_parser_reader_construct_part (GMimeReader *base, GCancellable *cancellable, GError **error)
 {
 	GMimeParserReader *reader = (GMimeParserReader *) base;
 	GMimeEntity *entity;
@@ -844,8 +849,8 @@ _g_mime_parser_reader_construct_part (GMimeReader *base, GError **error)
 	g_return_val_if_fail (G_TYPE_CHECK_INSTANCE_TYPE (base, g_mime_parser_reader_get_type ()), NULL);
 	g_return_val_if_fail (error == NULL || *error == NULL, NULL);
 
-	if (!parser_reader_initialize (base, error) || !_g_mime_reader_has_input (base, error) ||
-	    !g_mime_reader_read_entity (base, error)) {
+	if (!parser_reader_initialize (base, cancellable, error) || !_g_mime_reader_has_input (base, cancellable, error) ||
+	    !g_mime_reader_read_entity (base, cancellable, error)) {
 		parser_reader_reset (reader);
 		return NULL;
 	}
@@ -857,7 +862,7 @@ _g_mime_parser_reader_construct_part (GMimeReader *base, GError **error)
 }
 
 GMimeMessage *
-_g_mime_parser_reader_construct_message (GMimeReader *base, GError **error)
+_g_mime_parser_reader_construct_message (GMimeReader *base, GCancellable *cancellable, GError **error)
 {
 	GMimeParserReader *reader = (GMimeParserReader *) base;
 	GMimeMessage *message;
@@ -865,8 +870,8 @@ _g_mime_parser_reader_construct_message (GMimeReader *base, GError **error)
 	g_return_val_if_fail (G_TYPE_CHECK_INSTANCE_TYPE (base, g_mime_parser_reader_get_type ()), NULL);
 	g_return_val_if_fail (error == NULL || *error == NULL, NULL);
 
-	if (!parser_reader_initialize (base, error) || !_g_mime_reader_has_input (base, error) ||
-	    !g_mime_reader_read_message (base, error)) {
+	if (!parser_reader_initialize (base, cancellable, error) || !_g_mime_reader_has_input (base, cancellable, error) ||
+	    !g_mime_reader_read_message (base, cancellable, error)) {
 		parser_reader_reset (reader);
 		return NULL;
 	}

@@ -69,7 +69,7 @@ typedef TestStreamOneByteClass TestCatSourceClass;
 G_DEFINE_TYPE (TestCatSource, test_cat_source, TEST_TYPE_STREAM_ONEBYTE)
 
 static ssize_t
-cat_source_read (GMimeStream *stream, char *buf, size_t len)
+cat_source_read (GMimeStream *stream, char *buf, size_t len, GCancellable *cancellable, GError **error)
 {
 	TestCatSource *source = (TestCatSource *) stream;
 	ssize_t n;
@@ -86,7 +86,7 @@ cat_source_read (GMimeStream *stream, char *buf, size_t len)
 
 	len = MIN (len, source->chunk_size);
 	len = MIN (len, source->fail_after - source->bytes_read);
-	n = g_mime_stream_read (source->parent_instance.source, buf, len);
+	n = g_mime_stream_read (source->parent_instance.source, buf, len, cancellable, error);
 	if (n > 0) {
 		GMimeStreamPrivate *priv = _g_mime_stream_get_private (stream);
 
@@ -97,7 +97,7 @@ cat_source_read (GMimeStream *stream, char *buf, size_t len)
 }
 
 static gint64
-cat_source_tell (GMimeStream *stream)
+cat_source_tell (GMimeStream *stream, GError **error)
 {
 	TestCatSource *source = (TestCatSource *) stream;
 
@@ -106,11 +106,11 @@ cat_source_tell (GMimeStream *stream)
 		errno = ESPIPE;
 		return -1;
 	}
-	return g_mime_stream_tell (source->parent_instance.source);
+	return g_mime_stream_tell (source->parent_instance.source, error);
 }
 
 static gint64
-cat_source_length (GMimeStream *stream)
+cat_source_length (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	TestCatSource *source = (TestCatSource *) stream;
 
@@ -124,11 +124,11 @@ cat_source_length (GMimeStream *stream)
 		return -1;
 	}
 	return source->reported_length >= 0 ? source->reported_length :
-		g_mime_stream_length (source->parent_instance.source);
+		g_mime_stream_length (source->parent_instance.source, cancellable, error);
 }
 
 static ssize_t
-cat_source_write (GMimeStream *stream, const char *buf, size_t len)
+cat_source_write (GMimeStream *stream, const char *buf, size_t len, GCancellable *cancellable, GError **error)
 {
 	TestCatSource *source = (TestCatSource *) stream;
 	ssize_t n;
@@ -142,7 +142,7 @@ cat_source_write (GMimeStream *stream, const char *buf, size_t len)
 	}
 	len = MIN (len, source->chunk_size);
 	len = MIN (len, source->write_after - source->bytes_written);
-	n = g_mime_stream_write (source->parent_instance.source, buf, len);
+	n = g_mime_stream_write (source->parent_instance.source, buf, len, cancellable, error);
 	if (n > 0) {
 		GMimeStreamPrivate *priv = _g_mime_stream_get_private (stream);
 
@@ -153,7 +153,7 @@ cat_source_write (GMimeStream *stream, const char *buf, size_t len)
 }
 
 static int
-cat_source_flush (GMimeStream *stream)
+cat_source_flush (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	TestCatSource *source = (TestCatSource *) stream;
 
@@ -162,11 +162,11 @@ cat_source_flush (GMimeStream *stream)
 		errno = EIO;
 		return -1;
 	}
-	return g_mime_stream_flush (source->parent_instance.source);
+	return g_mime_stream_flush (source->parent_instance.source, cancellable, error);
 }
 
 static gint64
-cat_source_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
+cat_source_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamPrivate *priv;
 	TestCatSource *source = (TestCatSource *) stream;
@@ -182,7 +182,7 @@ cat_source_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 		return -1;
 	}
 
-	position = g_mime_stream_seek (source->parent_instance.source, offset, whence);
+	position = g_mime_stream_seek (source->parent_instance.source, offset, whence, cancellable, error);
 	priv = _g_mime_stream_get_private (stream);
 
 	if (position != -1)
@@ -191,7 +191,7 @@ cat_source_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 }
 
 static int
-cat_source_reset (GMimeStream *stream)
+cat_source_reset (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	TestCatSource *source = (TestCatSource *) stream;
 
@@ -201,7 +201,7 @@ cat_source_reset (GMimeStream *stream)
 		return -1;
 	}
 
-	if (g_mime_stream_reset (source->parent_instance.source) == -1)
+	if (g_mime_stream_reset (source->parent_instance.source, cancellable, error) == -1)
 		return -1;
 	source->bytes_read = 0;
 	source->bytes_written = 0;
@@ -239,7 +239,7 @@ cat_source_new (const char *data, size_t len)
 	TestCatSource *source = g_object_new (test_cat_source_get_type (), NULL);
 
 	g_mime_stream_construct ((GMimeStream *) source, 0, -1);
-	source->parent_instance.source = g_mime_stream_mem_new_with_buffer (data, len);
+	source->parent_instance.source = g_mime_stream_mem_new_with_buffer (data, len, NULL);
 	return source;
 }
 
@@ -266,15 +266,15 @@ test_cat_read_fill (void)
 			sources[2] = cat_source_new ("", 0);
 			sources[3] = cat_source_new ("YYYcdef", 7);
 			sources[4] = cat_source_new ("", 0);
-			g_assert_cmpint (g_mime_stream_seek (sources[1]->parent_instance.source, 2, GMIME_STREAM_SEEK_SET), ==, 2);
-			g_assert_cmpint (g_mime_stream_seek (sources[3]->parent_instance.source, 3, GMIME_STREAM_SEEK_SET), ==, 3);
+			g_assert_cmpint (g_mime_stream_seek (sources[1]->parent_instance.source, 2, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 2);
+			g_assert_cmpint (g_mime_stream_seek (sources[3]->parent_instance.source, 3, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 3);
 			for (i = 0; i < G_N_ELEMENTS (sources); i++) {
 				sources[i]->chunk_size = chunk;
 				sources[i]->nonseekable = TRUE;
 				g_assert_cmpint (g_mime_stream_cat_add_source (concat, (GMimeStream *) sources[i]), ==, 0);
 			}
 
-			g_assert_cmpint (g_mime_stream_read (cat, buf, 0), ==, 0);
+			g_assert_cmpint (g_mime_stream_read (cat, buf, 0, NULL, NULL), ==, 0);
 			for (i = 0; i < G_N_ELEMENTS (sources); i++)
 				g_assert_cmpuint (sources[i]->read_calls, ==, 0);
 
@@ -282,22 +282,22 @@ test_cat_read_fill (void)
 			offset = 0;
 			while (offset < sizeof (expected) - 1) {
 				memset (buf, 0x5a, sizeof (buf));
-				n = g_mime_stream_read (cat, buf + 1, request);
+				n = g_mime_stream_read (cat, buf + 1, request, NULL, NULL);
 				g_assert_cmpint (n, ==, MIN (request, sizeof (expected) - 1 - offset));
 				g_assert_cmpmem (buf + 1, n, expected + offset, n);
 				g_assert_cmpint (buf[0], ==, 0x5a);
 				for (i = (guint) n + 1; i < sizeof (buf); i++)
 					g_assert_cmpint (buf[i], ==, 0x5a);
 				offset += n;
-				g_assert_cmpint (g_mime_stream_tell (cat), ==, offset);
+				g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, offset);
 			}
 
-			g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 0);
+			g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 0);
 			g_assert_true (g_mime_stream_eos (cat));
 			for (i = 0; i < G_N_ELEMENTS (sources); i++)
 				calls[i] = sources[i]->read_calls;
-			g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 0);
-			g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 0);
+			g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 0);
+			g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 0);
 			for (i = 0; i < G_N_ELEMENTS (sources); i++) {
 				g_assert_cmpuint (sources[i]->read_calls, ==, calls[i]);
 				g_assert_cmpuint (sources[i]->seek_calls, ==, 0);
@@ -309,9 +309,9 @@ test_cat_read_fill (void)
 			appended->nonseekable = TRUE;
 			g_mime_stream_cat_add_source (concat, (GMimeStream *) appended);
 			g_assert_false (g_mime_stream_eos (cat));
-			g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 2);
+			g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 2);
 			g_assert_cmpmem (buf, 2, "gh", 2);
-			g_assert_cmpint (g_mime_stream_tell (cat), ==, 9);
+			g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, 9);
 			g_assert_cmpuint (appended->seek_calls, ==, 0);
 			g_assert_cmpuint (appended->reset_calls, ==, 0);
 			g_object_unref (appended);
@@ -358,23 +358,23 @@ test_cat_read_errors (void)
 
 		memset (buf, 0x5a, sizeof (buf));
 		errno = 0;
-		g_assert_cmpint (g_mime_stream_read (cat, buf, 6), ==, 2 + fail_after);
+		g_assert_cmpint (g_mime_stream_read (cat, buf, 6, NULL, NULL), ==, 2 + fail_after);
 		g_assert_cmpint (errno, ==, failures[i].error);
 		g_assert_cmpmem (buf, 2 + fail_after, "abcdef", 2 + fail_after);
 		g_assert_cmpint (buf[2 + fail_after], ==, 0x5a);
-		g_assert_cmpint (g_mime_stream_tell (cat), ==, 2 + fail_after);
+		g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, 2 + fail_after);
 		g_assert_cmpuint (third->read_calls, ==, 0);
 		g_assert_false (g_mime_stream_eos (cat));
 
 		errno = 0;
-		g_assert_cmpint (g_mime_stream_read (cat, buf, 6), ==, -1);
+		g_assert_cmpint (g_mime_stream_read (cat, buf, 6, NULL, NULL), ==, -1);
 		g_assert_cmpint (errno, ==, failures[i].error);
-		g_assert_cmpint (g_mime_stream_tell (cat), ==, 2 + fail_after);
+		g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, 2 + fail_after);
 		g_assert_cmpuint (third->read_calls, ==, 0);
 		second->fail_after = G_MAXSIZE;
-		g_assert_cmpint (g_mime_stream_read (cat, buf, 6), ==, 4 - fail_after);
+		g_assert_cmpint (g_mime_stream_read (cat, buf, 6, NULL, NULL), ==, 4 - fail_after);
 		g_assert_cmpmem (buf, 4 - fail_after, "cdef" + fail_after, 4 - fail_after);
-		g_assert_cmpint (g_mime_stream_tell (cat), ==, 6);
+		g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, 6);
 		g_assert_cmpuint (second->seek_calls, ==, 0);
 		g_assert_cmpuint (second->reset_calls, ==, 0);
 
@@ -400,17 +400,17 @@ test_cat_read_zero (void)
 	first->zero_read = second->zero_read = TRUE;
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) first);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) second);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, 4), ==, 0);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, 4, NULL, NULL), ==, 0);
 	g_assert_false (g_mime_stream_eos (cat));
-	g_assert_cmpint (g_mime_stream_tell (cat), ==, 0);
+	g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, 0);
 	g_assert_cmpuint (second->read_calls, ==, 0);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, 4), ==, 2);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, 4, NULL, NULL), ==, 2);
 	g_assert_cmpmem (buf, 2, "ab", 2);
 	g_assert_false (g_mime_stream_eos (cat));
-	g_assert_cmpint (g_mime_stream_read (cat, buf, 4), ==, 2);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, 4, NULL, NULL), ==, 2);
 	g_assert_cmpmem (buf, 2, "cd", 2);
-	g_assert_cmpint (g_mime_stream_tell (cat), ==, 4);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, 4), ==, 0);
+	g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, 4);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, 4, NULL, NULL), ==, 0);
 	g_object_unref (first);
 	g_object_unref (second);
 	g_object_unref (cat);
@@ -433,38 +433,38 @@ test_cat_read_reposition (void)
 	second = cat_source_new ("cdef", 4);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) first);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) second);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 6);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 6);
 	for (offset = 0; offset < 6; offset++) {
-		g_assert_cmpint (g_mime_stream_seek (cat, offset, GMIME_STREAM_SEEK_SET), ==, offset);
-		g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 6 - offset);
+		g_assert_cmpint (g_mime_stream_seek (cat, offset, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, offset);
+		g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 6 - offset);
 		g_assert_cmpmem (buf, 6 - offset, "abcdef" + offset, 6 - offset);
 	}
-	g_assert_cmpint (g_mime_stream_reset (cat), ==, 0);
+	g_assert_cmpint (g_mime_stream_reset (cat, NULL, NULL), ==, 0);
 	g_mime_stream_set_bounds (cat, 0, 3);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 3);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 3);
 	g_assert_cmpmem (buf, 3, "abc", 3);
 	g_assert_true (g_mime_stream_eos (cat));
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 0);
-	g_assert_cmpint (g_mime_stream_tell (second->parent_instance.source), ==, 1);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_tell (second->parent_instance.source, NULL), ==, 1);
 	g_object_unref (first);
 	g_object_unref (second);
 	g_object_unref (cat);
 
 	concat = g_mime_stream_cat_new ();
 	cat = GMIME_STREAM (concat);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 0);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 0);
 	first = cat_source_new ("", 0);
 	second = cat_source_new ("", 0);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) first);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) second);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 0);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 0);
 	g_assert_true (g_mime_stream_eos (cat));
-	g_mime_stream_write (first->parent_instance.source, "a", 1);
-	g_mime_stream_write (second->parent_instance.source, "b", 1);
-	g_assert_cmpint (g_mime_stream_reset (cat), ==, 0);
+	g_mime_stream_write (first->parent_instance.source, "a", 1, NULL, NULL);
+	g_mime_stream_write (second->parent_instance.source, "b", 1, NULL, NULL);
+	g_assert_cmpint (g_mime_stream_reset (cat, NULL, NULL), ==, 0);
 	g_assert_cmpuint (first->reset_calls, ==, 1);
 	g_assert_cmpuint (second->reset_calls, ==, 1);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 2);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 2);
 	g_assert_cmpmem (buf, 2, "ab", 2);
 	g_object_unref (first);
 	g_object_unref (second);
@@ -483,17 +483,17 @@ test_cat_read_shared_source (void)
 	source->nonseekable = TRUE;
 	g_mime_stream_cat_add_source (cat, (GMimeStream *) source);
 	g_mime_stream_cat_add_source (cat, (GMimeStream *) source);
-	g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (cat), buf, sizeof (buf)), ==, 2);
+	g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (cat), buf, sizeof (buf), NULL, NULL), ==, 2);
 	g_assert_cmpmem (buf, 2, "ab", 2);
 	g_assert_cmpuint (source->read_calls, ==, 4);
 	g_assert_cmpuint (source->seek_calls, ==, 0);
 	g_assert_cmpuint (source->reset_calls, ==, 0);
-	g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (cat)), ==, 0);
-	g_assert_cmpint (g_mime_stream_reset ((GMimeStream *) source), ==, -1);
+	g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (cat), NULL, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_reset ((GMimeStream *) source, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, ESPIPE);
 	source->nonseekable = FALSE;
-	g_assert_cmpint (g_mime_stream_reset ((GMimeStream *) source), ==, 0);
-	g_assert_cmpint (g_mime_stream_read ((GMimeStream *) source, buf, 1), ==, 1);
+	g_assert_cmpint (g_mime_stream_reset ((GMimeStream *) source, NULL, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_read ((GMimeStream *) source, buf, 1, NULL, NULL), ==, 1);
 	g_assert_cmpint (buf[0], ==, 'a');
 	g_object_unref (cat);
 	g_object_unref (source);
@@ -525,7 +525,7 @@ test_cat_read_filtered_pipe (void)
 		filter = g_mime_filter_unix2dos_new (TRUE);
 		g_mime_stream_filter_add (filtered, filter);
 		g_object_unref (filter);
-		tail = g_mime_stream_mem_new_with_buffer ("Z", 1);
+		tail = g_mime_stream_mem_new_with_buffer ("Z", 1, NULL);
 		cat = g_mime_stream_cat_new ();
 		g_mime_stream_cat_add_source (cat, GMIME_STREAM (filtered));
 		g_mime_stream_cat_add_source (cat, tail);
@@ -534,14 +534,14 @@ test_cat_read_filtered_pipe (void)
 
 		/* Complete the filtered child before moving on to the following source. */
 		memset (buf, 0x5a, sizeof (buf));
-		g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (cat), buf, sizeof (buf)), ==, len + 3);
+		g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (cat), buf, sizeof (buf), NULL, NULL), ==, len + 3);
 		g_assert_cmpmem (buf, len, inputs[i], len);
 		g_assert_cmpmem (buf + len, 3, "\r\nZ", 3);
 		g_assert_cmpint (buf[len + 3], ==, 0x5a);
 		g_assert_true (g_mime_stream_eos (GMIME_STREAM (cat)));
-		g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (cat), buf, sizeof (buf)), ==, 0);
-		g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (cat)), ==, 0);
-		g_assert_cmpint (g_mime_stream_read (source, buf, sizeof (buf)), ==, 0);
+		g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (cat), buf, sizeof (buf), NULL, NULL), ==, 0);
+		g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (cat), NULL, NULL), ==, 0);
+		g_assert_cmpint (g_mime_stream_read (source, buf, sizeof (buf), NULL, NULL), ==, 0);
 		g_object_unref (source);
 		g_object_unref (cat);
 	}
@@ -569,12 +569,12 @@ test_cat_read_empty_bounded_filter (void)
 	cat = GMIME_STREAM (concat);
 	g_mime_stream_cat_add_source (concat, GMIME_STREAM (filtered));
 	g_object_unref (filtered);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, 1), ==, 1);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, 1, NULL, NULL), ==, 1);
 	g_assert_cmpint (buf[0], ==, '\r');
 	g_assert_false (g_mime_stream_eos (cat));
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 1);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 1);
 	g_assert_cmpint (buf[0], ==, '\n');
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 0);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 0);
 	g_assert_true (g_mime_stream_eos (cat));
 	g_object_unref (cat);
 	testsuite_check_passed ();
@@ -591,13 +591,13 @@ test_cat_read_overflow (void)
 	g_mime_stream_construct (GMIME_STREAM (cat), G_MAXINT64 - 1, -1);
 	g_mime_stream_cat_add_source (cat, (GMimeStream *) source);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (cat), buf, sizeof (buf)), ==, 1);
+	g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (cat), buf, sizeof (buf), NULL, NULL), ==, 1);
 	g_assert_cmpint (buf[0], ==, 'a');
 	g_assert_cmpint (errno, ==, EOVERFLOW);
-	g_assert_cmpint (g_mime_stream_tell (GMIME_STREAM (cat)), ==, G_MAXINT64);
+	g_assert_cmpint (g_mime_stream_tell (GMIME_STREAM (cat), NULL), ==, G_MAXINT64);
 	g_assert_cmpuint (source->bytes_read, ==, 1);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (cat), buf, sizeof (buf)), ==, -1);
+	g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (cat), buf, sizeof (buf), NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EOVERFLOW);
 	g_assert_cmpuint (source->bytes_read, ==, 1);
 	g_object_unref (source);
@@ -621,38 +621,38 @@ test_cat_seek_boundaries (void)
 	sources[3] = cat_source_new ("ef", 2);
 	for (i = 0; i < G_N_ELEMENTS (sources); i++)
 		g_mime_stream_cat_add_source (concat, (GMimeStream *) sources[i]);
-	g_assert_cmpint (g_mime_stream_length (cat), ==, 6);
-	g_assert_cmpint (g_mime_stream_seek (cat, 2, GMIME_STREAM_SEEK_SET), ==, 2);
-	g_assert_cmpint (g_mime_stream_tell (sources[0]->parent_instance.source), ==, 2);
+	g_assert_cmpint (g_mime_stream_length (cat, NULL, NULL), ==, 6);
+	g_assert_cmpint (g_mime_stream_seek (cat, 2, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 2);
+	g_assert_cmpint (g_mime_stream_tell (sources[0]->parent_instance.source, NULL), ==, 2);
 	g_assert_cmpuint (sources[1]->seek_calls, ==, 0);
 	g_assert_cmpuint (sources[2]->seek_calls, ==, 0);
-	g_assert_cmpint (g_mime_stream_flush (cat), ==, 0);
+	g_assert_cmpint (g_mime_stream_flush (cat, NULL, NULL), ==, 0);
 	g_assert_cmpuint (sources[0]->flush_calls, ==, 1);
 	g_assert_cmpuint (sources[2]->flush_calls, ==, 0);
-	g_assert_cmpint (g_mime_stream_write (cat, "X", 1), ==, 1);
-	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_END), ==, 6);
+	g_assert_cmpint (g_mime_stream_write (cat, "X", 1, NULL, NULL), ==, 1);
+	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_END, NULL, NULL), ==, 6);
 	for (i = 0; i < G_N_ELEMENTS (sources); i++) {
-		g_assert_cmpint (g_mime_stream_tell (sources[i]->parent_instance.source), ==, i == 1 ? 0 : 2);
+		g_assert_cmpint (g_mime_stream_tell (sources[i]->parent_instance.source, NULL), ==, i == 1 ? 0 : 2);
 		g_assert_cmpuint (sources[i]->reset_calls, ==, 0);
 	}
 	g_assert_false (g_mime_stream_eos (cat));
-	g_assert_cmpint (g_mime_stream_flush (cat), ==, 0);
+	g_assert_cmpint (g_mime_stream_flush (cat, NULL, NULL), ==, 0);
 	g_assert_cmpuint (sources[3]->flush_calls, ==, 1);
-	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_SET), ==, 0);
+	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 0);
 	for (i = 0; i < G_N_ELEMENTS (sources); i++) {
-		g_assert_cmpint (g_mime_stream_tell (sources[i]->parent_instance.source), ==, 0);
+		g_assert_cmpint (g_mime_stream_tell (sources[i]->parent_instance.source, NULL), ==, 0);
 		g_assert_cmpuint (sources[i]->reset_calls, ==, 0);
 	}
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 6);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 6);
 	g_assert_cmpmem (buf, 6, "abXdef", 6);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 0);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 0);
 	calls = sources[3]->seek_calls;
-	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_END), ==, 6);
+	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_END, NULL, NULL), ==, 6);
 	g_assert_true (g_mime_stream_eos (cat));
 	g_assert_cmpuint (sources[3]->seek_calls, ==, calls);
-	g_assert_cmpint (g_mime_stream_seek (cat, -1, GMIME_STREAM_SEEK_END), ==, 5);
+	g_assert_cmpint (g_mime_stream_seek (cat, -1, GMIME_STREAM_SEEK_END, NULL, NULL), ==, 5);
 	g_assert_false (g_mime_stream_eos (cat));
-	g_assert_cmpint (g_mime_stream_read (cat, buf, 1), ==, 1);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, 1, NULL, NULL), ==, 1);
 	g_assert_cmpint (buf[0], ==, 'f');
 	for (i = 0; i < G_N_ELEMENTS (sources); i++)
 		g_object_unref (sources[i]);
@@ -670,20 +670,20 @@ test_cat_seek_unvisited (void)
 	char buf[4];
 
 	testsuite_check ("Chained seeks leave unvisited children and same-position EOF unchanged");
-	g_mime_stream_seek (tail->parent_instance.source, 1, GMIME_STREAM_SEEK_SET);
+	g_mime_stream_seek (tail->parent_instance.source, 1, GMIME_STREAM_SEEK_SET, NULL, NULL);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) first);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) tail);
-	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_SET), ==, 1);
-	g_assert_cmpint (g_mime_stream_seek (cat, -1, GMIME_STREAM_SEEK_CUR), ==, 0);
+	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 1);
+	g_assert_cmpint (g_mime_stream_seek (cat, -1, GMIME_STREAM_SEEK_CUR, NULL, NULL), ==, 0);
 	g_assert_cmpuint (tail->seek_calls, ==, 0);
 	g_assert_cmpuint (tail->reset_calls, ==, 0);
-	g_assert_cmpint (g_mime_stream_tell (tail->parent_instance.source), ==, 1);
-	g_assert_cmpint (g_mime_stream_reset (cat), ==, 0);
-	g_assert_cmpint (g_mime_stream_tell (tail->parent_instance.source), ==, 0);
+	g_assert_cmpint (g_mime_stream_tell (tail->parent_instance.source, NULL), ==, 1);
+	g_assert_cmpint (g_mime_stream_reset (cat, NULL, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_tell (tail->parent_instance.source, NULL), ==, 0);
 	g_assert_cmpuint (first->reset_calls, ==, 1);
 	g_assert_cmpuint (tail->reset_calls, ==, 1);
-	g_mime_stream_seek (tail->parent_instance.source, 1, GMIME_STREAM_SEEK_SET);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 3);
+	g_mime_stream_seek (tail->parent_instance.source, 1, GMIME_STREAM_SEEK_SET, NULL, NULL);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 3);
 	g_assert_cmpmem (buf, 3, "abd", 3);
 	g_object_unref (cat);
 	g_object_unref (first);
@@ -695,13 +695,13 @@ test_cat_seek_unvisited (void)
 	cat = GMIME_STREAM (concat);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) first);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) tail);
-	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_END), ==, 0);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, 1), ==, 0);
-	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_CUR), ==, 0);
+	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_END, NULL, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, 1, NULL, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_CUR, NULL, NULL), ==, 0);
 	g_assert_true (g_mime_stream_eos (cat));
-	g_assert_cmpint (g_mime_stream_write (cat, "A", 1), ==, 1);
-	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_SET), ==, 0);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, 1), ==, 1);
+	g_assert_cmpint (g_mime_stream_write (cat, "A", 1, NULL, NULL), ==, 1);
+	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, 1, NULL, NULL), ==, 1);
 	g_assert_cmpint (buf[0], ==, 'A');
 	g_assert_cmpuint (first->seek_calls, ==, 0);
 	g_assert_cmpuint (tail->seek_calls, ==, 1);
@@ -727,59 +727,59 @@ test_cat_seek_errors (void)
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) tail);
 	tail->no_length = TRUE;
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_seek (cat, 3, GMIME_STREAM_SEEK_SET), ==, -1);
+	g_assert_cmpint (g_mime_stream_seek (cat, 3, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, ESPIPE);
 	g_assert_cmpuint (first->seek_calls, ==, 0);
 	tail->no_length = FALSE;
 	first->no_tell = TRUE;
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_SET), ==, -1);
+	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, ESPIPE);
 	first->no_tell = FALSE;
 	second->fail_length_call = second->length_calls + 2;
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_seek (cat, 3, GMIME_STREAM_SEEK_SET), ==, -1);
+	g_assert_cmpint (g_mime_stream_seek (cat, 3, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EIO);
-	g_assert_cmpint (g_mime_stream_tell (cat), ==, 2);
-	g_assert_cmpint (g_mime_stream_tell (first->parent_instance.source), ==, 2);
+	g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, 2);
+	g_assert_cmpint (g_mime_stream_tell (first->parent_instance.source, NULL), ==, 2);
 	g_assert_cmpuint (second->seek_calls, ==, 0);
 	second->nonseekable = TRUE;
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_seek (cat, 3, GMIME_STREAM_SEEK_SET), ==, -1);
+	g_assert_cmpint (g_mime_stream_seek (cat, 3, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, ESPIPE);
-	g_assert_cmpint (g_mime_stream_tell (cat), ==, 2);
+	g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, 2);
 	second->nonseekable = FALSE;
-	g_assert_cmpint (g_mime_stream_seek (cat, 3, GMIME_STREAM_SEEK_SET), ==, 3);
+	g_assert_cmpint (g_mime_stream_seek (cat, 3, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 3);
 	first->fail_seek_call = first->seek_calls + 1;
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_SET), ==, -1);
+	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EIO);
-	g_assert_cmpint (g_mime_stream_tell (cat), ==, 0);
-	g_assert_cmpint (g_mime_stream_tell (second->parent_instance.source), ==, 1);
-	g_assert_cmpint (g_mime_stream_reset (cat), ==, 0);
-	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_END), ==, 6);
+	g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_tell (second->parent_instance.source, NULL), ==, 1);
+	g_assert_cmpint (g_mime_stream_reset (cat, NULL, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_END, NULL, NULL), ==, 6);
 	tail->fail_seek_call = tail->seek_calls + 1;
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_SET), ==, -1);
+	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EIO);
-	g_assert_cmpint (g_mime_stream_tell (cat), ==, 1);
-	g_assert_cmpint (g_mime_stream_tell (first->parent_instance.source), ==, 1);
-	g_assert_cmpint (g_mime_stream_tell (second->parent_instance.source), ==, 0);
-	g_assert_cmpint (g_mime_stream_tell (tail->parent_instance.source), ==, 2);
+	g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, 1);
+	g_assert_cmpint (g_mime_stream_tell (first->parent_instance.source, NULL), ==, 1);
+	g_assert_cmpint (g_mime_stream_tell (second->parent_instance.source, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_tell (tail->parent_instance.source, NULL), ==, 2);
 	/* An explicit reset recovers all children after a partial backward seek. */
-	g_assert_cmpint (g_mime_stream_reset (cat), ==, 0);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 6);
+	g_assert_cmpint (g_mime_stream_reset (cat, NULL, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 6);
 	g_assert_cmpmem (buf, 6, "abcdef", 6);
 	tail->fail_seek_call = tail->seek_calls + 1;
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_SET), ==, -1);
+	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EIO);
-	g_assert_cmpint (g_mime_stream_tell (cat), ==, 0);
-	g_assert_cmpint (g_mime_stream_tell (tail->parent_instance.source), ==, 2);
+	g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_tell (tail->parent_instance.source, NULL), ==, 2);
 	/* Position zero alone does not mean that all children have been reset. */
-	g_assert_cmpint (g_mime_stream_reset (cat), ==, 0);
-	g_assert_cmpint (g_mime_stream_tell (tail->parent_instance.source), ==, 0);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 6);
+	g_assert_cmpint (g_mime_stream_reset (cat, NULL, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_tell (tail->parent_instance.source, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 6);
 	g_assert_cmpmem (buf, 6, "abcdef", 6);
 	g_object_unref (cat);
 	g_object_unref (first);
@@ -800,57 +800,57 @@ test_cat_seek_limits (void)
 
 	testsuite_check ("Chained lengths and seek offsets enforce native bounds without overflow");
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_SET), ==, -1);
+	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EBADF);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) first);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) tail);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_seek (cat, 0, (GMimeSeekWhence) 99), ==, -1);
+	g_assert_cmpint (g_mime_stream_seek (cat, 0, (GMimeSeekWhence) 99, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EINVAL);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_seek (cat, -1, GMIME_STREAM_SEEK_SET), ==, -1);
+	g_assert_cmpint (g_mime_stream_seek (cat, -1, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EINVAL);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_seek (cat, 7, GMIME_STREAM_SEEK_SET), ==, -1);
+	g_assert_cmpint (g_mime_stream_seek (cat, 7, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EINVAL);
 	first->reported_length = G_MAXINT64 - 4;
-	g_assert_cmpint (g_mime_stream_length (cat), ==, G_MAXINT64);
+	g_assert_cmpint (g_mime_stream_length (cat, NULL, NULL), ==, G_MAXINT64);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_END), ==, -1);
+	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_END, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EOVERFLOW);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_seek (cat, G_MININT64, GMIME_STREAM_SEEK_END), ==, -1);
+	g_assert_cmpint (g_mime_stream_seek (cat, G_MININT64, GMIME_STREAM_SEEK_END, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EINVAL);
 	first->reported_length = G_MAXINT64;
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_length (cat), ==, -1);
+	g_assert_cmpint (g_mime_stream_length (cat, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EOVERFLOW);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_SET), ==, -1);
+	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EOVERFLOW);
 	g_assert_cmpuint (first->seek_calls, ==, 0);
 	g_mime_stream_construct (cat, 1, -1);
 	first->reported_length = G_MAXINT64 - 4;
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_END), ==, -1);
+	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_END, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EOVERFLOW);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_seek (cat, G_MAXINT64, GMIME_STREAM_SEEK_CUR), ==, -1);
+	g_assert_cmpint (g_mime_stream_seek (cat, G_MAXINT64, GMIME_STREAM_SEEK_CUR, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EOVERFLOW);
 	first->reported_length = -1;
 	g_mime_stream_construct (cat, 3, 7);
-	g_assert_cmpint (g_mime_stream_length (cat), ==, 4);
+	g_assert_cmpint (g_mime_stream_length (cat, NULL, NULL), ==, 4);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_seek (cat, 2, GMIME_STREAM_SEEK_SET), ==, -1);
+	g_assert_cmpint (g_mime_stream_seek (cat, 2, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EINVAL);
-	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_END), ==, 7);
-	g_assert_cmpint (g_mime_stream_tell (first->parent_instance.source), ==, 2);
-	g_assert_cmpint (g_mime_stream_tell (tail->parent_instance.source), ==, 2);
+	g_assert_cmpint (g_mime_stream_seek (cat, 0, GMIME_STREAM_SEEK_END, NULL, NULL), ==, 7);
+	g_assert_cmpint (g_mime_stream_tell (first->parent_instance.source, NULL), ==, 2);
+	g_assert_cmpint (g_mime_stream_tell (tail->parent_instance.source, NULL), ==, 2);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_CUR), ==, -1);
+	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_CUR, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EINVAL);
-	g_assert_cmpint (g_mime_stream_seek (cat, -2, GMIME_STREAM_SEEK_END), ==, 5);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 2);
+	g_assert_cmpint (g_mime_stream_seek (cat, -2, GMIME_STREAM_SEEK_END, NULL, NULL), ==, 5);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 2);
 	g_assert_cmpmem (buf, 2, "cd", 2);
 	g_object_unref (cat);
 	g_object_unref (first);
@@ -858,17 +858,17 @@ test_cat_seek_limits (void)
 
 	concat = g_mime_stream_cat_new ();
 	cat = GMIME_STREAM (concat);
-	head = g_mime_stream_mem_new_with_buffer ("XXabYY", 6);
-	end = g_mime_stream_mem_new_with_buffer ("ZZcdWW", 6);
+	head = g_mime_stream_mem_new_with_buffer ("XXabYY", 6, NULL);
+	end = g_mime_stream_mem_new_with_buffer ("ZZcdWW", 6, NULL);
 	g_mime_stream_set_bounds (head, 2, 4);
 	g_mime_stream_set_bounds (end, 2, 4);
 	g_mime_stream_cat_add_source (concat, head);
 	g_mime_stream_cat_add_source (concat, end);
-	g_assert_cmpint (g_mime_stream_seek (cat, 3, GMIME_STREAM_SEEK_SET), ==, 3);
-	g_assert_cmpint (g_mime_stream_tell (head), ==, 4);
-	g_assert_cmpint (g_mime_stream_tell (end), ==, 3);
-	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_SET), ==, 1);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 3);
+	g_assert_cmpint (g_mime_stream_seek (cat, 3, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 3);
+	g_assert_cmpint (g_mime_stream_tell (head, NULL), ==, 4);
+	g_assert_cmpint (g_mime_stream_tell (end, NULL), ==, 3);
+	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 1);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 3);
 	g_assert_cmpmem (buf, 3, "bcd", 3);
 	g_object_unref (cat);
 	g_object_unref (head);
@@ -905,24 +905,24 @@ test_cat_write_fill (void)
 			sources[2] = cat_source_new ("", 0);
 			sources[3] = cat_source_new ("YY456", 5);
 			sources[4] = cat_source_new ("Q", 1);
-			g_mime_stream_seek (sources[1]->parent_instance.source, 2, GMIME_STREAM_SEEK_SET);
-			g_mime_stream_seek (sources[3]->parent_instance.source, 2, GMIME_STREAM_SEEK_SET);
-			g_mime_stream_seek (sources[4]->parent_instance.source, 1, GMIME_STREAM_SEEK_SET);
+			g_mime_stream_seek (sources[1]->parent_instance.source, 2, GMIME_STREAM_SEEK_SET, NULL, NULL);
+			g_mime_stream_seek (sources[3]->parent_instance.source, 2, GMIME_STREAM_SEEK_SET, NULL, NULL);
+			g_mime_stream_seek (sources[4]->parent_instance.source, 1, GMIME_STREAM_SEEK_SET, NULL, NULL);
 			for (i = 0; i < G_N_ELEMENTS (sources); i++) {
 				sources[i]->chunk_size = chunk;
 				sources[i]->nonseekable = TRUE;
 				g_mime_stream_cat_add_source (cat, (GMimeStream *) sources[i]);
 			}
 			sources[4]->no_length = sources[4]->no_tell = TRUE;
-			g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (cat), input, 0), ==, 0);
+			g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (cat), input, 0, NULL, NULL), ==, 0);
 			for (i = 0; i < G_N_ELEMENTS (sources); i++)
 				g_assert_cmpuint (sources[i]->write_calls, ==, 0);
 			for (offset = 0; offset < sizeof (input) - 1; offset += count) {
 				count = MIN (request, sizeof (input) - 1 - offset);
-				g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (cat), input + offset, count), ==, count);
-				g_assert_cmpint (g_mime_stream_tell (GMIME_STREAM (cat)), ==, offset + count);
+				g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (cat), input + offset, count, NULL, NULL), ==, count);
+				g_assert_cmpint (g_mime_stream_tell (GMIME_STREAM (cat), NULL), ==, offset + count);
 			}
-			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (cat)), ==, 0);
+			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (cat), NULL, NULL), ==, 0);
 			cat_source_assert_data (sources[0], "", 0);
 			cat_source_assert_data (sources[1], "XXa\0b", 5);
 			cat_source_assert_data (sources[2], "", 0);
@@ -967,17 +967,17 @@ test_cat_write_errors (void)
 			g_mime_stream_cat_add_source (concat, (GMimeStream *) tail);
 			accepted = 2 + fail_after;
 			errno = 0;
-			g_assert_cmpint (g_mime_stream_write (cat, "abcdef", 6), ==, accepted);
+			g_assert_cmpint (g_mime_stream_write (cat, "abcdef", 6, NULL, NULL), ==, accepted);
 			g_assert_cmpint (errno, ==, expected_errno);
-			g_assert_cmpint (g_mime_stream_tell (cat), ==, accepted);
+			g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, accepted);
 			g_assert_cmpuint (tail->write_calls, ==, 0);
 			g_assert_cmpuint (second->flush_calls, ==, 0);
 			errno = 0;
-			g_assert_cmpint (g_mime_stream_write (cat, "abcdef" + accepted, 6 - accepted), ==, -1);
+			g_assert_cmpint (g_mime_stream_write (cat, "abcdef" + accepted, 6 - accepted, NULL, NULL), ==, -1);
 			g_assert_cmpint (errno, ==, expected_errno);
 			second->write_after = G_MAXSIZE;
-			g_assert_cmpint (g_mime_stream_write (cat, "abcdef" + accepted, 6 - accepted), ==, 6 - accepted);
-			g_assert_cmpint (g_mime_stream_tell (cat), ==, 6);
+			g_assert_cmpint (g_mime_stream_write (cat, "abcdef" + accepted, 6 - accepted, NULL, NULL), ==, 6 - accepted);
+			g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, 6);
 			cat_source_assert_data (first, "ab", 2);
 			cat_source_assert_data (second, "cd", 2);
 			cat_source_assert_data (tail, "ef", 2);
@@ -998,13 +998,13 @@ test_cat_write_errors (void)
 	cat = GMIME_STREAM (concat);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) tail);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_write (cat, "abc", 3), ==, 1);
+	g_assert_cmpint (g_mime_stream_write (cat, "abc", 3, NULL, NULL), ==, 1);
 	g_assert_cmpint (errno, ==, EAGAIN);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_write (cat, "bc", 2), ==, -1);
+	g_assert_cmpint (g_mime_stream_write (cat, "bc", 2, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EAGAIN);
 	tail->write_after = G_MAXSIZE;
-	g_assert_cmpint (g_mime_stream_write (cat, "bc", 2), ==, 2);
+	g_assert_cmpint (g_mime_stream_write (cat, "bc", 2, NULL, NULL), ==, 2);
 	cat_source_assert_data (tail, "abc", 3);
 	g_assert_cmpuint (tail->length_calls, ==, 0);
 	g_assert_cmpuint (tail->tell_calls, ==, 0);
@@ -1025,7 +1025,7 @@ test_cat_write_flush_retry (void)
 	for (start = 0; start <= 2; start += 2) {
 		first = cat_source_new ("ab", 2);
 		tail = cat_source_new ("", 0);
-		g_mime_stream_seek (first->parent_instance.source, start, GMIME_STREAM_SEEK_SET);
+		g_mime_stream_seek (first->parent_instance.source, start, GMIME_STREAM_SEEK_SET, NULL, NULL);
 		first->fail_flush = TRUE;
 		concat = g_mime_stream_cat_new ();
 		cat = GMIME_STREAM (concat);
@@ -1033,21 +1033,21 @@ test_cat_write_flush_retry (void)
 		g_mime_stream_cat_add_source (concat, (GMimeStream *) tail);
 		if (start == 0) {
 			/* Filling a child exactly does not prematurely complete it. */
-			g_assert_cmpint (g_mime_stream_write (cat, "ab", 2), ==, 2);
+			g_assert_cmpint (g_mime_stream_write (cat, "ab", 2, NULL, NULL), ==, 2);
 			g_assert_cmpuint (first->flush_calls, ==, 0);
 		}
 		errno = 0;
-		g_assert_cmpint (g_mime_stream_write (cat, "cd", 2), ==, -1);
+		g_assert_cmpint (g_mime_stream_write (cat, "cd", 2, NULL, NULL), ==, -1);
 		g_assert_cmpint (errno, ==, EIO);
 		g_assert_cmpuint (tail->write_calls, ==, 0);
-		g_assert_cmpint (g_mime_stream_tell (cat), ==, 2 - start);
+		g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, 2 - start);
 		/* Explicit flush uses the same current child and preserves its error. */
 		errno = 0;
-		g_assert_cmpint (g_mime_stream_flush (cat), ==, -1);
+		g_assert_cmpint (g_mime_stream_flush (cat, NULL, NULL), ==, -1);
 		g_assert_cmpint (errno, ==, EIO);
 		first->fail_flush = FALSE;
-		g_assert_cmpint (g_mime_stream_write (cat, "cd", 2), ==, 2);
-		g_assert_cmpint (g_mime_stream_flush (cat), ==, 0);
+		g_assert_cmpint (g_mime_stream_write (cat, "cd", 2, NULL, NULL), ==, 2);
+		g_assert_cmpint (g_mime_stream_flush (cat, NULL, NULL), ==, 0);
 		g_assert_cmpuint (first->flush_calls, ==, 3);
 		g_assert_cmpuint (tail->flush_calls, ==, 1);
 		cat_source_assert_data (first, "ab", 2);
@@ -1065,11 +1065,11 @@ test_cat_write_flush_retry (void)
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) first);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) tail);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_write (cat, "abcd", 4), ==, 2);
+	g_assert_cmpint (g_mime_stream_write (cat, "abcd", 4, NULL, NULL), ==, 2);
 	g_assert_cmpint (errno, ==, EIO);
-	g_assert_cmpint (g_mime_stream_tell (cat), ==, 2);
+	g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, 2);
 	first->fail_flush = FALSE;
-	g_assert_cmpint (g_mime_stream_write (cat, "cd", 2), ==, 2);
+	g_assert_cmpint (g_mime_stream_write (cat, "cd", 2, NULL, NULL), ==, 2);
 	cat_source_assert_data (first, "ab", 2);
 	cat_source_assert_data (tail, "cd", 2);
 	g_object_unref (first);
@@ -1087,27 +1087,27 @@ test_cat_write_bounds (void)
 	GMimeStream *head, *tail = g_mime_stream_mem_new ();
 
 	testsuite_check ("Chained writes enforce native bounds, metadata and overflow");
-	g_assert_cmpint (g_mime_stream_write (cat, "", 0), ==, 0);
+	g_assert_cmpint (g_mime_stream_write (cat, "", 0, NULL, NULL), ==, 0);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_write (cat, "a", 1), ==, -1);
+	g_assert_cmpint (g_mime_stream_write (cat, "a", 1, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EBADF);
-	g_assert_cmpint (g_mime_stream_flush (cat), ==, 0);
+	g_assert_cmpint (g_mime_stream_flush (cat, NULL, NULL), ==, 0);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) source);
 	g_mime_stream_cat_add_source (concat, tail);
 	source->no_length = TRUE;
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_write (cat, "abc", 3), ==, -1);
+	g_assert_cmpint (g_mime_stream_write (cat, "abc", 3, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, ESPIPE);
 	source->no_length = FALSE;
 	source->no_tell = TRUE;
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_write (cat, "abc", 3), ==, -1);
+	g_assert_cmpint (g_mime_stream_write (cat, "abc", 3, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, ESPIPE);
 	g_assert_cmpuint (source->write_calls, ==, 0);
 	source->no_tell = FALSE;
 	g_mime_stream_set_bounds ((GMimeStream *) source, 1, -1);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_write (cat, "abc", 3), ==, -1);
+	g_assert_cmpint (g_mime_stream_write (cat, "abc", 3, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EINVAL);
 	g_assert_cmpuint (source->flush_calls, ==, 0);
 	g_object_unref (cat);
@@ -1116,12 +1116,12 @@ test_cat_write_bounds (void)
 
 	concat = g_mime_stream_cat_new ();
 	cat = GMIME_STREAM (concat);
-	head = g_mime_stream_mem_new_with_buffer ("XX12ZZ", 6);
+	head = g_mime_stream_mem_new_with_buffer ("XX12ZZ", 6, NULL);
 	tail = g_mime_stream_mem_new ();
 	g_mime_stream_set_bounds (head, 2, 4);
 	g_mime_stream_cat_add_source (concat, head);
 	g_mime_stream_cat_add_source (concat, tail);
-	g_assert_cmpint (g_mime_stream_write (cat, "abcd", 4), ==, 4);
+	g_assert_cmpint (g_mime_stream_write (cat, "abcd", 4, NULL, NULL), ==, 4);
 	g_assert_cmpmem (g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (head))->data, 6, "XXabZZ", 6);
 	g_assert_cmpmem (g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (tail))->data, 2, "cd", 2);
 	g_object_unref (cat);
@@ -1133,21 +1133,21 @@ test_cat_write_bounds (void)
 	tail = g_mime_stream_mem_new ();
 	g_mime_stream_cat_add_source (concat, tail);
 	g_mime_stream_set_bounds (cat, 0, 2);
-	g_assert_cmpint (g_mime_stream_write (cat, "abcd", 4), ==, 2);
+	g_assert_cmpint (g_mime_stream_write (cat, "abcd", 4, NULL, NULL), ==, 2);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_write (cat, "cd", 2), ==, -1);
+	g_assert_cmpint (g_mime_stream_write (cat, "cd", 2, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EINVAL);
-	g_assert_cmpint (g_mime_stream_tell (tail), ==, 2);
+	g_assert_cmpint (g_mime_stream_tell (tail, NULL), ==, 2);
 	g_object_unref (cat);
 	g_object_unref (tail);
 
 	concat = g_mime_stream_cat_new ();
 	cat = GMIME_STREAM (concat);
-	tail = g_mime_stream_mem_new_with_buffer ("1234", 4);
+	tail = g_mime_stream_mem_new_with_buffer ("1234", 4, NULL);
 	g_mime_stream_set_bounds (tail, 1, 3);
 	g_mime_stream_cat_add_source (concat, tail);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_write (cat, "abcd", 4), ==, 2);
+	g_assert_cmpint (g_mime_stream_write (cat, "abcd", 4, NULL, NULL), ==, 2);
 	g_assert_cmpint (errno, ==, EIO);
 	g_assert_cmpmem (g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (tail))->data, 4, "1ab4", 4);
 	g_object_unref (cat);
@@ -1159,11 +1159,11 @@ test_cat_write_bounds (void)
 	g_mime_stream_construct (cat, G_MAXINT64 - 1, -1);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) source);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_write (cat, "ab", 2), ==, 1);
+	g_assert_cmpint (g_mime_stream_write (cat, "ab", 2, NULL, NULL), ==, 1);
 	g_assert_cmpint (errno, ==, EOVERFLOW);
-	g_assert_cmpint (g_mime_stream_tell (cat), ==, G_MAXINT64);
+	g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, G_MAXINT64);
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_write (cat, "b", 1), ==, -1);
+	g_assert_cmpint (g_mime_stream_write (cat, "b", 1, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EOVERFLOW);
 	cat_source_assert_data (source, "a", 1);
 	g_object_unref (cat);
@@ -1185,26 +1185,26 @@ test_cat_write_shared_source (void)
 	first->nonseekable = tail->nonseekable = TRUE;
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) first);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) tail);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, 2), ==, 2);
-	g_assert_cmpint (g_mime_stream_write (cat, "XY", 2), ==, 2);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 0);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, 2, NULL, NULL), ==, 2);
+	g_assert_cmpint (g_mime_stream_write (cat, "XY", 2, NULL, NULL), ==, 2);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 0);
 	first->fail_flush = tail->fail_flush = TRUE;
-	g_assert_cmpint (g_mime_stream_flush (cat), ==, 0);
+	g_assert_cmpint (g_mime_stream_flush (cat, NULL, NULL), ==, 0);
 	g_assert_cmpuint (first->flush_calls, ==, 1);
 	g_assert_cmpuint (tail->flush_calls, ==, 0);
 	first->fail_flush = tail->fail_flush = FALSE;
-	g_assert_cmpint (g_mime_stream_write (cat, "Z", 1), ==, 1);
-	g_assert_cmpint (g_mime_stream_tell (cat), ==, 5);
+	g_assert_cmpint (g_mime_stream_write (cat, "Z", 1, NULL, NULL), ==, 1);
+	g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, 5);
 	g_assert_true (g_mime_stream_eos (cat));
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 0);
-	g_assert_cmpint (g_mime_stream_flush (cat), ==, 0);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_flush (cat, NULL, NULL), ==, 0);
 	g_assert_cmpuint (tail->flush_calls, ==, 1);
 	/* Appending clears cached read EOF without losing the selected write tail. */
-	appended = g_mime_stream_mem_new_with_buffer ("!", 1);
+	appended = g_mime_stream_mem_new_with_buffer ("!", 1, NULL);
 	g_mime_stream_cat_add_source (concat, appended);
 	g_object_unref (appended);
 	g_assert_false (g_mime_stream_eos (cat));
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 1);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 1);
 	g_assert_cmpint (buf[0], ==, '!');
 	cat_source_assert_data (first, "ab", 2);
 	cat_source_assert_data (tail, "XYZ", 3);
@@ -1217,9 +1217,9 @@ test_cat_write_shared_source (void)
 	first = cat_source_new ("12", 2);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) first);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) first);
-	g_assert_cmpint (g_mime_stream_write (cat, "abcd", 4), ==, 4);
-	g_assert_cmpint (g_mime_stream_tell (cat), ==, 4);
-	g_assert_cmpint (g_mime_stream_flush (cat), ==, 0);
+	g_assert_cmpint (g_mime_stream_write (cat, "abcd", 4, NULL, NULL), ==, 4);
+	g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, 4);
+	g_assert_cmpint (g_mime_stream_flush (cat, NULL, NULL), ==, 0);
 	g_assert_cmpuint (first->flush_calls, ==, 2);
 	cat_source_assert_data (first, "abcd", 4);
 	g_object_unref (cat);
@@ -1240,23 +1240,23 @@ test_cat_write_reposition (void)
 	testsuite_check ("Chained write positions and cached EOF survive seek and reset");
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) first);
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) tail);
-	g_assert_cmpint (g_mime_stream_write (cat, "abcdef", 6), ==, 6);
-	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_SET), ==, 1);
-	g_assert_cmpint (g_mime_stream_write (cat, "XYZ", 3), ==, 3);
-	g_assert_cmpint (g_mime_stream_tell (cat), ==, 4);
-	g_assert_cmpint (g_mime_stream_reset (cat), ==, 0);
-	g_assert_cmpint (g_mime_stream_write (cat, "ghiJKL", 6), ==, 6);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 0);
-	g_assert_cmpint (g_mime_stream_write (cat, "M", 1), ==, 1);
+	g_assert_cmpint (g_mime_stream_write (cat, "abcdef", 6, NULL, NULL), ==, 6);
+	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 1);
+	g_assert_cmpint (g_mime_stream_write (cat, "XYZ", 3, NULL, NULL), ==, 3);
+	g_assert_cmpint (g_mime_stream_tell (cat, NULL), ==, 4);
+	g_assert_cmpint (g_mime_stream_reset (cat, NULL, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_write (cat, "ghiJKL", 6, NULL, NULL), ==, 6);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_write (cat, "M", 1, NULL, NULL), ==, 1);
 	calls = tail->read_calls;
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 0);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 0);
 	g_assert_cmpuint (tail->read_calls, ==, calls);
-	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_SET), ==, 1);
+	g_assert_cmpint (g_mime_stream_seek (cat, 1, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 1);
 	g_assert_false (g_mime_stream_eos (cat));
-	g_assert_cmpint (g_mime_stream_read (cat, buf, 4), ==, 4);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, 4, NULL, NULL), ==, 4);
 	g_assert_cmpmem (buf, 4, "hiJK", 4);
-	g_assert_cmpint (g_mime_stream_reset (cat), ==, 0);
-	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf)), ==, 7);
+	g_assert_cmpint (g_mime_stream_reset (cat, NULL, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_read (cat, buf, sizeof (buf), NULL, NULL), ==, 7);
 	g_assert_cmpmem (buf, 7, "ghiJKLM", 7);
 	g_object_unref (cat);
 	g_object_unref (first);
@@ -1281,8 +1281,8 @@ test_cat_write_filtered_pipe (void)
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) first);
 	g_mime_stream_cat_add_source (concat, tail);
 	g_object_unref (tail);
-	g_assert_cmpint (g_mime_stream_write (cat, "abc", 3), ==, 3);
-	g_assert_cmpint (g_mime_stream_flush (cat), ==, 0);
+	g_assert_cmpint (g_mime_stream_write (cat, "abc", 3, NULL, NULL), ==, 3);
+	g_assert_cmpint (g_mime_stream_flush (cat, NULL, NULL), ==, 0);
 	g_object_unref (cat);
 	g_assert_cmpint (read (fds[0], buf, sizeof (buf)), ==, 1);
 	g_assert_cmpint (buf[0], ==, 'c');
@@ -1302,9 +1302,9 @@ test_cat_write_filtered_pipe (void)
 	g_mime_stream_cat_add_source (concat, (GMimeStream *) first);
 	g_mime_stream_cat_add_source (concat, tail);
 	g_object_unref (tail);
-	g_assert_cmpint (g_mime_stream_write (cat, "abc", 3), ==, 3);
-	g_assert_cmpint (g_mime_stream_flush (cat), ==, 0);
-	g_assert_cmpint (g_mime_stream_flush (cat), ==, 0);
+	g_assert_cmpint (g_mime_stream_write (cat, "abc", 3, NULL, NULL), ==, 3);
+	g_assert_cmpint (g_mime_stream_flush (cat, NULL, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_flush (cat, NULL, NULL), ==, 0);
 	g_assert_cmpuint (first->flush_calls, ==, 1);
 	g_assert_cmpmem (g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output))->data, 3, "c\r\n", 3);
 	g_object_unref (cat);
@@ -1382,7 +1382,7 @@ random_whole_stream (const char *datadir, char **filename)
 		
 		nwritten = 0;
 		do {
-			if ((n = g_mime_stream_write (stream, buf + nwritten, buflen - nwritten)) <= 0)
+			if ((n = g_mime_stream_write (stream, buf + nwritten, buflen - nwritten, NULL, NULL)) <= 0)
 				break;
 			nwritten += n;
 			total += n;
@@ -1392,8 +1392,8 @@ random_whole_stream (const char *datadir, char **filename)
 			break;
 	}
 	
-	g_mime_stream_flush (stream);
-	g_mime_stream_reset (stream);
+	g_mime_stream_flush (stream, NULL, NULL);
+	g_mime_stream_reset (stream, NULL, NULL);
 	
 	v(fputs ("done\n", stdout));
 	
@@ -1423,7 +1423,7 @@ check_streams_match (GMimeStream *orig, GMimeStream *dup, const char *filename, 
 	
 	if (orig_priv->bound_end != -1) {
 		totalsize = orig_priv->bound_end - orig_priv->position;
-	} else if ((len = g_mime_stream_length (orig)) == -1) {
+	} else if ((len = g_mime_stream_length (orig, NULL, NULL)) == -1) {
 		g_strlcpy (errstr, "Error: Unable to get length of original stream\n", sizeof (errstr));
 		goto fail;
 	} else if (len < (orig_priv->position - orig_priv->bound_start)) {
@@ -1434,7 +1434,7 @@ check_streams_match (GMimeStream *orig, GMimeStream *dup, const char *filename, 
 	}
 	
 	while (totalread < totalsize) {
-		if ((n = g_mime_stream_read (orig, buf, sizeof (buf))) <= 0)
+		if ((n = g_mime_stream_read (orig, buf, sizeof (buf), NULL, NULL)) <= 0)
 			break;
 		
 		size = n;
@@ -1444,7 +1444,7 @@ check_streams_match (GMimeStream *orig, GMimeStream *dup, const char *filename, 
 		d(fprintf (stderr, "read %zu bytes from original stream\n", size));
 		
 		do {
-			if ((n = g_mime_stream_read (dup, dbuf + nread, size - nread)) <= 0) {
+			if ((n = g_mime_stream_read (dup, dbuf + nread, size - nread, NULL, NULL)) <= 0) {
 				d(fprintf (stderr, "dup read() returned %zd, EOF\n", n));
 				break;
 			}
@@ -1470,7 +1470,7 @@ check_streams_match (GMimeStream *orig, GMimeStream *dup, const char *filename, 
 		goto fail;
 	}
 	
-	if (check_overflow && (n = g_mime_stream_read (dup, buf, sizeof (buf))) > 0) {
+	if (check_overflow && (n = g_mime_stream_read (dup, buf, sizeof (buf), NULL, NULL)) > 0) {
 		snprintf (errstr, sizeof (errstr) - 1, "Error: `%s' appears to contain extra content\n", filename);
 		goto fail;
 	}
@@ -1514,8 +1514,8 @@ test_cat_write (GMimeStream *whole, struct _StreamPart *parts, int bounded)
 		part = part->next;
 	}
 	
-	g_mime_stream_reset (whole);
-	if (g_mime_stream_write_to_stream (whole, GMIME_STREAM (cat)) == -1) {
+	g_mime_stream_reset (whole, NULL, NULL);
+	if (g_mime_stream_write_to_stream (whole, GMIME_STREAM (cat), NULL, NULL) == -1) {
 		ex = exception_new ("%s", g_strerror (errno));
 		g_object_unref (cat);
 		throw (ex);
@@ -1533,7 +1533,7 @@ test_cat_write (GMimeStream *whole, struct _StreamPart *parts, int bounded)
 			throw (ex);
 		}
 		
-		if (!(sub = g_mime_stream_substream (whole, part->wstart, part->wend))) {
+		if (!(sub = g_mime_stream_substream (whole, part->wstart, part->wend, NULL, NULL))) {
 			ex = exception_new ("could not substream original stream");
 			close (fd);
 			throw (ex);
@@ -1588,7 +1588,7 @@ test_cat_read (GMimeStream *whole, struct _StreamPart *parts, int bounded)
 		part = part->next;
 	}
 	
-	g_mime_stream_reset (whole);
+	g_mime_stream_reset (whole, NULL, NULL);
 	if (check_streams_match (whole, GMIME_STREAM (cat), "stream.part*", TRUE) == -1) {
 		ex = exception_new ("streams do not match");
 		g_object_unref (cat);
@@ -1610,7 +1610,7 @@ test_cat_seek (GMimeStream *whole, struct _StreamPart *parts, int bounded)
 
 	if (priv->bound_end != -1) {
 		len = priv->bound_end - priv->bound_start;
-	} else if ((len = g_mime_stream_length (whole)) == -1) {
+	} else if ((len = g_mime_stream_length (whole, NULL, NULL)) == -1) {
 		ex = exception_new ("unable to get original stream length");
 		throw (ex);
 	}
@@ -1637,14 +1637,14 @@ test_cat_seek (GMimeStream *whole, struct _StreamPart *parts, int bounded)
 	/* calculate a random seek offset to compare at */
 	offset = (gint64) (len * randf ());
 	
-	if (g_mime_stream_seek (whole, offset, GMIME_STREAM_SEEK_SET) == -1) {
+	if (g_mime_stream_seek (whole, offset, GMIME_STREAM_SEEK_SET, NULL, NULL) == -1) {
 		ex = exception_new ("could not seek to %lld in original stream: %s",
 				    (long long) offset, g_strerror (errno));
 		g_object_unref (cat);
 		throw (ex);
 	}
 	
-	if (g_mime_stream_seek (GMIME_STREAM (cat), offset, GMIME_STREAM_SEEK_SET) == -1) {
+	if (g_mime_stream_seek (GMIME_STREAM (cat), offset, GMIME_STREAM_SEEK_SET, NULL, NULL) == -1) {
 		ex = exception_new ("could not seek to %lld: %s",
 				    (long long) offset, g_strerror (errno));
 		g_object_unref (cat);
@@ -1672,7 +1672,7 @@ test_cat_substream (GMimeStream *whole, struct _StreamPart *parts, int bounded)
 
 	if (priv->bound_end != -1) {
 		len = priv->bound_end - priv->bound_start;
-	} else if ((len = g_mime_stream_length (whole)) == -1) {
+	} else if ((len = g_mime_stream_length (whole, NULL, NULL)) == -1) {
 		ex = exception_new ("unable to get original stream length");
 		throw (ex);
 	}
@@ -1703,14 +1703,14 @@ test_cat_substream (GMimeStream *whole, struct _StreamPart *parts, int bounded)
 	else
 		end = -1;
 	
-	if (!(sub1 = g_mime_stream_substream (whole, start, end))) {
+	if (!(sub1 = g_mime_stream_substream (whole, start, end, NULL, NULL))) {
 		ex = exception_new ("could not substream the original stream: %s",
 				    g_strerror (errno));
 		g_object_unref (cat);
 		throw (ex);
 	}
 	
-	if (!(sub2 = g_mime_stream_substream (GMIME_STREAM (cat), start, end))) {
+	if (!(sub2 = g_mime_stream_substream (GMIME_STREAM (cat), start, end, NULL, NULL))) {
 		ex = exception_new ("%s", g_strerror (errno));
 		g_object_unref (sub1);
 		g_object_unref (cat);
@@ -1841,7 +1841,7 @@ int main (int argc, char **argv)
 		whole = random_whole_stream (datadir, &filename);
 	}
 	
-	if ((wholelen = g_mime_stream_length (whole)) == -1) {
+	if ((wholelen = g_mime_stream_length (whole, NULL, NULL)) == -1) {
 		fprintf (stderr, "Error: length of test stream unknown\n");
 		g_object_unref (whole);
 		close (randfd);

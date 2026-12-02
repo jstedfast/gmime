@@ -51,7 +51,6 @@ G_GNUC_INTERNAL GMimeStream *_g_mime_text_stream_new_decoder (GMimeStream *sourc
 							      gboolean detect_bom, gsize buffer_size, GError **error);
 G_GNUC_INTERNAL GMimeStream *_g_mime_text_stream_new_encoder (GMimeStream *destination, const char *charset,
 							      gboolean write_bom, gsize buffer_size, GError **error);
-G_GNUC_INTERNAL gboolean _g_mime_text_stream_propagate_error (GMimeStream *stream, GError **error);
 
 /* Internal shared implementation for plain/flowed output. LF is used for
  * generated newlines on every platform. */

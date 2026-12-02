@@ -446,7 +446,7 @@ fuzz_html_tokenizer (const guint8 *data, gsize length)
 	g_object_unref (converter);
 	g_mime_text_previewer_set_maximum_preview_length (previewer, maximum);
 	for (guint index = 0; index < 2; index++) {
-		g_assert_cmpint (g_mime_stream_reset (streams[index]), ==, 0);
+		g_assert_cmpint (g_mime_stream_reset (streams[index], NULL, NULL), ==, 0);
 		preview[index] = g_mime_text_previewer_get_preview_text_from_stream (previewer, streams[index], "iso-8859-1", &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (preview[index]);
@@ -500,7 +500,7 @@ rtf_trace (const guint8 *data, gsize length, guint selector, gsize chunk)
 	}
 	g_assert_no_error (error);
 	_g_mime_rtf_tokenizer_free (tokenizer);
-	g_assert_cmpint (g_mime_stream_reset (stream), ==, 0);
+	g_assert_cmpint (g_mime_stream_reset (stream, NULL, NULL), ==, 0);
 	g_assert_true (_g_mime_rtf_interpret (stream, selector & 1, 1 + selector % 64, 32, 32, NULL, record_event, trace, &error));
 	g_assert_no_error (error);
 	g_object_unref (stream);

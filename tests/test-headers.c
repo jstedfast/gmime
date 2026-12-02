@@ -1531,7 +1531,7 @@ test_header_field_lengths (void)
 						testsuite_check ("field length formatting[%u,%u,%u,%u,%u]",
 								 widths[i], dos, international, j, parsed);
 						try {
-							if (g_mime_header_write_to_stream (header, options, stream) < 0)
+							if (g_mime_header_write_to_stream (header, options, stream, NULL, NULL) < 0)
 								throw (exception_new ("could not serialize header"));
 							output = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
 							if (output->len != strlen (expected) ||
@@ -1734,15 +1734,15 @@ test_header_serialization_parity (void)
 				"Content-Transfer-Encoding: 8bit", newline, newline, "body", newline, NULL);
 			for (message = 0; message < 2; message++) {
 				entity = NULL;
-				source = g_mime_stream_mem_new_with_buffer (input, sizeof input - 1);
+				source = g_mime_stream_mem_new_with_buffer (input, sizeof input - 1, NULL);
 				output = g_mime_stream_mem_new ();
 				testsuite_check ("header serialization parity[%u,%u,%u]", dos, international, message);
 				try {
-					entity = message ? GMIME_ENTITY (g_mime_message_load (NULL, source, &error)) :
-						g_mime_entity_load (NULL, source, &error);
+					entity = message ? GMIME_ENTITY (g_mime_message_load (NULL, source, NULL, &error)) :
+						g_mime_entity_load (NULL, source, NULL, &error);
 					if (!entity || error)
 						throw (exception_new ("could not load header fixture"));
-					if (g_mime_entity_write_to_stream (entity, options, output) < 0)
+					if (g_mime_entity_write_to_stream (entity, options, output, NULL, NULL) < 0)
 						throw (exception_new ("could not serialize header fixture"));
 					bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 					if (bytes->len != strlen (expected) || memcmp (bytes->data, expected, bytes->len))

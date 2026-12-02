@@ -16,12 +16,18 @@
     lseek(), etc) with some additional niceties such as a printf-like 
     function.</para>
 
+    <para>Fallible stream APIs return a failure sentinel and accept a GError
+    out parameter; callers do not inspect errno. Native error names below
+    describe backend conditions, not a second error-reporting API. I/O also
+    accepts an optional GCancellable. A positive short count reports progress
+    without an error, and cancellation never rolls back transferred bytes.</para>
+
     <para>Explicit close and object lifetime are distinct.
     g_mime_stream_close() does not release the caller's object reference;
     g_object_unref() only finalizes a stream when its last reference is
     released. A retained reference does not prevent another caller from
     explicitly closing shared resources. Flush and close writers explicitly
-    and check return values and errno: finalization cannot report I/O
+    and check return values and GError: finalization cannot report I/O
     failures, and a failed close may already have released its backend.</para>
 
     <para>GMimeStreamBuffer discards unflushed output on close or
@@ -38,7 +44,7 @@
     reference. Pass an additional reference to retain the file independently.
     The owner flag controls releasing the GFile, not the input/output streams
     opened by the wrapper, which are always closed and released. Close
-    attempts both internal streams, reports the first error through errno,
+    attempts both internal streams, reports the first GError,
     and leaves the wrapper closed even on failure. Substreams borrow their
     parent's GFile and retain the parent object; finish using them before
     explicitly closing an owning parent.</para>

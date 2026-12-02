@@ -22,7 +22,6 @@
 #include <config.h>
 #endif
 
-#include <errno.h>
 #include <string.h>
 
 #include "gmime-anonymizer.h"
@@ -531,9 +530,9 @@ anonymize_parameters (const guint8 *raw, guint8 *output, gsize length)
 }
 
 static GBytes *
-anonymize_header (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options, GMimeHeader *header)
+anonymize_header (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options, GMimeHeader *header, GError **error)
 {
-	GBytes *value = _g_mime_header_get_formatted_value (header, options);
+	GBytes *value = _g_mime_header_get_formatted_value (header, options, error);
 	const guint8 *raw;
 	guint8 *output;
 	gsize length;
@@ -609,21 +608,19 @@ anonymize_header (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options, GMim
 }
 
 static gboolean
-write_bytes (GMimeStream *stream, const char *bytes, gsize length)
+write_bytes (GMimeStream *stream, const char *bytes, gsize length, GError **error)
 {
-	errno = 0;
-	return _g_mime_stream_write_all (stream, bytes, length) != -1;
+	return _g_mime_stream_write_all (stream, bytes, length, NULL, error) != -1;
 }
 
 static gboolean
-anonymize_invalid_field (GMimeFormatOptions *options, GMimeStream *stream, GBytes *raw)
+anonymize_invalid_field (GMimeFormatOptions *options, GMimeStream *stream, GBytes *raw, GError **error)
 {
 	GMimeStreamFilter *filtered = g_mime_stream_filter_new (stream);
 	GMimeFilter *filter;
 	const char *bytes;
 	gboolean success;
 	gsize length;
-	int errsv;
 
 	filter = g_mime_filter_anonymize_new ();
 	g_mime_stream_filter_add (filtered, filter);
@@ -634,21 +631,15 @@ anonymize_invalid_field (GMimeFormatOptions *options, GMimeStream *stream, GByte
 	g_object_unref (filter);
 
 	bytes = g_bytes_get_data (raw, &length);
-	success = write_bytes ((GMimeStream *) filtered, bytes, length);
+	success = write_bytes ((GMimeStream *) filtered, bytes, length, error);
 
-	if (success) {
-		errno = 0;
-		success = g_mime_stream_flush ((GMimeStream *) filtered) == 0;
-	}
+	if (success)
+		success = g_mime_stream_flush ((GMimeStream *) filtered, NULL, error) == 0;
 
-	if (success) {
-		errno = 0;
-		success = g_mime_stream_flush (stream) == 0;
-	}
+	if (success)
+		success = g_mime_stream_flush (stream, NULL, error) == 0;
 
-	errsv = errno;
 	g_object_unref (filtered);
-	errno = errsv;
 
 	return success;
 }
@@ -701,7 +692,6 @@ anonymize_headers (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options,
 	GBytes *value;
 	gsize length;
 	guint i;
-	int errsv;
 
 	filtered = g_mime_stream_filter_new (stream);
 	filter = g_mime_format_options_create_newline_filter (options, FALSE);
@@ -712,7 +702,7 @@ anonymize_headers (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options,
 		header = headers->pdata[i];
 
 		if (header->invalid) {
-			if (!anonymize_invalid_field (options, stream, header->raw_name))
+			if (!anonymize_invalid_field (options, stream, header->raw_name, error))
 				goto done;
 			continue;
 		}
@@ -720,42 +710,33 @@ anonymize_headers (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options,
 		if (!header->raw_value)
 			continue;
 
-		if (!(value = anonymize_header (anonymizer, options, header)))
+		if (!(value = anonymize_header (anonymizer, options, header, error)))
 			goto done;
 
 		bytes = g_bytes_get_data (header->raw_name, &length);
-		written = write_bytes ((GMimeStream *) filtered, bytes, length) && write_bytes ((GMimeStream *) filtered, ":", 1);
+		written = write_bytes ((GMimeStream *) filtered, bytes, length, error) &&
+			write_bytes ((GMimeStream *) filtered, ":", 1, error);
 
 		if (written) {
 			bytes = g_bytes_get_data (value, &length);
-			written = write_bytes ((GMimeStream *) filtered, bytes, length);
+			written = write_bytes ((GMimeStream *) filtered, bytes, length, error);
 		}
 
-		errsv = errno;
 		g_bytes_unref (value);
-		errno = errsv;
 
 		if (!written)
 			goto done;
 	}
 
-	errno = 0;
-	success = g_mime_stream_flush ((GMimeStream *) filtered) == 0;
+	success = g_mime_stream_flush ((GMimeStream *) filtered, NULL, error) == 0;
 
 	if (success) {
 		/* Unlike MimeKit's FilteredStream, native filter completion does not flush its source. */
-		errno = 0;
-		success = g_mime_stream_flush (stream) == 0;
+		success = g_mime_stream_flush (stream, NULL, error) == 0;
 	}
 
 done:
-	errsv = errno;
-	if (!success)
-		g_set_error (error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-			     "Failed to anonymize headers: %s", errsv ? g_strerror (errsv) : "unknown I/O error");
-
 	g_object_unref (filtered);
-	errno = errsv;
 
 	return success;
 }
@@ -769,29 +750,28 @@ typedef struct {
 } AnonymizerFrame;
 
 static gboolean
-write_newline (GMimeFormatOptions *options, GMimeStream *stream)
+write_newline (GMimeFormatOptions *options, GMimeStream *stream, GError **error)
 {
 	const char *newline = g_mime_format_options_get_newline (options);
 
-	return write_bytes (stream, newline, strlen (newline));
+	return write_bytes (stream, newline, strlen (newline), error);
 }
 
 static gboolean
-write_raw (GMimeStream *stream, GBytes *bytes)
+write_raw (GMimeStream *stream, GBytes *bytes, GError **error)
 {
 	gsize length;
 	const char *data = g_bytes_get_data (bytes, &length);
 
-	return write_bytes (stream, data, length);
+	return write_bytes (stream, data, length, error);
 }
 
 static gboolean
-anonymize_bytes (GMimeFormatOptions *options, GMimeStream *stream, GBytes *bytes, gboolean ensure)
+anonymize_bytes (GMimeFormatOptions *options, GMimeStream *stream, GBytes *bytes, gboolean ensure, GError **error)
 {
 	GMimeStreamFilter *filtered;
 	GMimeFilter *filter;
 	gboolean success;
-	int errsv;
 
 	if (!bytes || !g_bytes_get_size (bytes))
 		return TRUE;
@@ -805,21 +785,15 @@ anonymize_bytes (GMimeFormatOptions *options, GMimeStream *stream, GBytes *bytes
 	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
-	success = write_raw ((GMimeStream *) filtered, bytes);
+	success = write_raw ((GMimeStream *) filtered, bytes, error);
 
-	if (success) {
-		errno = 0;
-		success = g_mime_stream_flush ((GMimeStream *) filtered) == 0;
-	}
+	if (success)
+		success = g_mime_stream_flush ((GMimeStream *) filtered, NULL, error) == 0;
 
-	if (success) {
-		errno = 0;
-		success = g_mime_stream_flush (stream) == 0;
-	}
+	if (success)
+		success = g_mime_stream_flush (stream, NULL, error) == 0;
 
-	errsv = errno;
 	g_object_unref (filtered);
-	errno = errsv;
 
 	return success;
 }
@@ -859,12 +833,12 @@ anonymize_message_headers (GMimeAnonymizer *anonymizer, GMimeFormatOptions *opti
 		*ensure = object_priv->ensure_newline || g_mime_format_options_get_ensure_newline (options);
 
 		return (!object_priv->ensure_newline && !part_priv->headers->has_body_separator) ||
-			write_newline (options, stream);
+			write_newline (options, stream, error);
 	}
 
 	*ensure = FALSE;
 
-	return write_newline (options, stream);
+	return write_newline (options, stream, error);
 }
 
 static gboolean
@@ -899,7 +873,7 @@ multipart_raw_text (GMimeMultipart *multipart, GMimeFormatOptions *options, gboo
 }
 
 static gboolean
-write_multipart_end (AnonymizerFrame *frame, GMimeStream *stream)
+write_multipart_end (AnonymizerFrame *frame, GMimeStream *stream, GError **error)
 {
 	GMimeMultipart *multipart = frame->multipart;
 	GMimeMultipartPrivate *priv = _g_mime_multipart_get_private (multipart);
@@ -915,41 +889,41 @@ write_multipart_end (AnonymizerFrame *frame, GMimeStream *stream)
 			const char *data = g_bytes_get_data (priv->raw_trailing_boundary, &length);
 
 			if (priv->children->len && !_g_mime_entity_ends_with_delimiter_newline (
-			    priv->children->pdata[priv->children->len - 1], TRUE) && !write_newline (options, stream))
+			    priv->children->pdata[priv->children->len - 1], TRUE) && !write_newline (options, stream, error))
 				return FALSE;
 
-			if (!write_raw (stream, priv->raw_trailing_boundary))
+			if (!write_raw (stream, priv->raw_trailing_boundary, error))
 				return FALSE;
 
 			if (frame->ensure_newline && (!length || data[length - 1] != '\n'))
-				return write_newline (options, stream);
+				return write_newline (options, stream, error);
 		}
 
 		return TRUE;
 	}
 
 	if (priv->children->len && !_g_mime_entity_ends_with_delimiter_newline (
-	    priv->children->pdata[priv->children->len - 1], TRUE) && !write_newline (options, stream))
+	    priv->children->pdata[priv->children->len - 1], TRUE) && !write_newline (options, stream, error))
 		return FALSE;
 
 	epilogue = multipart_raw_text (multipart, options, TRUE);
 
 	if (priv->raw_end_boundary) {
-		success = write_raw (stream, priv->raw_end_boundary);
+		success = write_raw (stream, priv->raw_end_boundary, error);
 	} else {
 		const char *value = g_mime_entity_get_content_type_parameter ((GMimeEntity *) multipart, "boundary");
 
 		boundary = g_strdup_printf ("--%s--%s", value ? value : "",
 					   epilogue ? "" : g_mime_format_options_get_newline (options));
-		success = write_bytes (stream, boundary, strlen (boundary));
+		success = write_bytes (stream, boundary, strlen (boundary), error);
 		g_free (boundary);
 	}
 
 	if (success) {
 		if (epilogue && g_bytes_get_size (epilogue))
-			success = anonymize_bytes (options, stream, epilogue, frame->ensure_newline);
+			success = anonymize_bytes (options, stream, epilogue, frame->ensure_newline, error);
 		else if (frame->ensure_newline && (priv->raw_end_boundary || epilogue))
-			success = write_newline (options, stream);
+			success = write_newline (options, stream, error);
 	}
 
 	g_clear_pointer (&epilogue, g_bytes_unref);
@@ -968,28 +942,24 @@ anonymizer_frame_clear (gpointer data)
 }
 
 static gboolean
-anonymize_part (GMimePart *part, GMimeFormatOptions *options, GMimeStream *stream, gboolean ensure)
+anonymize_part (GMimePart *part, GMimeFormatOptions *options, GMimeStream *stream, gboolean ensure, GError **error)
 {
 	GMimeStreamFilter *filtered = g_mime_stream_filter_new (stream);
 	GMimeFilter *filter = g_mime_filter_anonymize_new ();
 	gboolean success;
-	int errsv;
 
 	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
-	errno = 0;
-	success = _g_mime_part_write_content (part, options, (GMimeStream *) filtered, ensure) >= 0;
+	success = _g_mime_part_write_content (part, options, (GMimeStream *) filtered, ensure, NULL, error) >= 0;
 
 	if (success)
-		success = g_mime_stream_flush ((GMimeStream *) filtered) == 0;
+		success = g_mime_stream_flush ((GMimeStream *) filtered, NULL, error) == 0;
 
 	if (success)
-		success = g_mime_stream_flush (stream) == 0;
+		success = g_mime_stream_flush (stream, NULL, error) == 0;
 
-	errsv = errno;
 	g_object_unref (filtered);
-	errno = errsv;
 
 	return success;
 }
@@ -1012,7 +982,7 @@ anonymize_status (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options,
 		if (g_error_matches (local_error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR) ||
 		    g_error_matches (local_error, GMIME_ERROR, GMIME_ERROR_HEADER_TOO_LONG)) {
 			g_error_free (local_error);
-			return anonymize_part ((GMimePart *) entity, options, stream, ensure);
+			return anonymize_part ((GMimePart *) entity, options, stream, ensure, error);
 		}
 
 		g_propagate_error (error, local_error);
@@ -1026,7 +996,7 @@ anonymize_status (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options,
 		GMimeHeaderList *group = groups->array->pdata[i];
 
 		if (!anonymize_headers (anonymizer, options, group->array, stream, error) ||
-		    (i + 1 < groups->array->len && !write_newline (options, stream)))
+		    (i + 1 < groups->array->len && !write_newline (options, stream, error)))
 			return FALSE;
 	}
 
@@ -1048,7 +1018,6 @@ anonymize_entity (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options, GMim
 	GArray *frames = g_array_new (FALSE, FALSE, sizeof (AnonymizerFrame));
 	GMimeEntity *entity = g_object_ref (root);
 	GMimeFormatOptions *temporary = NULL;
-	int errsv;
 
 	g_array_set_clear_func (frames, anonymizer_frame_clear);
 	if (message) {
@@ -1077,7 +1046,7 @@ anonymize_entity (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options, GMim
 				GMimeEntityPrivate *entity_priv = _g_mime_entity_get_private (entity);
 
 				if (!anonymize_headers (anonymizer, options, entity_priv->headers->array, stream, error) ||
-				    (entity_priv->headers->has_body_separator && !write_newline (options, stream)))
+				    (entity_priv->headers->has_body_separator && !write_newline (options, stream, error)))
 					goto done;
 			}
 
@@ -1113,7 +1082,7 @@ anonymize_entity (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options, GMim
 				AnonymizerFrame frame;
 				const char *boundary;
 
-				success = anonymize_bytes (options, stream, preamble, priv->children->len > 0 || ensure);
+				success = anonymize_bytes (options, stream, preamble, priv->children->len > 0 || ensure, error);
 				g_clear_pointer (&preamble, g_bytes_unref);
 
 				if (!success)
@@ -1133,7 +1102,7 @@ anonymize_entity (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options, GMim
 				if (!anonymize_status (anonymizer, options, entity, stream, ensure, error))
 					goto done;
 			} else if (GMIME_IS_PART (entity)) {
-				if (!anonymize_part ((GMimePart *) entity, options, stream, ensure))
+				if (!anonymize_part ((GMimePart *) entity, options, stream, ensure, error))
 					goto done;
 			}
 
@@ -1162,11 +1131,11 @@ anonymize_entity (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options, GMim
 			options = frame->options;
 
 			if (index > 0 && !_g_mime_entity_ends_with_delimiter_newline (multipart_priv->children->pdata[index - 1], TRUE) &&
-			    !write_newline (options, stream))
+			    !write_newline (options, stream, error))
 				goto done;
 
-			if (!(boundary ? write_raw (stream, boundary) :
-			      write_bytes (stream, frame->boundary, strlen (frame->boundary))))
+			if (!(boundary ? write_raw (stream, boundary, error) :
+			      write_bytes (stream, frame->boundary, strlen (frame->boundary), error)))
 				goto done;
 
 			entity = g_object_ref (multipart_priv->children->pdata[index]);
@@ -1176,7 +1145,7 @@ anonymize_entity (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options, GMim
 				multipart_is_truncated (multipart) && !multipart_priv->raw_trailing_boundary);
 			content_only = FALSE;
 		} else {
-			if (!write_multipart_end (frame, stream))
+			if (!write_multipart_end (frame, stream, error))
 				goto done;
 
 			g_array_set_size (frames, frames->len - 1);
@@ -1184,16 +1153,9 @@ anonymize_entity (GMimeAnonymizer *anonymizer, GMimeFormatOptions *options, GMim
 	}
 
 done:
-	errsv = errno;
-
-	if (!success && (!error || !*error))
-		g_set_error (error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-			     "Failed to anonymize MIME content: %s", errsv ? g_strerror (errsv) : "unknown I/O error");
-
 	g_clear_object (&entity);
 	g_clear_pointer (&temporary, g_mime_format_options_unref);
 	g_array_unref (frames);
-	errno = errsv;
 
 	return success;
 }

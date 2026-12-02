@@ -152,7 +152,7 @@ test_parser (GMimeStream *stream)
 	g_mime_parser_init_with_stream (parser, stream);
 	
 	ZenTimerStart (NULL);
-	message = g_mime_parser_construct_message (parser, NULL, NULL);
+	message = g_mime_parser_construct_message (parser, NULL, NULL, NULL);
 	ZenTimerStop (NULL);
 	ZenTimerReport (NULL, "gmime::parser_construct_message");
 	
@@ -185,8 +185,8 @@ test_parser (GMimeStream *stream)
 		g_mime_stream_file_set_owner ((GMimeStreamFile *) output, FALSE);
 		priv = _g_mime_entity_get_private (GMIME_ENTITY (message));
 
-		g_mime_header_list_write_to_stream (priv->headers, format, output);
-		g_mime_stream_flush (output);
+		g_mime_header_list_write_to_stream (priv->headers, format, output, NULL, NULL);
+		g_mime_stream_flush (output, NULL, NULL);
 		g_object_unref (output);
 		fprintf (stdout, "\n");
 	}
@@ -195,8 +195,8 @@ test_parser (GMimeStream *stream)
 #ifdef TEST_WRITE_TO_STREAM
 	stream = g_mime_stream_pipe_new (2);
 	g_mime_stream_pipe_set_owner ((GMimeStreamPipe *) stream, FALSE);
-	g_mime_entity_write_to_stream ((GMimeEntity *) message, format, stream);
-	g_mime_stream_flush (stream);
+	g_mime_entity_write_to_stream ((GMimeEntity *) message, format, stream, NULL, NULL);
+	g_mime_stream_flush (stream, NULL, NULL);
 	g_object_unref (stream);
 #endif
 	
@@ -233,7 +233,7 @@ int main (int argc, char **argv)
 		return 0;
 	
 #ifdef STREAM_MMAP
-	stream = g_mime_stream_mmap_new (fd, PROT_READ, MAP_PRIVATE);
+	stream = g_mime_stream_mmap_new (fd, PROT_READ, MAP_PRIVATE, NULL);
 	g_assert (stream != NULL);
 #else
 	stream = g_mime_stream_fs_new (fd);
@@ -241,8 +241,8 @@ int main (int argc, char **argv)
 	
 #ifdef STREAM_MEM
 	istream = g_mime_stream_mem_new ();
-	g_mime_stream_write_to_stream (stream, istream);
-	g_mime_stream_reset (istream);
+	g_mime_stream_write_to_stream (stream, istream, NULL, NULL);
+	g_mime_stream_reset (istream, NULL, NULL);
 	g_object_unref (stream);
 	stream = istream;
 #endif

@@ -16,6 +16,9 @@
     read decoded bytes without making a full copy, or
     <function>g_mime_content_decode_to_stream()</function> to write the
     decoded bytes to another stream. To copy the original bytes without
-    decoding them, use <function>g_mime_content_write_to_stream()</function>.</para>
+    decoding them, use <function>g_mime_content_write_to_stream()</function>.
+    Both writers accept an optional <type>GCancellable</type> and report
+    cancellation or I/O errors through the optional <type>GError</type>.
+    A cancelled or failed write can leave partial output.</para>
   </refsect1>
 </refentry>

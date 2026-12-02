@@ -26,6 +26,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "gmime-common.h"
 #include "gmime-error.h"
 #include "gmime-tnef-private.h"
 
@@ -122,7 +123,8 @@ struct _GMimeTnefReader {
 	guint depth;
 	gboolean invalid_signature, started, seen_attachment, has_oem_codepage;
 	gboolean eof, truncated, skip_iid, value_skipped;
-	int io_errno, codepage, scalar_length;
+	GError *io_error;
+	int codepage, scalar_length;
 	GMimeTnefAttachMethod attach_method;
 	char *charset;
 	ReaderState state;
@@ -222,34 +224,46 @@ log_issue (GMimeTnefReader *reader, GMimeTnefComplianceViolation violation, gint
 static void
 set_truncated (GMimeTnefReader *reader, GMimeTnefPropertyTag tag)
 {
-	if (!reader->truncated && !reader->io_errno) {
+	if (!reader->truncated && !reader->io_error) {
 		reader->truncated = TRUE;
 		log_issue (reader, GMIME_TNEF_COMPLIANCE_VIOLATION_TRUNCATED_STREAM, reader->offset, tag);
 	}
 }
 
 static gboolean
-reader_valid (GMimeTnefReader *reader, GError **error)
+check_reader (GMimeTnefReader *reader, gboolean stream, GError **error)
 {
 	if (reader->parent) {
-		if (!reader_valid (reader->parent, error))
+		if (!check_reader (reader->parent, stream, error))
 			return FALSE;
 
-		if (reader->parent_generation != reader->parent->value_generation)
+		if (reader->parent_generation != reader->parent->value_generation) {
+			if (stream) {
+				_g_mime_io_error (error, EINVAL);
+				return FALSE;
+			}
 			return _g_mime_tnef_invalid_operation (error,
 							       "The parent reader has advanced beyond this embedded message.");
+		}
 	}
 
-	if (reader->io_errno) {
-		errno = reader->io_errno;
-		return _g_mime_tnef_io_error (error);
+	if (reader->io_error) {
+		if (error)
+			*error = g_error_copy (reader->io_error);
+		return FALSE;
 	}
 
 	return TRUE;
 }
 
 static gboolean
-fill (GMimeTnefReader *reader, gsize count, GError **error)
+reader_valid (GMimeTnefReader *reader, GError **error)
+{
+	return check_reader (reader, FALSE, error);
+}
+
+static gboolean
+fill_cancellable (GMimeTnefReader *reader, gsize count, GCancellable *cancellable, GError **error)
 {
 	g_assert (count <= sizeof reader->input);
 
@@ -267,12 +281,12 @@ fill (GMimeTnefReader *reader, gsize count, GError **error)
 
 	while (reader->input_end < count && !reader->eof) {
 		ssize_t nread = g_mime_stream_read (reader->stream, (char *) reader->input + reader->input_end,
-						    sizeof reader->input - reader->input_end);
+						    sizeof reader->input - reader->input_end, cancellable, &reader->io_error);
 
 		if (nread < 0) {
-			reader->io_errno = errno ? errno : EIO;
-			errno = reader->io_errno;
-			return _g_mime_tnef_io_error (error);
+			if (error)
+				*error = g_error_copy (reader->io_error);
+			return FALSE;
 		}
 
 		if (!nread)
@@ -282,6 +296,12 @@ fill (GMimeTnefReader *reader, gsize count, GError **error)
 	}
 
 	return reader->input_end >= count;
+}
+
+static gboolean
+fill (GMimeTnefReader *reader, gsize count, GError **error)
+{
+	return fill_cancellable (reader, count, NULL, error);
 }
 
 static void
@@ -353,7 +373,7 @@ read_value_bytes (GMimeTnefReader *reader, guint length, GMimeTnefPropertyTag ta
 
 		log_issue (reader, GMIME_TNEF_COMPLIANCE_VIOLATION_DATA_SIZE_LIMIT_EXCEEDED, reader->offset, tag);
 
-		if (!skip_bytes (reader, length, tag, error) && reader->io_errno)
+		if (!skip_bytes (reader, length, tag, error) && reader->io_error)
 			return NULL;
 
 		return g_bytes_new (NULL, 0);
@@ -373,7 +393,7 @@ read_value_bytes (GMimeTnefReader *reader, guint length, GMimeTnefPropertyTag ta
 			root->total_data_bytes -= remaining;
 			g_mutex_unlock (&root->lock);
 
-			if (reader->io_errno) {
+			if (reader->io_error) {
 				g_byte_array_unref (bytes);
 				return NULL;
 			}
@@ -457,6 +477,7 @@ g_mime_tnef_reader_finalize (GObject *object)
 	g_clear_object (&reader->properties);
 	g_clear_object (&reader->stream);
 	g_clear_object (&reader->parent);
+	g_clear_error (&reader->io_error);
 	g_clear_pointer (&reader->date, g_date_time_unref);
 
 	g_mime_tnef_options_unref (reader->options);
@@ -698,7 +719,7 @@ read_attribute_header (GMimeTnefReader *reader, GError **error)
 		}
 	}
 
-	return !reader->io_errno;
+	return !reader->io_error;
 }
 
 /**
@@ -806,7 +827,7 @@ ensure_scalar (GMimeTnefReader *reader, gboolean date, GError **error)
 	count = MIN (reader->length, width);
 	filled = fill (reader, count, error);
 
-	if (reader->io_errno)
+	if (reader->io_error)
 		return FALSE;
 
 	if (!filled) {
@@ -984,42 +1005,39 @@ g_mime_tnef_reader_read_value_as_string (GMimeTnefReader *reader, GError **error
 	if (!(bytes = g_mime_tnef_reader_read_value_as_bytes (reader, error)))
 		return NULL;
 
-	text = _g_mime_tnef_decode_string (reader->charset, bytes, FALSE);
+	text = _g_mime_tnef_decode_string (reader->charset, bytes, FALSE, error);
 	g_bytes_unref (bytes);
 
 	return text;
 }
 
 static gboolean
-read_stream_valid (TnefReadStream *stream)
+read_stream_valid (TnefReadStream *stream, GError **error)
 {
-	if (stream->closed || stream->reader->value_generation != stream->generation ||
-	    !reader_valid (stream->reader, NULL)) {
-		errno = stream->closed ? EBADF : EINVAL;
+	if (stream->closed || stream->reader->value_generation != stream->generation) {
+		_g_mime_io_error (error, stream->closed ? EBADF : EINVAL);
 		return FALSE;
 	}
 
-	return TRUE;
+	return check_reader (stream->reader, TRUE, error);
 }
 
 static ssize_t
-read_stream_read (GMimeStream *base, char *buffer, size_t length)
+read_stream_read (GMimeStream *base, char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	TnefReadStream *stream = (TnefReadStream *) base;
 	GMimeTnefReader *reader = stream->reader;
 	gsize count;
 
-	if (!read_stream_valid (stream))
+	if (!read_stream_valid (stream, error))
 		return -1;
 
 	if (!length || reader->offset >= stream->end_offset)
 		return 0;
 
-	if (!fill (reader, 1, NULL)) {
-		if (reader->io_errno) {
-			errno = reader->io_errno;
+	if (!fill_cancellable (reader, 1, cancellable, error)) {
+		if (reader->io_error)
 			return -1;
-		}
 
 		set_truncated (reader, stream->tag);
 		return 0;
@@ -1034,25 +1052,34 @@ read_stream_read (GMimeStream *base, char *buffer, size_t length)
 }
 
 static int
-read_stream_close (GMimeStream *base)
+read_stream_close (GMimeStream *base, GCancellable *cancellable, GError **error)
 {
 	((TnefReadStream *) base)->closed = TRUE;
 	return 0;
 }
 
 static int
-read_stream_flush (GMimeStream *base)
+read_stream_flush (GMimeStream *base, GCancellable *cancellable, GError **error)
 {
-	return read_stream_valid ((TnefReadStream *) base) ? 0 : -1;
+	return read_stream_valid ((TnefReadStream *) base, error) ? 0 : -1;
 }
 
 static gboolean
 read_stream_eos (GMimeStream *base)
 {
 	TnefReadStream *stream = (TnefReadStream *) base;
+	GMimeTnefReader *reader;
 
-	if (!read_stream_valid (stream))
+	if (stream->closed || stream->reader->value_generation != stream->generation)
 		return TRUE;
+
+	for (reader = stream->reader; reader; reader = reader->parent) {
+		if (reader->parent && reader->parent_generation != reader->parent->value_generation)
+			return TRUE;
+		/* A consumer that tests EOS before reading must still see the fault. */
+		if (reader->io_error)
+			return FALSE;
+	}
 
 	return stream->reader->offset >= stream->end_offset ||
 	       (stream->reader->eof && stream->reader->input_index == stream->reader->input_end);
@@ -1067,9 +1094,9 @@ read_stream_finalize (GObject *object)
 }
 
 static ssize_t
-read_stream_write (GMimeStream *stream, const char *buffer, size_t length)
+read_stream_write (GMimeStream *stream, const char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
-	errno = EBADF;
+	_g_mime_io_error (error, EBADF);
 	return -1;
 }
 
@@ -1350,7 +1377,7 @@ position_next_value (GMimeTnefPropertyReader *properties, GError **error)
 	if (type == GMIME_TNEF_PROPERTY_TYPE_OBJECT && length >= 16 && fill (reader, 16, error))
 		memcpy (properties->object_iid, reader->input + reader->input_index, 16);
 
-	return !reader->io_errno;
+	return !reader->io_error;
 }
 
 static gboolean
@@ -1386,7 +1413,7 @@ skip_property (GMimeTnefPropertyReader *properties, GError **error)
 
 	properties->has_property = FALSE;
 
-	return !properties->stopped && !properties->reader->io_errno;
+	return !properties->stopped && !properties->reader->io_error;
 }
 
 static gboolean
@@ -1445,11 +1472,16 @@ read_name (GMimeTnefPropertyReader *properties, GError **error)
 		return FALSE;
 	}
 
-	name = _g_mime_tnef_decode_string (reader->charset, data, TRUE);
+	name = _g_mime_tnef_decode_string (reader->charset, data, TRUE, error);
+	g_bytes_unref (data);
+	if (!name) {
+		g_free (guid);
+		stop_properties (properties);
+		return FALSE;
+	}
 	properties->name = g_mime_tnef_name_id_new_with_name (guid, name);
 	g_free (name);
 	g_free (guid);
-	g_bytes_unref (data);
 
 	padding = (4 - (number & 3)) & 3;
 
@@ -1593,7 +1625,7 @@ g_mime_tnef_property_reader_read_next_row (GMimeTnefPropertyReader *properties, 
 		/* Skip any unread properties of the current row. */
 	}
 
-	if (properties->stopped || properties->reader->io_errno)
+	if (properties->stopped || properties->reader->io_error)
 		return FALSE;
 
 	if (properties->row_count < 0)
@@ -1732,7 +1764,7 @@ g_mime_tnef_property_reader_read_value_as_string (GMimeTnefPropertyReader *prope
 		return NULL;
 
 	text = _g_mime_tnef_decode_string_full (properties->reader->charset, bytes,
-						type == GMIME_TNEF_PROPERTY_TYPE_UNICODE, &properties->string_length);
+						type == GMIME_TNEF_PROPERTY_TYPE_UNICODE, &properties->string_length, error);
 	g_bytes_unref (bytes);
 
 	return text;

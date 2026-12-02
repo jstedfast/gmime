@@ -42,7 +42,7 @@ typedef GMimeStreamClass ChunkStreamClass;
 G_DEFINE_TYPE (ChunkStream, chunk_stream, GMIME_TYPE_STREAM)
 
 static ssize_t
-chunk_read (GMimeStream *stream, char *buffer, size_t count)
+chunk_read (GMimeStream *stream, char *buffer, size_t count, GCancellable *cancellable, GError **error)
 {
 	ChunkStream *chunked = (ChunkStream *) stream;
 
@@ -69,7 +69,7 @@ chunk_eos (GMimeStream *stream)
 }
 
 static int
-chunk_close (GMimeStream *stream)
+chunk_close (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	((ChunkStream *) stream)->closes++;
 	return 0;
@@ -651,7 +651,7 @@ test_errors (void)
 	GMimeHtmlToken *token;
 
 	g_assert_false (g_mime_html_tokenizer_read_next_token (tokenizer, &token, &error));
-	g_assert_error (error, GMIME_ERROR, EIO);
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_FAILED);
 	g_clear_error (&error);
 	g_object_unref (tokenizer);
 	g_object_unref (stream);

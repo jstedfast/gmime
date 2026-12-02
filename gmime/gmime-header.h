@@ -375,7 +375,7 @@ gboolean g_mime_header_set_raw_value (GMimeHeader *header, GBytes *raw_value, GE
 
 gint64 g_mime_header_get_offset (GMimeHeader *header);
 
-ssize_t g_mime_header_write_to_stream (GMimeHeader *header, GMimeFormatOptions *options, GMimeStream *stream);
+ssize_t g_mime_header_write_to_stream (GMimeHeader *header, GMimeFormatOptions *options, GMimeStream *stream, GCancellable *cancellable, GError **error);
 char *g_mime_header_to_string (GMimeHeader *header);
 
 
@@ -389,8 +389,10 @@ G_DECLARE_FINAL_TYPE (GMimeHeaderList, g_mime_header_list, GMIME, HEADER_LIST, G
 
 GMimeHeaderList *g_mime_header_list_new (GMimeParserOptions *options);
 GMimeHeaderList *g_mime_header_list_new_with_capacity (GMimeParserOptions *options, int capacity);
-GMimeHeaderList *g_mime_header_list_load (GMimeParserOptions *options, GMimeStream *stream, GError **error);
-GMimeHeaderList *g_mime_header_list_load_file (GMimeParserOptions *options, const char *filename, GError **error);
+GMimeHeaderList *g_mime_header_list_load (GMimeParserOptions *options, GMimeStream *stream,
+					  GCancellable *cancellable, GError **error);
+GMimeHeaderList *g_mime_header_list_load_file (GMimeParserOptions *options, const char *filename,
+					       GCancellable *cancellable, GError **error);
 
 void g_mime_header_list_clear (GMimeHeaderList *headers);
 int g_mime_header_list_get_count (GMimeHeaderList *headers);
@@ -439,7 +441,7 @@ void g_mime_header_list_remove_all (GMimeHeaderList *headers, const char *name);
 void g_mime_header_list_remove_all_id (GMimeHeaderList *headers, GMimeHeaderId id);
 void g_mime_header_list_remove_at (GMimeHeaderList *headers, int index);
 
-ssize_t g_mime_header_list_write_to_stream (GMimeHeaderList *headers, GMimeFormatOptions *options, GMimeStream *stream);
+ssize_t g_mime_header_list_write_to_stream (GMimeHeaderList *headers, GMimeFormatOptions *options, GMimeStream *stream, GCancellable *cancellable, GError **error);
 char *g_mime_header_list_to_string (GMimeHeaderList *headers, GMimeFormatOptions *options);
 
 G_END_DECLS

@@ -82,7 +82,7 @@ static void object_headers_cleared (GMimeEntity *object);
 
 static void object_set_content_type (GMimeEntity *object, GMimeContentType *content_type);
 static char *object_get_headers (GMimeEntity *object, GMimeFormatOptions *options);
-static ssize_t object_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options, gboolean content_only, GMimeStream *stream);
+static ssize_t object_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options, gboolean content_only, GMimeStream *stream, GCancellable *cancellable, GError **error);
 static void object_accept (GMimeEntity *object, GMimeVisitor *visitor);
 
 static void header_list_changed (gpointer sender, gpointer event_args, gpointer user_data);
@@ -636,6 +636,7 @@ _g_mime_entity_new_for_parser (const char *type, const char *subtype)
  * g_mime_entity_load:
  * @options: (nullable): parser options, or %NULL for defaults
  * @stream: the input stream at the start of the entity
+ * @cancellable: (nullable): a #GCancellable, or %NULL
  * @error: return location for a #GError, or %NULL
  *
  * Loads a MIME entity, copying its content into memory. The input need
@@ -649,9 +650,9 @@ _g_mime_entity_new_for_parser (const char *type, const char *subtype)
  * Returns: (nullable) (transfer full): the entity, or %NULL on failure.
  **/
 GMimeEntity *
-g_mime_entity_load (GMimeParserOptions *options, GMimeStream *stream, GError **error)
+g_mime_entity_load (GMimeParserOptions *options, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
-	return g_mime_entity_load_with_storage (options, stream, GMIME_CONTENT_STORAGE_MEMORY, error);
+	return g_mime_entity_load_with_storage (options, stream, GMIME_CONTENT_STORAGE_MEMORY, cancellable, error);
 }
 
 
@@ -660,6 +661,7 @@ g_mime_entity_load (GMimeParserOptions *options, GMimeStream *stream, GError **e
  * @options: (nullable): parser options, or %NULL for defaults
  * @stream: input positioned at the start of the entity
  * @storage: storage for parsed MIME part content
+ * @cancellable: (nullable): a #GCancellable, or %NULL
  * @error: return location for a #GError, or %NULL
  *
  * Loads an entity using the requested content storage. Memory storage
@@ -667,7 +669,7 @@ g_mime_entity_load (GMimeParserOptions *options, GMimeStream *stream, GError **e
  * through substreams instead of copying it, and requires working tell,
  * seek and substream operations. Seekability is checked with a zero-offset
  * seek from the current position before reading. Unsupported operations
- * and I/O failures report %GMIME_ERROR rather than falling back to memory.
+ * and I/O failures propagate the stream error rather than falling back to memory.
  *
  * The caller owns @stream in both modes. With source storage, keep it open
  * and unchanged while parsed content is in use. Content views retain it;
@@ -678,9 +680,9 @@ g_mime_entity_load (GMimeParserOptions *options, GMimeStream *stream, GError **e
  **/
 GMimeEntity *
 g_mime_entity_load_with_storage (GMimeParserOptions *options, GMimeStream *stream,
-				GMimeContentStorage storage, GError **error)
+				GMimeContentStorage storage, GCancellable *cancellable, GError **error)
 {
-	return _g_mime_parser_load (options, stream, storage, FALSE, error);
+	return _g_mime_parser_load (options, stream, storage, FALSE, cancellable, error);
 }
 
 
@@ -688,6 +690,7 @@ g_mime_entity_load_with_storage (GMimeParserOptions *options, GMimeStream *strea
  * g_mime_entity_load_from_file:
  * @options: (nullable): parser options, or %NULL for defaults
  * @filename: (type filename): the input file path
+ * @cancellable: (nullable): a #GCancellable, or %NULL
  * @error: return location for a #GError, or %NULL
  *
  * Loads a MIME entity from @filename using g_mime_entity_load(). The file
@@ -698,9 +701,10 @@ g_mime_entity_load_with_storage (GMimeParserOptions *options, GMimeStream *strea
  * Returns: (nullable) (transfer full): the entity, or %NULL on failure.
  **/
 GMimeEntity *
-g_mime_entity_load_from_file (GMimeParserOptions *options, const char *filename, GError **error)
+g_mime_entity_load_from_file (GMimeParserOptions *options, const char *filename,
+			      GCancellable *cancellable, GError **error)
 {
-	return _g_mime_parser_load_from_file (options, filename, FALSE, error);
+	return _g_mime_parser_load_from_file (options, filename, FALSE, cancellable, error);
 }
 
 
@@ -709,6 +713,7 @@ g_mime_entity_load_from_file (GMimeParserOptions *options, const char *filename,
  * @options: (nullable): parser options, or %NULL for defaults
  * @content_type: the Content-Type of @content
  * @content: the body stream, positioned at the start of the content to load
+ * @cancellable: (nullable): a #GCancellable, or %NULL
  * @error: return location for a #GError, or %NULL
  *
  * Loads an entity from a body stream whose Content-Type was supplied
@@ -726,7 +731,7 @@ g_mime_entity_load_from_file (GMimeParserOptions *options, const char *filename,
  **/
 GMimeEntity *
 g_mime_entity_load_with_content_type (GMimeParserOptions *options, GMimeContentType *content_type,
-				    GMimeStream *content, GError **error)
+				    GMimeStream *content, GCancellable *cancellable, GError **error)
 {
 	GMimeFormatOptions *format;
 	GMimeStreamCat *chained;
@@ -740,18 +745,20 @@ g_mime_entity_load_with_content_type (GMimeParserOptions *options, GMimeContentT
 	g_return_val_if_fail (GMIME_IS_STREAM (content), NULL);
 	g_return_val_if_fail (error == NULL || *error == NULL, NULL);
 
+	if (g_cancellable_set_error_if_cancelled (cancellable, error))
+		return NULL;
+
 	format = g_mime_format_options_clone (NULL);
 	g_mime_format_options_set_newline_format (format, GMIME_NEWLINE_FORMAT_DOS);
 	encoded = g_mime_content_type_encode (content_type, format);
 	header = g_strdup_printf ("Content-Type:%s\r\n", encoded);
-	stream = g_mime_stream_mem_new_with_buffer (header, strlen (header));
+	stream = g_mime_stream_mem_new_with_buffer (header, strlen (header), error);
 	errsv = errno;
 	g_mime_format_options_unref (format);
 	g_free (encoded);
 	g_free (header);
 
 	if (!stream) {
-		g_set_error_literal (error, GMIME_ERROR, errsv, "Encoded Content-Type header is too large.");
 		errno = errsv;
 		return NULL;
 	}
@@ -762,8 +769,8 @@ g_mime_entity_load_with_content_type (GMimeParserOptions *options, GMimeContentT
 	g_object_unref (stream);
 
 	parser = g_mime_parser_new_with_stream_and_storage ((GMimeStream *) chained, GMIME_FORMAT_MESSAGE,
-							 GMIME_CONTENT_STORAGE_MEMORY, error);
-	entity = parser ? g_mime_parser_construct_part (parser, options, error) : NULL;
+							 GMIME_CONTENT_STORAGE_MEMORY, cancellable, error);
+	entity = parser ? g_mime_parser_construct_part (parser, options, cancellable, error) : NULL;
 	errsv = errno;
 	g_clear_object (&parser);
 	g_object_unref (chained);
@@ -1545,9 +1552,24 @@ g_mime_entity_get_headers (GMimeEntity *object, GMimeFormatOptions *options)
 }
 
 
+/**
+ * GMimeEntityClass::write_to_stream:
+ * @object: the entity to serialize
+ * @options: (nullable): formatting options, or %NULL for defaults
+ * @content_only: whether to omit the headers
+ * @stream: the destination
+ * @cancellable: (nullable): cancellation token
+ * @error: return location for a #GError, or %NULL
+ *
+ * Implementations forward @cancellable to child writers and stream
+ * operations and propagate the underlying error on failure.
+ *
+ * Returns: the number of bytes written, or %-1 on failure.
+ **/
 static ssize_t
-object_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options, gboolean content_only, GMimeStream *stream)
+object_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options, gboolean content_only, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
+	g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_NOT_SUPPORTED, "Entity does not implement serialization");
 	return -1;
 }
 
@@ -1557,18 +1579,24 @@ object_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options, gboole
  * @object: a #GMimeEntity
  * @options: (nullable): a #GMimeFormatOptions or %NULL
  * @stream: stream
+ * @cancellable: (nullable): a #GCancellable, or %NULL
+ * @error: return location for a #GError, or %NULL
  *
  * Write the headers and content of the MIME object to @stream.
  *
- * Returns: the number of bytes written or %-1 on fail.
+ * Returns: the number of bytes written or %-1 on failure.
  **/
 ssize_t
-g_mime_entity_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options, GMimeStream *stream)
+g_mime_entity_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	g_return_val_if_fail (GMIME_IS_ENTITY (object), -1);
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), -1);
 	
-	return GMIME_ENTITY_GET_CLASS (object)->write_to_stream (object, options, FALSE, stream);
+	g_return_val_if_fail (error == NULL || *error == NULL, -1);
+	if (_g_mime_io_cancelled (cancellable, error))
+		return -1;
+
+	return GMIME_ENTITY_GET_CLASS (object)->write_to_stream (object, options, FALSE, stream, cancellable, error);
 }
 
 
@@ -1577,23 +1605,29 @@ g_mime_entity_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options,
  * @object: a #GMimeEntity
  * @options: (nullable): a #GMimeFormatOptions or %NULL
  * @stream: stream
+ * @cancellable: (nullable): a #GCancellable, or %NULL
+ * @error: return location for a #GError, or %NULL
  *
  * Write only the content of the MIME object to @stream.
  *
- * Returns: the number of bytes written or %-1 on fail.
+ * Returns: the number of bytes written or %-1 on failure.
  **/
 ssize_t
-g_mime_entity_write_content_to_stream (GMimeEntity *object, GMimeFormatOptions *options, GMimeStream *stream)
+g_mime_entity_write_content_to_stream (GMimeEntity *object, GMimeFormatOptions *options, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	g_return_val_if_fail (GMIME_IS_ENTITY (object), -1);
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), -1);
 	
-	return GMIME_ENTITY_GET_CLASS (object)->write_to_stream (object, options, TRUE, stream);
+	g_return_val_if_fail (error == NULL || *error == NULL, -1);
+	if (_g_mime_io_cancelled (cancellable, error))
+		return -1;
+
+	return GMIME_ENTITY_GET_CLASS (object)->write_to_stream (object, options, TRUE, stream, cancellable, error);
 }
 
 static gboolean
 entity_write_to_file (GMimeEntity *object, GMimeFormatOptions *options, const char *filename,
-		      gboolean content_only, GError **error)
+		      gboolean content_only, GCancellable *cancellable, GError **error)
 {
 	const char *operation = NULL;
 	GMimeStream *stream;
@@ -1604,32 +1638,31 @@ entity_write_to_file (GMimeEntity *object, GMimeFormatOptions *options, const ch
 	g_return_val_if_fail (filename != NULL, FALSE);
 	g_return_val_if_fail (error == NULL || *error == NULL, FALSE);
 
-	if (!(stream = g_mime_stream_file_open (filename, "wb", error)))
+	if (_g_mime_io_cancelled (cancellable, error) ||
+	    !(stream = g_mime_stream_file_open (filename, "wb", error)))
 		return FALSE;
 
 	errno = 0;
-	nwritten = content_only ? g_mime_entity_write_content_to_stream (object, options, stream) :
-		g_mime_entity_write_to_stream (object, options, stream);
+	nwritten = content_only ? g_mime_entity_write_content_to_stream (object, options, stream, cancellable, error) :
+		g_mime_entity_write_to_stream (object, options, stream, cancellable, error);
 	if (nwritten < 0) {
 		operation = "write";
 		errsv = errno;
-	} else if (g_mime_stream_flush (stream) < 0) {
+	} else if (g_mime_stream_flush (stream, cancellable, error) < 0) {
 		operation = "flush";
 		errsv = errno;
 	}
 
 	/* Closing must not replace an earlier write or flush failure. */
 	errno = 0;
-	if (g_mime_stream_close (stream) < 0 && !operation) {
+	if (g_mime_stream_close (stream, operation ? NULL : cancellable, operation ? NULL : error) < 0 && !operation) {
 		operation = "close";
 		errsv = errno;
 	}
 	g_object_unref (stream);
 
 	if (operation) {
-		g_set_error (error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-			     "Failed to %s `%s': %s", operation, filename,
-			     errsv ? g_strerror (errsv) : "unknown I/O error");
+		g_prefix_error (error, "Failed to %s `%s': ", operation, filename);
 		errno = errsv;
 		return FALSE;
 	}
@@ -1643,6 +1676,7 @@ entity_write_to_file (GMimeEntity *object, GMimeFormatOptions *options, const ch
  * @object: a #GMimeEntity
  * @options: (nullable): formatting options, or %NULL for defaults
  * @filename: (type filename): the output file path
+ * @cancellable: (nullable): a #GCancellable, or %NULL
  * @error: return location for a #GError, or %NULL
  *
  * Writes the entity's headers and content to @filename using the same
@@ -1654,8 +1688,8 @@ entity_write_to_file (GMimeEntity *object, GMimeFormatOptions *options, const ch
  * written file in place; the operation is not atomic. Do not use the
  * file backing the entity's source content as the destination.
  *
- * Open, write, flush and close failures report %GMIME_ERROR with the
- * corresponding errno code, or %GMIME_ERROR_GENERAL if none is supplied.
+ * If already cancelled, the destination is not opened. Cancellation or an
+ * I/O error during serialization may leave partial output.
  * Cleanup preserves the first failure. The destination is closed on both
  * success and failure, even if a custom writer retains the stream.
  *
@@ -1663,9 +1697,9 @@ entity_write_to_file (GMimeEntity *object, GMimeFormatOptions *options, const ch
  **/
 gboolean
 g_mime_entity_write_to_file (GMimeEntity *object, GMimeFormatOptions *options,
-			   const char *filename, GError **error)
+			   const char *filename, GCancellable *cancellable, GError **error)
 {
-	return entity_write_to_file (object, options, filename, FALSE, error);
+	return entity_write_to_file (object, options, filename, FALSE, cancellable, error);
 }
 
 
@@ -1674,6 +1708,7 @@ g_mime_entity_write_to_file (GMimeEntity *object, GMimeFormatOptions *options,
  * @object: a #GMimeEntity
  * @options: (nullable): formatting options, or %NULL for defaults
  * @filename: (type filename): the output file path
+ * @cancellable: (nullable): a #GCancellable, or %NULL
  * @error: return location for a #GError, or %NULL
  *
  * Writes only the entity's content to @filename, without its headers.
@@ -1685,9 +1720,9 @@ g_mime_entity_write_to_file (GMimeEntity *object, GMimeFormatOptions *options,
  **/
 gboolean
 g_mime_entity_write_content_to_file (GMimeEntity *object, GMimeFormatOptions *options,
-				   const char *filename, GError **error)
+				   const char *filename, GCancellable *cancellable, GError **error)
 {
-	return entity_write_to_file (object, options, filename, TRUE, error);
+	return entity_write_to_file (object, options, filename, TRUE, cancellable, error);
 }
 
 
@@ -1781,8 +1816,8 @@ g_mime_entity_prepare_with_max_line_length (GMimeEntity *object, GMimeEncodingCo
  *
  * Allocates a string buffer containing the contents of @object.
  *
- * Returns: an allocated string containing the contents of the mime
- * object.
+ * Returns: (nullable): an allocated string containing the contents of the
+ * MIME object, or %NULL if serialization fails.
  **/
 char *
 g_mime_entity_to_string (GMimeEntity *object, GMimeFormatOptions *options)
@@ -1796,7 +1831,11 @@ g_mime_entity_to_string (GMimeEntity *object, GMimeFormatOptions *options)
 	stream = g_mime_stream_mem_new ();
 	g_mime_stream_mem_set_byte_array ((GMimeStreamMem *) stream, array);
 	
-	g_mime_entity_write_to_stream (object, options, stream);
+	if (g_mime_entity_write_to_stream (object, options, stream, NULL, NULL) < 0) {
+		g_object_unref (stream);
+		g_byte_array_unref (array);
+		return NULL;
+	}
 	
 	g_object_unref (stream);
 	g_byte_array_append (array, (unsigned char *) "", 1);

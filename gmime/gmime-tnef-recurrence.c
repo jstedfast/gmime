@@ -79,7 +79,7 @@ read_string (Cursor *cursor, gboolean wide, const char *charset, char **dest)
 
 		g_free (*dest);
 
-		*dest = _g_mime_tnef_decode_string (charset, b, wide);
+		*dest = _g_mime_tnef_decode_string (charset, b, wide, NULL);
 		g_bytes_unref (b);
 	}
 }

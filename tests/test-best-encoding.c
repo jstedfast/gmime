@@ -251,7 +251,7 @@ test_part_integration (void)
 			 GMIME_CONTENT_ENCODING_7BIT);
 	memset (data, 'x', sizeof (data));
 	encoded = g_base64_encode ((const guchar *) data, sizeof (data));
-	stream = g_mime_stream_mem_new_with_buffer (encoded, strlen (encoded));
+	stream = g_mime_stream_mem_new_with_buffer (encoded, strlen (encoded), NULL);
 	content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_BASE64);
 	g_mime_part_set_content (part, content);
 	g_object_unref (content);
@@ -260,7 +260,7 @@ test_part_integration (void)
 
 	g_assert_cmpint (g_mime_part_get_best_content_encoding (part, GMIME_ENCODING_CONSTRAINT_7BIT, NULL), ==,
 			 GMIME_CONTENT_ENCODING_QUOTEDPRINTABLE);
-	stream = g_mime_stream_mem_new_with_buffer ("RnJvbSA", 7);
+	stream = g_mime_stream_mem_new_with_buffer ("RnJvbSA", 7, NULL);
 	content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_BASE64);
 	g_mime_part_set_content (part, content);
 	g_object_unref (content);
@@ -300,7 +300,7 @@ test_part_line_limits (void)
 	for (type = 0; type < G_N_ELEMENTS (types); type++) {
 		for (onebyte = 0; onebyte < 2; onebyte++) {
 			part = g_mime_part_new_with_type (types[type], type ? "global" : "plain");
-			stream = g_mime_stream_mem_new_with_buffer (encoded, strlen (encoded));
+			stream = g_mime_stream_mem_new_with_buffer (encoded, strlen (encoded), NULL);
 			input = onebyte ? test_stream_onebyte_new (stream) : g_object_ref (stream);
 			content = g_mime_content_new_with_stream (input, GMIME_CONTENT_ENCODING_BASE64);
 			g_mime_part_set_content (part, content);
@@ -314,8 +314,8 @@ test_part_line_limits (void)
 					g_assert_cmpint (g_mime_part_get_best_content_encoding_with_max_line_length (
 						part, constraint, limits[limit], &error), ==, expected);
 					g_assert_no_error (error);
-					g_assert_cmpint (g_mime_stream_tell (input), ==, 0);
-					g_assert_cmpint (g_mime_stream_tell (stream), ==, 0);
+					g_assert_cmpint (g_mime_stream_tell (input, NULL), ==, 0);
+					g_assert_cmpint (g_mime_stream_tell (stream, NULL), ==, 0);
 				}
 			}
 

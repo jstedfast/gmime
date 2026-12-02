@@ -38,11 +38,11 @@ typedef GMimeStreamMemClass FuzzInputClass;
 G_DEFINE_TYPE (FuzzInput, fuzz_input, GMIME_TYPE_STREAM_MEM)
 
 static ssize_t
-fuzz_input_read (GMimeStream *stream, char *buffer, size_t length)
+fuzz_input_read (GMimeStream *stream, char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	FuzzInput *input = (FuzzInput *) stream;
 
-	return GMIME_STREAM_CLASS (fuzz_input_parent_class)->read (stream, buffer, MIN (length, input->chunk));
+	return GMIME_STREAM_CLASS (fuzz_input_parent_class)->read (stream, buffer, MIN (length, input->chunk), cancellable, error);
 }
 
 static void

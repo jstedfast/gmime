@@ -51,11 +51,11 @@ G_DECLARE_FINAL_TYPE (GMimeParser, g_mime_parser, GMIME, PARSER, GObject)
 GMimeParser *g_mime_parser_new (void);
 GMimeParser *g_mime_parser_new_with_stream (GMimeStream *stream);
 GMimeParser *g_mime_parser_new_with_stream_and_storage (GMimeStream *stream, GMimeFormat format,
-						      GMimeContentStorage storage, GError **error);
+						      GMimeContentStorage storage, GCancellable *cancellable, GError **error);
 
 void g_mime_parser_init_with_stream (GMimeParser *parser, GMimeStream *stream);
 gboolean g_mime_parser_init_with_stream_and_storage (GMimeParser *parser, GMimeStream *stream,
-						    GMimeFormat format, GMimeContentStorage storage, GError **error);
+						    GMimeFormat format, GMimeContentStorage storage, GCancellable *cancellable, GError **error);
 
 GMimeFormat g_mime_parser_get_format (GMimeParser *parser);
 void g_mime_parser_set_format (GMimeParser *parser, GMimeFormat format);
@@ -65,9 +65,12 @@ void g_mime_parser_set_compliance_options (GMimeParser *parser, GMimeComplianceO
 void g_mime_parser_set_compliance_logger (GMimeParser *parser, GMimeComplianceIssueFunc report,
 					gpointer user_data, GDestroyNotify destroy);
 
-GMimeHeaderList *g_mime_parser_construct_headers (GMimeParser *parser, GMimeParserOptions *options, GError **error);
-GMimeEntity *g_mime_parser_construct_part (GMimeParser *parser, GMimeParserOptions *options, GError **error);
-GMimeMessage *g_mime_parser_construct_message (GMimeParser *parser, GMimeParserOptions *options, GError **error);
+GMimeHeaderList *g_mime_parser_construct_headers (GMimeParser *parser, GMimeParserOptions *options,
+						  GCancellable *cancellable, GError **error);
+GMimeEntity *g_mime_parser_construct_part (GMimeParser *parser, GMimeParserOptions *options,
+					   GCancellable *cancellable, GError **error);
+GMimeMessage *g_mime_parser_construct_message (GMimeParser *parser, GMimeParserOptions *options,
+					       GCancellable *cancellable, GError **error);
 
 gint64 g_mime_parser_tell (GMimeParser *parser);
 

@@ -104,7 +104,7 @@ fixture_finish (CalendarFixture *f, int loss)
 	fixture_close_properties (f);
 	g_assert_true (g_mime_tnef_writer_close (f->writer, NULL));
 	g_object_unref (f->writer);
-	g_assert_cmpint (g_mime_stream_reset (f->stream), ==, 0);
+	g_assert_cmpint (g_mime_stream_reset (f->stream, NULL, NULL), ==, 0);
 	source = g_mime_tnef_message_load (f->stream, NULL, NULL);
 	g_assert_nonnull (source);
 	result = g_mime_tnef_message_convert_to_mime (source, f->opts, NULL);
@@ -127,7 +127,7 @@ fixture_finish (CalendarFixture *f, int loss)
 		GMimeStream *out = g_mime_stream_mem_new ();
 		GByteArray *bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (out));
 		char *raw, **pieces;
-		g_assert_cmpint (g_mime_content_write_to_stream (g_mime_part_get_content (part), out), >, 0);
+		g_assert_cmpint (g_mime_content_write_to_stream (g_mime_part_get_content (part), out, NULL, NULL), >, 0);
 		f->wire_size = bytes->len;
 		raw = g_strndup ((char *) bytes->data, bytes->len);
 		g_assert_true (g_str_has_suffix (raw, "END:VEVENT\r\nEND:VCALENDAR\r\n"));

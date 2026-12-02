@@ -76,8 +76,8 @@ create_message (GMimeEntity *body)
 	g_mime_message_set_mime_part (message, body);
 	
 	stream = g_mime_stream_mem_new ();
-	g_mime_entity_write_to_stream ((GMimeEntity *) message, format, stream);
-	g_mime_stream_reset (stream);
+	g_mime_entity_write_to_stream ((GMimeEntity *) message, format, stream, NULL, NULL);
+	g_mime_stream_reset (stream, NULL, NULL);
 	g_object_unref (message);
 	
 	/*GMimeStreamMemPrivate *priv = _g_mime_stream_mem_get_private (GMIME_STREAM_MEM (stream));
@@ -88,7 +88,7 @@ create_message (GMimeEntity *body)
 	g_mime_parser_init_with_stream (parser, stream);
 	g_object_unref (stream);
 	
-	message = g_mime_parser_construct_message (parser, NULL, NULL);
+	message = g_mime_parser_construct_message (parser, NULL, NULL, NULL);
 	g_object_unref (parser);
 	
 	return message;
@@ -190,8 +190,8 @@ create_encrypted_message (gpgme_ctx_t ctx, gboolean sign,
 	
 	/* hold onto this for comparison later */
 	cleartext = g_mime_stream_mem_new ();
-	g_mime_entity_write_to_stream ((GMimeEntity *) part, format, cleartext);
-	g_mime_stream_reset (cleartext);
+	g_mime_entity_write_to_stream ((GMimeEntity *) part, format, cleartext, NULL, NULL);
+	g_mime_stream_reset (cleartext, NULL, NULL);
 	
 	/* encrypt the part */
 	recipients[0] = test_crypto_key (ctx, "no.user@no.domain", FALSE);
@@ -230,7 +230,7 @@ create_encrypted_message (gpgme_ctx_t ctx, gboolean sign,
 	g_object_unref (mpe);
 	
 	stream = g_mime_stream_mem_new ();
-	g_mime_entity_write_to_stream ((GMimeEntity *) message, format, stream);
+	g_mime_entity_write_to_stream ((GMimeEntity *) message, format, stream, NULL, NULL);
 	g_object_unref (message);
 	
 	*stream_out = stream;
@@ -258,13 +258,13 @@ test_multipart_encrypted (gpgme_ctx_t ctx, gboolean sign,
 	GError *err = NULL;
 	char *ret = NULL;
 	
-	g_mime_stream_reset (stream);
-	g_mime_stream_reset (cleartext);
+	g_mime_stream_reset (stream, NULL, NULL);
+	g_mime_stream_reset (cleartext, NULL, NULL);
 	
 	parser = g_mime_parser_new ();
 	g_mime_parser_init_with_stream (parser, stream);
 	
-	message = g_mime_parser_construct_message (parser, NULL, NULL);
+	message = g_mime_parser_construct_message (parser, NULL, NULL, NULL);
 	g_object_unref (parser);
 	
 	priv = _g_mime_message_get_private (message);
@@ -345,7 +345,7 @@ test_multipart_encrypted (gpgme_ctx_t ctx, gboolean sign,
 	}
 	
 	test_stream = g_mime_stream_mem_new ();
-	g_mime_entity_write_to_stream (decrypted, format, test_stream);
+	g_mime_entity_write_to_stream (decrypted, format, test_stream, NULL, NULL);
 	g_object_unref (decrypted);
 	
 	buf[0] = g_mime_stream_mem_get_byte_array ((GMimeStreamMem *) cleartext);
@@ -627,7 +627,7 @@ test_context_settings (gpgme_ctx_t ctx)
 
 			{
 				GMimePart *signature = GMIME_PART (g_mime_multipart_get_part (GMIME_MULTIPART (signed_part), 1));
-				GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("invalid", 7);
+				GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("invalid", 7, NULL);
 				GMimeContent *content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 
 				g_mime_part_set_content (signature, content);
@@ -659,7 +659,7 @@ test_context_settings (gpgme_ctx_t ctx)
 			g_object_unref (decrypted);
 			{
 				GMimePart *ciphertext = GMIME_PART (g_mime_multipart_get_part (GMIME_MULTIPART (encrypted), 1));
-				GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("invalid", 7);
+				GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("invalid", 7, NULL);
 				GMimeContent *content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 
 				g_mime_part_set_content (ciphertext, content);

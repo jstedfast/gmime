@@ -87,7 +87,7 @@ capture (GMimeRtfEvent event, const GMimeRtfFormat *f, const char *s, gsize n, g
 static void
 read_rtf (Capture *c, const char *rtf, gboolean extract, guint depth, guint fonts, guint colors)
 {
-	GMimeStream *in = g_mime_stream_mem_new_with_buffer (rtf, strlen (rtf));
+	GMimeStream *in = g_mime_stream_mem_new_with_buffer (rtf, strlen (rtf), NULL);
 	GMimeRtfDiagnostics diag;
 	GError *error = NULL;
 
@@ -243,7 +243,7 @@ static void
 test_step_error (void)
 {
 	const char *rtf = "{\\rtf1 X\\par Y}";
-	GMimeStream *in = g_mime_stream_mem_new_with_buffer (rtf, strlen (rtf));
+	GMimeStream *in = g_mime_stream_mem_new_with_buffer (rtf, strlen (rtf), NULL);
 	GMimeRtfInterpreter *interpreter;
 	guint events = 0;
 	gboolean eof = FALSE;

@@ -53,7 +53,7 @@ print_depth (GMimeStream *stream, int depth)
 	int i;
 	
 	for (i = 0; i < depth; i++)
-		g_mime_stream_write (stream, INDENT, strlen (INDENT));
+		g_mime_stream_write (stream, INDENT, strlen (INDENT), NULL, NULL);
 }
 
 static void
@@ -71,7 +71,7 @@ print_mime_struct (GMimeStream *stream, GMimeEntity *part, int depth)
 	
 	type = g_mime_entity_get_content_type (part);
 	
-	g_mime_stream_printf (stream, "Content-Type: %s/%s\n",
+	g_mime_stream_printf (stream, NULL, NULL, "Content-Type: %s/%s\n",
 			      g_mime_content_type_get_media_type (type),
 			      g_mime_content_type_get_media_subtype (type));
 	
@@ -110,7 +110,7 @@ test_parser (GMimeParser *parser, GMimeParserOptions *options, GMimeStream *mbox
 	
 	while (!g_mime_parser_eos (parser)) {
 		message_begin = g_mime_parser_tell (parser);
-		if (!(message = g_mime_parser_construct_message (parser, options, NULL)))
+		if (!(message = g_mime_parser_construct_message (parser, options, NULL, NULL)))
 			throw (exception_new ("failed to parse message #%d", nmsg));
 		
 		message_end = g_mime_parser_tell (parser);
@@ -118,31 +118,31 @@ test_parser (GMimeParser *parser, GMimeParserOptions *options, GMimeStream *mbox
 		headers_begin = g_mime_parser_get_headers_begin (parser);
 		headers_end = g_mime_parser_get_headers_end (parser);
 		
-		g_mime_stream_printf (summary, "message offsets: %" G_GINT64_FORMAT ", %" G_GINT64_FORMAT "\n",
+		g_mime_stream_printf (summary, NULL, NULL, "message offsets: %" G_GINT64_FORMAT ", %" G_GINT64_FORMAT "\n",
 				      message_begin, message_end);
-		g_mime_stream_printf (summary, "header offsets: %" G_GINT64_FORMAT ", %" G_GINT64_FORMAT "\n",
+		g_mime_stream_printf (summary, NULL, NULL, "header offsets: %" G_GINT64_FORMAT ", %" G_GINT64_FORMAT "\n",
 				      headers_begin, headers_end);
 		
 		marker = g_mime_parser_get_mbox_marker (parser);
-		g_mime_stream_printf (summary, "%s\n", marker);
+		g_mime_stream_printf (summary, NULL, NULL, "%s\n", marker);
 		
 		if ((list = g_mime_message_get_from (message)) != NULL &&
 		    g_mime_internet_address_list_length (list) > 0) {
 			buf = g_mime_internet_address_list_to_string (list, format, FALSE);
-			g_mime_stream_printf (summary, "From: %s\n", buf);
+			g_mime_stream_printf (summary, NULL, NULL, "From: %s\n", buf);
 			g_free (buf);
 		}
 		
 		if ((list = g_mime_message_get_addresses (message, GMIME_ADDRESS_TYPE_TO)) != NULL &&
 		    g_mime_internet_address_list_length (list) > 0) {
 			buf = g_mime_internet_address_list_to_string (list, format, FALSE);
-			g_mime_stream_printf (summary, "To: %s\n", buf);
+			g_mime_stream_printf (summary, NULL, NULL, "To: %s\n", buf);
 			g_free (buf);
 		}
 		
 		if (!(subject = g_mime_message_get_subject (message)))
 			subject = "";
-		g_mime_stream_printf (summary, "Subject: %s\n", subject);
+		g_mime_stream_printf (summary, NULL, NULL, "Subject: %s\n", subject);
 		
 		if (!(date = g_mime_message_get_date (message))) {
 			date = g_date_time_new_from_unix_utc (0);
@@ -150,20 +150,20 @@ test_parser (GMimeParser *parser, GMimeParserOptions *options, GMimeStream *mbox
 			g_date_time_ref (date);
 		}
 		buf = g_mime_utils_header_format_date (date);
-		g_mime_stream_printf (summary, "Date: %s\n", buf);
+		g_mime_stream_printf (summary, NULL, NULL, "Date: %s\n", buf);
 		g_date_time_unref (date);
 		g_free (buf);
 		
 		body = g_mime_message_get_mime_part (message);
 		print_mime_struct (summary, body, 0);
-		g_mime_stream_write (summary, "\n", 1);
+		g_mime_stream_write (summary, "\n", 1, NULL, NULL);
 		
 		if (mbox) {
 			if (nmsg > 0)
-				g_mime_stream_write (mbox, "\n", 1);
+				g_mime_stream_write (mbox, "\n", 1, NULL, NULL);
 			
-			g_mime_stream_printf (mbox, "%s\n", marker);
-			g_mime_entity_write_to_stream ((GMimeEntity *) message, format, mbox);
+			g_mime_stream_printf (mbox, NULL, NULL, "%s\n", marker);
+			g_mime_entity_write_to_stream ((GMimeEntity *) message, format, mbox, NULL, NULL);
 		}
 		
 		g_object_unref (message);
@@ -188,7 +188,7 @@ streams_match (GMimeStream *istream, GMimeStream *ostream)
 
 	if (priv->bound_end != -1) {
 		totalsize = priv->bound_end - priv->position;
-	} else if ((len = g_mime_stream_length (istream)) == -1) {
+	} else if ((len = g_mime_stream_length (istream, NULL, NULL)) == -1) {
 		sprintf (errstr, "Error: Unable to get length of original stream\n");
 		goto fail;
 	} else if (len < (priv->position - priv->bound_start)) {
@@ -199,7 +199,7 @@ streams_match (GMimeStream *istream, GMimeStream *ostream)
 	}
 	
 	while (totalread < totalsize) {
-		if ((n = g_mime_stream_read (istream, buf, sizeof (buf))) <= 0)
+		if ((n = g_mime_stream_read (istream, buf, sizeof (buf), NULL, NULL)) <= 0)
 			break;
 		
 		size = n;
@@ -209,7 +209,7 @@ streams_match (GMimeStream *istream, GMimeStream *ostream)
 		d(fprintf (stderr, "read %zu bytes from istream\n", size));
 		
 		do {
-			if ((n = g_mime_stream_read (ostream, dbuf + nread, size - nread)) <= 0) {
+			if ((n = g_mime_stream_read (ostream, dbuf + nread, size - nread, NULL, NULL)) <= 0) {
 				fprintf (stderr, "ostream's read(%p, dbuf + %zu, %zu) returned %zd, EOF\n", ostream, nread, size - nread, n);
 				break;
 			}
@@ -253,7 +253,7 @@ streams_match (GMimeStream *istream, GMimeStream *ostream)
 		goto fail;
 	}
 	
-	if ((n = g_mime_stream_read (ostream, buf, sizeof (buf))) > 0) {
+	if ((n = g_mime_stream_read (ostream, buf, sizeof (buf), NULL, NULL)) > 0) {
 		strcpy (errstr, "Error: ostream appears to contain extra content\n");
 		goto fail;
 	}
@@ -364,7 +364,7 @@ int main (int argc, char **argv)
 #endif
 				
 				parser = g_mime_parser_new_with_stream_and_storage (istream, GMIME_FORMAT_MBOX,
-										 GMIME_CONTENT_STORAGE_SOURCE, NULL);
+										 GMIME_CONTENT_STORAGE_SOURCE, NULL, NULL);
 				if (!parser)
 					throw (exception_new ("source storage parser construction failed"));
 				
@@ -387,15 +387,15 @@ int main (int argc, char **argv)
 				test_parser (parser, options, mstream, pstream);
 				
 #ifdef ENABLE_MBOX_MATCH
-				g_mime_stream_flush (mstream);
-				g_mime_stream_reset (istream);
-				g_mime_stream_reset (mstream);
+				g_mime_stream_flush (mstream, NULL, NULL);
+				g_mime_stream_reset (istream, NULL, NULL);
+				g_mime_stream_reset (mstream, NULL, NULL);
 				if (!streams_match (istream, mstream))
 					throw (exception_new ("mboxes do not match for `%s'", dent));
 #endif
 				
-				g_mime_stream_reset (ostream);
-				g_mime_stream_reset (pstream);
+				g_mime_stream_reset (ostream, NULL, NULL);
+				g_mime_stream_reset (pstream, NULL, NULL);
 				if (!streams_match (ostream, pstream))
 					throw (exception_new ("summaries do not match for `%s'", dent));
 				
@@ -462,8 +462,8 @@ int main (int argc, char **argv)
 			test_parser (parser, options, mstream, ostream);
 			
 #ifdef ENABLE_MBOX_MATCH
-			g_mime_stream_reset (istream);
-			g_mime_stream_reset (mstream);
+			g_mime_stream_reset (istream, NULL, NULL);
+			g_mime_stream_reset (mstream, NULL, NULL);
 			if (!streams_match (istream, mstream))
 				throw (exception_new ("`%s' does not match `%s'", tmp, path));
 			

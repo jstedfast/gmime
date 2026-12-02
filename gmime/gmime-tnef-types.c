@@ -33,6 +33,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "gmime-common.h"
 #include "gmime-error.h"
 #include "gmime-internal.h"
 #include "gmime-tnef-private.h"
@@ -409,18 +410,28 @@ _g_mime_tnef_get_charset (int codepage)
 	return _g_mime_charset_from_codepage (codepage ? codepage : 1252);
 }
 
-char *
-_g_mime_tnef_decode_string (const char *charset, GBytes *bytes, gboolean unicode)
+gboolean
+_g_mime_tnef_is_text_error (const GError *error)
 {
-	return _g_mime_tnef_decode_string_full (charset, bytes, unicode, NULL);
+	return g_error_matches (error, G_CONVERT_ERROR, G_CONVERT_ERROR_NO_CONVERSION) ||
+	       g_error_matches (error, G_CONVERT_ERROR, G_CONVERT_ERROR_ILLEGAL_SEQUENCE) ||
+	       g_error_matches (error, G_CONVERT_ERROR, G_CONVERT_ERROR_EMBEDDED_NUL) ||
+	       g_error_matches (error, G_CONVERT_ERROR, G_CONVERT_ERROR_PARTIAL_INPUT);
 }
 
 char *
-_g_mime_tnef_decode_string_full (const char *charset, GBytes *bytes, gboolean unicode, gsize *written)
+_g_mime_tnef_decode_string (const char *charset, GBytes *bytes, gboolean unicode, GError **error)
+{
+	return _g_mime_tnef_decode_string_full (charset, bytes, unicode, NULL, error);
+}
+
+char *
+_g_mime_tnef_decode_string_full (const char *charset, GBytes *bytes, gboolean unicode, gsize *written, GError **error)
 {
 	const guint8 *data;
 	gsize length;
 	char *text;
+	GError *fault = NULL;
 
 	data = g_bytes_get_data (bytes, &length);
 
@@ -442,9 +453,15 @@ _g_mime_tnef_decode_string_full (const char *charset, GBytes *bytes, gboolean un
 	if (!length)
 		return g_strdup ("");
 
-	text = _g_mime_iconv_convert ((const char *) data, length, "UTF-8", unicode ? "UTF-16LE" : charset, written, NULL);
+	text = _g_mime_iconv_convert ((const char *) data, length, "UTF-8", unicode ? "UTF-16LE" : charset, written, &fault);
 	if (text)
 		return text;
+
+	if (!_g_mime_tnef_is_text_error (fault)) {
+		g_propagate_error (error, fault);
+		return NULL;
+	}
+	g_clear_error (&fault);
 
 	/* Recover malformed sequences rather than rejecting otherwise usable text. */
 	if (unicode) {
@@ -667,45 +684,36 @@ _g_mime_tnef_invalid_operation (GError **error, const char *message)
 }
 
 gboolean
-_g_mime_tnef_io_error (GError **error)
-{
-	int saved_errno = errno ? errno : EIO;
-
-	g_set_error (error, GMIME_ERROR, saved_errno, "TNEF stream I/O failed: %s", g_strerror (saved_errno));
-	return FALSE;
-}
-
-gboolean
 _g_mime_tnef_write_all (GMimeStream *stream, const guint8 *buffer, gsize length, GError **error)
 {
-	return _g_mime_stream_write_all (stream, (const char *) buffer, length) >= 0 || _g_mime_tnef_io_error (error);
+	return _g_mime_stream_write_all (stream, (const char *) buffer, length, NULL, error) >= 0;
 }
 
 ssize_t
-_g_mime_tnef_stream_no_read (GMimeStream *stream, char *buffer, size_t length)
+_g_mime_tnef_stream_no_read (GMimeStream *stream, char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
-	errno = EBADF;
+	_g_mime_io_error (error, EBADF);
 	return -1;
 }
 
 int
-_g_mime_tnef_stream_no_reset (GMimeStream *stream)
+_g_mime_tnef_stream_no_reset (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
-	errno = ESPIPE;
+	_g_mime_io_error (error, ESPIPE);
 	return -1;
 }
 
 gint64
-_g_mime_tnef_stream_no_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
+_g_mime_tnef_stream_no_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error)
 {
-	errno = ESPIPE;
+	_g_mime_io_error (error, ESPIPE);
 	return -1;
 }
 
 GMimeStream *
-_g_mime_tnef_stream_no_substream (GMimeStream *stream, gint64 start, gint64 end)
+_g_mime_tnef_stream_no_substream (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error)
 {
-	errno = ESPIPE;
+	_g_mime_io_error (error, ESPIPE);
 	return NULL;
 }
 

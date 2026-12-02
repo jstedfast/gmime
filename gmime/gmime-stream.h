@@ -22,7 +22,7 @@
 #ifndef __GMIME_STREAM_H__
 #define __GMIME_STREAM_H__
 
-#include <glib.h>
+#include <gio/gio.h>
 #include <glib-object.h>
 
 #include <stdio.h>
@@ -73,16 +73,16 @@ G_DECLARE_DERIVABLE_TYPE (GMimeStream, g_mime_stream, GMIME, STREAM, GObject)
 struct _GMimeStreamClass {
 	GObjectClass parent_class;
 	
-	ssize_t  (* read)   (GMimeStream *stream, char *buf, size_t len);
-	ssize_t  (* write)  (GMimeStream *stream, const char *buf, size_t len);
-	int      (* flush)  (GMimeStream *stream);
-	int      (* close)  (GMimeStream *stream);
+	ssize_t  (* read)   (GMimeStream *stream, char *buf, size_t len, GCancellable *cancellable, GError **error);
+	ssize_t  (* write)  (GMimeStream *stream, const char *buf, size_t len, GCancellable *cancellable, GError **error);
+	int      (* flush)  (GMimeStream *stream, GCancellable *cancellable, GError **error);
+	int      (* close)  (GMimeStream *stream, GCancellable *cancellable, GError **error);
 	gboolean (* eos)    (GMimeStream *stream);
-	int      (* reset)  (GMimeStream *stream);
-	gint64   (* seek)   (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence);
-	gint64   (* tell)   (GMimeStream *stream);
-	gint64   (* length) (GMimeStream *stream);
-	GMimeStream * (* substream) (GMimeStream *stream, gint64 start, gint64 end);
+	int      (* reset)  (GMimeStream *stream, GCancellable *cancellable, GError **error);
+	gint64   (* seek)   (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error);
+	gint64   (* tell)   (GMimeStream *stream, GError **error);
+	gint64   (* length) (GMimeStream *stream, GCancellable *cancellable, GError **error);
+	GMimeStream * (* substream) (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error);
 };
 
 
@@ -90,17 +90,17 @@ void g_mime_stream_construct (GMimeStream *stream, gint64 start, gint64 end);
 
 
 /* public methods */
-ssize_t   g_mime_stream_read    (GMimeStream *stream, char *buf, size_t len);
-ssize_t   g_mime_stream_write   (GMimeStream *stream, const char *buf, size_t len);
-int       g_mime_stream_flush   (GMimeStream *stream);
-int       g_mime_stream_close   (GMimeStream *stream);
+ssize_t   g_mime_stream_read    (GMimeStream *stream, char *buf, size_t len, GCancellable *cancellable, GError **error);
+ssize_t   g_mime_stream_write   (GMimeStream *stream, const char *buf, size_t len, GCancellable *cancellable, GError **error);
+int       g_mime_stream_flush   (GMimeStream *stream, GCancellable *cancellable, GError **error);
+int       g_mime_stream_close   (GMimeStream *stream, GCancellable *cancellable, GError **error);
 gboolean  g_mime_stream_eos     (GMimeStream *stream);
-int       g_mime_stream_reset   (GMimeStream *stream);
-gint64    g_mime_stream_seek    (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence);
-gint64    g_mime_stream_tell    (GMimeStream *stream);
-gint64    g_mime_stream_length  (GMimeStream *stream);
+int       g_mime_stream_reset   (GMimeStream *stream, GCancellable *cancellable, GError **error);
+gint64    g_mime_stream_seek    (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error);
+gint64    g_mime_stream_tell    (GMimeStream *stream, GError **error);
+gint64    g_mime_stream_length  (GMimeStream *stream, GCancellable *cancellable, GError **error);
 
-GMimeStream *g_mime_stream_substream (GMimeStream *stream, gint64 start, gint64 end);
+GMimeStream *g_mime_stream_substream (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error);
 
 void      g_mime_stream_set_bounds (GMimeStream *stream, gint64 start, gint64 end);
 void      g_mime_stream_get_bounds (GMimeStream *stream, gint64 *start, gint64 *end);
@@ -108,12 +108,12 @@ void      g_mime_stream_get_bounds (GMimeStream *stream, gint64 *start, gint64 *
 gint64    g_mime_stream_get_position (GMimeStream *stream);
 void      g_mime_stream_set_position (GMimeStream *stream, gint64 position);
 
-ssize_t   g_mime_stream_write_string (GMimeStream *stream, const char *str);
-ssize_t   g_mime_stream_printf       (GMimeStream *stream, const char *fmt, ...) G_GNUC_PRINTF (2, 3);
+ssize_t   g_mime_stream_write_string (GMimeStream *stream, const char *str, GCancellable *cancellable, GError **error);
+ssize_t   g_mime_stream_printf       (GMimeStream *stream, GCancellable *cancellable, GError **error, const char *fmt, ...) G_GNUC_PRINTF (4, 5);
 
-gint64    g_mime_stream_write_to_stream (GMimeStream *src, GMimeStream *dest);
+gint64    g_mime_stream_write_to_stream (GMimeStream *src, GMimeStream *dest, GCancellable *cancellable, GError **error);
 
-gint64    g_mime_stream_writev (GMimeStream *stream, GMimeStreamIOVector *vector, size_t count);
+gint64    g_mime_stream_writev (GMimeStream *stream, GMimeStreamIOVector *vector, size_t count, GCancellable *cancellable, GError **error);
 
 G_END_DECLS
 

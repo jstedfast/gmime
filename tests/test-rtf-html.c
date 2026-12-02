@@ -79,7 +79,7 @@ test_wire_bytes (void)
 	static const char input[] = "{\\rtf1\\ansi\\ansicpg1252 a\\bin3 {\0}\x80\\'80}";
 	static const char expected[] = "<div>a&#8364;&#8364;</div>\n";
 	GMimeRtfToHtml *rtf = g_mime_rtf_to_html_new ();
-	GMimeStream *src = g_mime_stream_mem_new_with_buffer (input, sizeof input - 1);
+	GMimeStream *src = g_mime_stream_mem_new_with_buffer (input, sizeof input - 1, NULL);
 	GMimeStream *dest = g_mime_stream_mem_new ();
 	GByteArray *bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (dest));
 	GError *error = NULL;
@@ -320,11 +320,11 @@ test_extract_stops_reading (void)
 	for (int i = 0; i < 8192; i++)
 		g_string_append (document, "some body text ");
 	g_string_append (document, "{\\*\\htmltag </p>}}");
-	input = g_mime_stream_mem_new_with_buffer (document->str, document->len);
+	input = g_mime_stream_mem_new_with_buffer (document->str, document->len, NULL);
 	g_mime_rtf_to_html_set_html_tag_callback (rtf, fail_tag, NULL, NULL);
 	g_assert_false (g_mime_text_converter_convert (GMIME_TEXT_CONVERTER (rtf), input, output, &error));
 	g_assert_error (error, G_MARKUP_ERROR, G_MARKUP_ERROR_INVALID_CONTENT);
-	g_assert_cmpint (g_mime_stream_tell (input), <, (gint64) document->len);
+	g_assert_cmpint (g_mime_stream_tell (input, NULL), <, (gint64) document->len);
 	g_clear_error (&error);
 	g_object_unref (input);
 	g_object_unref (output);

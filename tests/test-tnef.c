@@ -47,25 +47,25 @@ typedef GMimeStreamClass TestStreamClass;
 G_DEFINE_TYPE (TestStream, test_stream, GMIME_TYPE_STREAM)
 
 static ssize_t
-test_read (GMimeStream *base, char *buffer, size_t length)
+test_read (GMimeStream *base, char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	TestStream *stream = (TestStream *) base;
 	ssize_t count;
 	gint64 position = g_mime_stream_get_position (base);
 
 	if (position >= stream->fail_after) {
-		errno = EIO;
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT, "TNEF input timed out");
 		return -1;
 	}
 	length = MIN (length, MIN (stream->chunk, (gsize) (stream->fail_after - position)));
-	count = g_mime_stream_read (stream->inner, buffer, length);
+	count = g_mime_stream_read (stream->inner, buffer, length, cancellable, error);
 	if (count > 0)
 		g_mime_stream_set_position (base, position + count);
 	return count;
 }
 
 static ssize_t
-test_write (GMimeStream *base, const char *buffer, size_t length)
+test_write (GMimeStream *base, const char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	TestStream *stream = (TestStream *) base;
 	ssize_t count;
@@ -74,36 +74,36 @@ test_write (GMimeStream *base, const char *buffer, size_t length)
 	if (stream->zero_write)
 		return 0;
 	if (position >= stream->fail_after) {
-		errno = EIO;
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NO_SPACE, "TNEF output is full");
 		return -1;
 	}
 	length = MIN (length, MIN (stream->chunk, (gsize) (stream->fail_after - position)));
-	count = g_mime_stream_write (stream->inner, buffer, length);
+	count = g_mime_stream_write (stream->inner, buffer, length, cancellable, error);
 	if (count > 0)
 		g_mime_stream_set_position (base, position + count);
 	return count;
 }
 
 static gint64
-test_seek (GMimeStream *base, gint64 offset, GMimeSeekWhence whence)
+test_seek (GMimeStream *base, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error)
 {
 	TestStream *stream = (TestStream *) base;
 	gint64 position;
 
 	if (stream->fail_seek) {
-		errno = EIO;
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "TNEF temporary stream cannot seek");
 		return -1;
 	}
-	position = g_mime_stream_seek (stream->inner, offset, whence);
+	position = g_mime_stream_seek (stream->inner, offset, whence, cancellable, error);
 	if (position >= 0)
 		g_mime_stream_set_position (base, position);
 	return position;
 }
 
 static gint64
-test_length (GMimeStream *base)
+test_length (GMimeStream *base, GCancellable *cancellable, GError **error)
 {
-	return g_mime_stream_length (((TestStream *) base)->inner);
+	return g_mime_stream_length (((TestStream *) base)->inner, cancellable, error);
 }
 
 static void
@@ -153,7 +153,7 @@ find_properties (GMimeTnefReader *reader)
 static GMimeTnefReader *
 rewind_reader (GMimeStream *stream, GMimeTnefOptions *options)
 {
-	g_assert_cmpint (g_mime_stream_seek (stream, 0, GMIME_STREAM_SEEK_SET), ==, 0);
+	g_assert_cmpint (g_mime_stream_seek (stream, 0, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 0);
 	return g_mime_tnef_reader_new (stream, options);
 }
 
@@ -328,9 +328,9 @@ compress_rtf (const guint8 *data, gsize length, gboolean compress, guint chunk)
 	g_assert_no_error (error);
 	for (offset = 0; offset < length; offset += count) {
 		count = MIN (chunk, length - offset);
-		g_assert_cmpint (g_mime_stream_write (rtf, (const char *) data + offset, count), ==, count);
+		g_assert_cmpint (g_mime_stream_write (rtf, (const char *) data + offset, count, NULL, NULL), ==, count);
 	}
-	g_assert_cmpint (g_mime_stream_close (rtf), ==, 0);
+	g_assert_cmpint (g_mime_stream_close (rtf, NULL, NULL), ==, 0);
 	CHECK (g_mime_tnef_property_writer_close (properties, &error));
 	CHECK (g_mime_tnef_writer_close (writer, &error));
 	reader = rewind_reader (output, NULL);
@@ -556,12 +556,14 @@ test_nested_streams (void)
 	g_object_unref (embedded);
 	write_tag (properties, 0x2000, GMIME_TNEF_PROPERTY_TYPE_BINARY);
 	value = g_mime_tnef_property_writer_open_value_stream (properties, &error);
-	g_assert_cmpint (g_mime_stream_write (value, "binary", 6), ==, 6);
-	g_assert_cmpint (g_mime_stream_seek (value, 0, GMIME_STREAM_SEEK_SET), ==, -1);
-	g_assert_cmpint (errno, ==, ESPIPE);
-	g_assert_cmpint (g_mime_stream_read (value, buffer, 1), ==, -1);
-	g_assert_cmpint (errno, ==, EBADF);
-	g_assert_cmpint (g_mime_stream_close (value), ==, 0);
+	g_assert_cmpint (g_mime_stream_write (value, "binary", 6, NULL, NULL), ==, 6);
+	g_assert_cmpint (g_mime_stream_seek (value, 0, GMIME_STREAM_SEEK_SET, NULL, &error), ==, -1);
+	g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (ESPIPE));
+	g_clear_error (&error);
+	g_assert_cmpint (g_mime_stream_read (value, buffer, 1, NULL, &error), ==, -1);
+	g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EBADF));
+	g_clear_error (&error);
+	g_assert_cmpint (g_mime_stream_close (value, NULL, NULL), ==, 0);
 	g_object_unref (value);
 	CHECK (g_mime_tnef_property_writer_close (properties, &error));
 	CHECK (g_mime_tnef_writer_close (writer, &error));
@@ -590,13 +592,14 @@ test_nested_streams (void)
 	g_clear_error (&error);
 	g_object_unref (nested);
 	value = g_mime_tnef_property_reader_open_value_stream (input, &error);
-	g_assert_cmpint (g_mime_stream_write (value, "x", 1), ==, -1);
-	g_assert_cmpint (errno, ==, EBADF);
-	g_assert_cmpint (g_mime_stream_read (value, buffer, 2), ==, 2);
+	g_assert_cmpint (g_mime_stream_write (value, "x", 1, NULL, &error), ==, -1);
+	g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EBADF));
+	g_clear_error (&error);
+	g_assert_cmpint (g_mime_stream_read (value, buffer, 2, NULL, NULL), ==, 2);
 	g_assert_cmpmem (buffer, 2, "bi", 2);
 	g_assert_false (g_mime_tnef_reader_read (reader, &error));
 	g_assert_no_error (error);
-	g_assert_cmpint (g_mime_stream_read (value, buffer, 1), ==, -1);
+	g_assert_cmpint (g_mime_stream_read (value, buffer, 1, NULL, NULL), ==, -1);
 	g_object_unref (value);
 	g_object_unref (reader);
 	g_assert_false (g_mime_tnef_property_reader_read_next_property (input, &error));
@@ -684,7 +687,7 @@ test_option_snapshots (void)
 
 	for (i = 0; i < 3; i++)
 		append_tnef_attribute (data, 1, GMIME_TNEF_ATTRIBUTE_TAG_SUBJECT, text, sizeof text);
-	stream = g_mime_stream_mem_new_with_buffer ((const char *) data->data, data->len);
+	stream = g_mime_stream_mem_new_with_buffer ((const char *) data->data, data->len, NULL);
 	for (pass = 0; pass < 2; pass++) {
 		options = g_mime_tnef_options_new ();
 		g_mime_tnef_options_set_default_codepage (options, 1251);
@@ -719,10 +722,10 @@ test_option_snapshots (void)
 		CHECK (g_mime_tnef_reader_read (reader, &error));
 		value = g_mime_tnef_reader_open_value_stream (reader, &error);
 		g_assert_no_error (error);
-		g_assert_cmpint (g_mime_stream_read (value, buffer, sizeof buffer), ==, sizeof buffer);
+		g_assert_cmpint (g_mime_stream_read (value, buffer, sizeof buffer, NULL, NULL), ==, sizeof buffer);
 		g_assert_cmpmem (buffer, sizeof buffer, text, sizeof text);
 		g_assert_true (g_mime_stream_eos (value));
-		g_assert_cmpint (g_mime_stream_close (value), ==, 0);
+		g_assert_cmpint (g_mime_stream_close (value, NULL, NULL), ==, 0);
 		g_object_unref (value);
 		g_assert_false (g_mime_tnef_reader_read (reader, &error));
 		g_assert_no_error (error);
@@ -748,7 +751,7 @@ test_compliance_budget (void)
 		append_tnef_attribute (data, 1, GMIME_TNEF_ATTRIBUTE_TAG_TNEF_VERSION, version, sizeof version);
 		append_tnef_attribute (data, 1, GMIME_TNEF_ATTRIBUTE_TAG_MESSAGE_CLASS, invalid_class, sizeof invalid_class);
 	}
-	stream = g_mime_stream_mem_new_with_buffer ((const char *) data->data, data->len);
+	stream = g_mime_stream_mem_new_with_buffer ((const char *) data->data, data->len, NULL);
 	for (pass = 0; pass < 2; pass++) {
 		memset (&diagnostics, 0, sizeof diagnostics);
 		options = g_mime_tnef_compliance_options_new ();
@@ -851,7 +854,7 @@ test_attribute_diagnostics (void)
 		append_tnef_attribute (data, 2, GMIME_TNEF_ATTRIBUTE_TAG_ATTACH_DATA, (const guint8 *) "tail", 4);
 		stream = g_object_new (test_stream_get_type (), NULL);
 		g_clear_object (&stream->inner);
-		stream->inner = g_mime_stream_mem_new_with_buffer ((const char *) data->data, data->len);
+		stream->inner = g_mime_stream_mem_new_with_buffer ((const char *) data->data, data->len, NULL);
 		stream->chunk = 1;
 		reader = g_mime_tnef_reader_new (GMIME_STREAM (stream), NULL);
 		g_mime_tnef_reader_set_compliance_logger (reader, log_issue, &diagnostics, NULL);
@@ -932,7 +935,7 @@ test_malformed_text (void)
 		data = new_tnef_data ();
 		append_tnef_attribute (data, 1, GMIME_TNEF_ATTRIBUTE_TAG_MAPI_PROPERTIES, payload->data, payload->len);
 		g_byte_array_unref (payload);
-		stream = g_mime_stream_mem_new_with_buffer ((const char *) data->data, data->len);
+		stream = g_mime_stream_mem_new_with_buffer ((const char *) data->data, data->len, NULL);
 		options = g_mime_tnef_options_new ();
 		g_mime_tnef_options_set_default_codepage (options, cases[i].codepage);
 		reader = g_mime_tnef_reader_new (stream, options);
@@ -1018,7 +1021,7 @@ test_limits_and_damage (void)
 	g_object_unref (reader);
 	bytes->data[bytes->len - 1] = original;
 	for (i = 0; i < bytes->len; i++) {
-		raw = g_mime_stream_mem_new_with_buffer ((const char *) bytes->data, i);
+		raw = g_mime_stream_mem_new_with_buffer ((const char *) bytes->data, i, NULL);
 		reader = g_mime_tnef_reader_new (raw, NULL);
 		while (g_mime_tnef_reader_read (reader, &error)) {
 			if (g_mime_tnef_reader_get_tag (reader) == GMIME_TNEF_ATTRIBUTE_TAG_MAPI_PROPERTIES) {
@@ -1064,7 +1067,7 @@ test_reader_errors (void)
 							  &error));
 	CHECK (g_mime_tnef_writer_close (writer, &error));
 	g_object_unref (writer);
-	length = g_mime_stream_length (GMIME_STREAM (stream));
+	length = g_mime_stream_length (GMIME_STREAM (stream), NULL, NULL);
 	for (pass = 0; pass < 3; pass++) {
 		reader = rewind_reader (GMIME_STREAM (stream), NULL);
 		stream->fail_after = pass ? length - 3 : 0;
@@ -1078,20 +1081,27 @@ test_reader_errors (void)
 				value = g_mime_tnef_reader_open_value_stream (reader, &error);
 				g_assert_no_error (error);
 				do {
-					count = g_mime_stream_read (value, buffer, sizeof buffer);
+					count = g_mime_stream_read (value, buffer, sizeof buffer, NULL, &error);
 				} while (count > 0);
 				g_assert_cmpint (count, ==, -1);
-				g_assert_cmpint (errno, ==, EIO);
+				g_assert_error (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT);
+				g_assert_cmpstr (error->message, ==, "TNEF input timed out");
+				g_clear_error (&error);
+				g_assert_false (g_mime_stream_eos (value));
+				g_assert_cmpint (g_mime_stream_read (value, buffer, sizeof buffer, NULL, &error), ==, -1);
+				g_assert_error (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT);
+				g_clear_error (&error);
 				g_object_unref (value);
 				g_assert_false (g_mime_tnef_reader_read (reader, &error));
 			}
 			break;
 		}
-		g_assert_error (error, GMIME_ERROR, EIO);
+		g_assert_error (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT);
 		g_clear_error (&error);
 		stream->fail_after = G_MAXINT64;
 		g_assert_false (g_mime_tnef_reader_read (reader, &error));
-		g_assert_error (error, GMIME_ERROR, EIO);
+		g_assert_error (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT);
+		g_assert_cmpstr (error->message, ==, "TNEF input timed out");
 		g_clear_error (&error);
 		g_assert_cmpuint (diagnostics.counts[GMIME_TNEF_COMPLIANCE_VIOLATION_TRUNCATED_STREAM], ==, 0);
 		g_object_unref (reader);
@@ -1277,6 +1287,40 @@ test_depth_budget_and_counts (void)
 }
 
 static void
+test_temporary_stream_validation (void)
+{
+	GMimeStream *output = g_mime_stream_mem_new ();
+	TestStream *temporary = g_object_new (test_stream_get_type (), NULL);
+	GMimeTnefWriter *writer = g_mime_tnef_writer_new (output, 1252, 0, NULL);
+	GMimeStream *child;
+	GError *error = NULL;
+
+	g_mime_tnef_writer_set_temporary_stream_factory (writer, temporary_factory, temporary, NULL);
+	temporary->fail_after = 0;
+	g_assert_null (g_mime_tnef_writer_open_attribute_stream (writer, GMIME_TNEF_ATTRIBUTE_TAG_SUBJECT, &error));
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NO_SPACE);
+	g_assert_cmpstr (error->message, ==, "TNEF output is full");
+	g_clear_error (&error);
+
+	temporary->fail_after = G_MAXINT64;
+	g_assert_cmpint (g_mime_stream_write (temporary->inner, "x", 1, NULL, &error), ==, 1);
+	g_assert_null (g_mime_tnef_writer_open_attribute_stream (writer, GMIME_TNEF_ATTRIBUTE_TAG_SUBJECT, &error));
+	g_assert_error (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION);
+	g_clear_error (&error);
+
+	g_mime_tnef_writer_set_temporary_stream_factory (writer, NULL, NULL, NULL);
+	child = g_mime_tnef_writer_open_attribute_stream (writer, GMIME_TNEF_ATTRIBUTE_TAG_SUBJECT, &error);
+	g_assert_no_error (error);
+	g_assert_nonnull (child);
+	g_assert_cmpint (g_mime_stream_close (child, NULL, &error), ==, 0);
+	CHECK (g_mime_tnef_writer_close (writer, &error));
+	g_object_unref (child);
+	g_object_unref (writer);
+	g_object_unref (temporary);
+	g_object_unref (output);
+}
+
+static void
 test_writer_errors (void)
 {
 	TestStream *stream, *temporary;
@@ -1293,7 +1337,7 @@ test_writer_errors (void)
 			stream->zero_write = i == 0;
 			stream->fail_after = i == 1 ? 12 : G_MAXINT64;
 			g_assert_false (g_mime_tnef_writer_close (writer, &error));
-			g_assert_error (error, GMIME_ERROR, EIO);
+			g_assert_error (error, G_IO_ERROR, (i == 0 ? g_io_error_from_errno (EIO) : G_IO_ERROR_NO_SPACE));
 			g_clear_error (&error);
 		} else {
 			properties = g_mime_tnef_writer_open_property_writer (writer,
@@ -1311,30 +1355,63 @@ test_writer_errors (void)
 			g_object_unref (properties);
 		}
 		g_assert_false (g_mime_tnef_writer_flush (writer, &error));
-		g_assert_nonnull (error);
+		if (i == 1) {
+			g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NO_SPACE);
+			g_assert_cmpstr (error->message, ==, "TNEF output is full");
+		} else {
+			g_assert_nonnull (error);
+		}
 		g_clear_error (&error);
 		g_object_unref (writer);
 		g_object_unref (stream);
 	}
-	stream = g_object_new (test_stream_get_type (), NULL);
-	temporary = g_object_new (test_stream_get_type (), NULL);
-	writer = g_mime_tnef_writer_new (GMIME_STREAM (stream), 1252, 0, &error);
-	g_mime_tnef_writer_set_temporary_stream_factory (writer, temporary_factory, temporary, NULL);
-	properties = g_mime_tnef_writer_open_property_writer (writer, GMIME_TNEF_ATTRIBUTE_TAG_MAPI_PROPERTIES, &error);
-	g_assert_no_error (error);
-	write_tag (properties, 0x2000, GMIME_TNEF_PROPERTY_TYPE_BINARY);
-	child = g_mime_tnef_property_writer_open_value_stream (properties, &error);
-	g_assert_cmpint (g_mime_stream_write (child, "x", 1), ==, 1);
-	temporary->fail_seek = TRUE;
-	g_assert_cmpint (g_mime_stream_close (child), ==, -1);
-	g_assert_false (g_mime_tnef_property_writer_close (properties, &error));
-	g_assert_error (error, GMIME_ERROR, EIO);
-	g_clear_error (&error);
-	g_object_unref (child);
-	g_object_unref (properties);
-	g_object_unref (writer);
-	g_object_unref (temporary);
-	g_object_unref (stream);
+	for (i = 0; i < 4; i++) {
+		gboolean fail_write = (i & 1) != 0;
+		int code = fail_write ? G_IO_ERROR_NO_SPACE : G_IO_ERROR_NOT_SUPPORTED;
+
+		stream = g_object_new (test_stream_get_type (), NULL);
+		temporary = g_object_new (test_stream_get_type (), NULL);
+		writer = g_mime_tnef_writer_new (GMIME_STREAM (stream), 1252, 0, &error);
+		g_mime_tnef_writer_set_temporary_stream_factory (writer, temporary_factory, temporary, NULL);
+		properties = g_mime_tnef_writer_open_property_writer (writer, GMIME_TNEF_ATTRIBUTE_TAG_MAPI_PROPERTIES, &error);
+		g_assert_no_error (error);
+		if (i < 2) {
+			write_tag (properties, 0x2000, GMIME_TNEF_PROPERTY_TYPE_BINARY);
+			child = g_mime_tnef_property_writer_open_value_stream (properties, &error);
+		} else {
+			write_tag (properties, GMIME_TNEF_PROPERTY_ID_RTF_COMPRESSED, GMIME_TNEF_PROPERTY_TYPE_BINARY);
+			child = g_mime_tnef_property_writer_open_rtf_compressed_stream (properties, !fail_write, &error);
+		}
+		g_assert_no_error (error);
+		if (fail_write) {
+			temporary->fail_after = 0;
+			g_assert_cmpint (g_mime_stream_write (child, "x", 1, NULL, NULL), ==, -1);
+			if (i >= 2) {
+				g_assert_cmpint (g_mime_stream_flush (child, NULL, &error), ==, -1);
+				g_assert_error (error, G_IO_ERROR, code);
+				g_assert_cmpstr (error->message, ==, "TNEF output is full");
+				g_clear_error (&error);
+			}
+		} else {
+			g_assert_cmpint (g_mime_stream_write (child, "x", 1, NULL, NULL), ==, 1);
+			temporary->fail_seek = TRUE;
+		}
+		g_assert_cmpint (g_mime_stream_close (child, NULL, &error), ==, -1);
+		g_assert_error (error, G_IO_ERROR, code);
+		g_clear_error (&error);
+		g_assert_false (g_mime_tnef_property_writer_close (properties, &error));
+		g_assert_error (error, G_IO_ERROR, code);
+		g_clear_error (&error);
+		g_assert_false (g_mime_tnef_writer_flush (writer, &error));
+		g_assert_error (error, G_IO_ERROR, code);
+		g_assert_cmpstr (error->message, ==, (fail_write ? "TNEF output is full" : "TNEF temporary stream cannot seek"));
+		g_clear_error (&error);
+		g_object_unref (child);
+		g_object_unref (properties);
+		g_object_unref (writer);
+		g_object_unref (temporary);
+		g_object_unref (stream);
+	}
 }
 
 static void
@@ -1355,7 +1432,7 @@ test_fixture (gconstpointer user_data)
 	gsize expected_length;
 
 	CHECK (g_file_get_contents (path, &data, &length, &error));
-	stream = g_mime_stream_mem_new_with_buffer (data, length);
+	stream = g_mime_stream_mem_new_with_buffer (data, length, NULL);
 	reader = g_mime_tnef_reader_new (stream, NULL);
 	while (g_mime_tnef_reader_read (reader, &error)) {
 		GMimeTnefAttributeTag tag = g_mime_tnef_reader_get_tag (reader);
@@ -1423,8 +1500,8 @@ test_tnef_part (void)
 	for (i = 0; i < G_N_ELEMENTS (subtypes); i++) {
 		char *wire = g_strdup_printf ("Content-Type: application/%s; charset=windows-1251\r\n"
 					      "Content-Transfer-Encoding: base64\r\n\r\n%s\r\n", subtypes[i], encoded);
-		GMimeStream *stream = g_mime_stream_mem_new_with_buffer (wire, strlen (wire));
-		GMimeEntity *entity = g_mime_entity_load (NULL, stream, &error);
+		GMimeStream *stream = g_mime_stream_mem_new_with_buffer (wire, strlen (wire), NULL);
+		GMimeEntity *entity = g_mime_entity_load (NULL, stream, NULL, &error);
 		GMimeTnefMessage *first, *second;
 
 		g_assert_no_error (error);
@@ -1477,6 +1554,7 @@ main (int argc, char **argv)
 	g_test_add_func ("/tnef/text-encodings", test_text_encodings);
 	g_test_add_func ("/tnef/depth-budget-and-counts", test_depth_budget_and_counts);
 	g_test_add_func ("/tnef/writer-errors", test_writer_errors);
+	g_test_add_func ("/tnef/temporary-stream-validation", test_temporary_stream_validation);
 	for (i = 0; i < G_N_ELEMENTS (fixtures); i++) {
 		char *name = g_strdup_printf ("/tnef/fixtures/%s", fixtures[i]);
 		g_test_add_data_func (name, fixtures[i], test_fixture);

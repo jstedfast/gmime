@@ -44,7 +44,7 @@ struct _GMimeStreamNullClass {
 
 GMimeStream *g_mime_stream_null_new (void);
 
-int g_mime_stream_null_set_length (GMimeStreamNull *stream, gint64 length);
+int g_mime_stream_null_set_length (GMimeStreamNull *stream, gint64 length, GError **error);
 
 void g_mime_stream_null_set_count_newlines (GMimeStreamNull *stream, gboolean count);
 gboolean g_mime_stream_null_get_count_newlines (GMimeStreamNull *stream);

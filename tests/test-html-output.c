@@ -43,12 +43,12 @@ typedef GMimeStreamClass OutputTestStreamClass;
 G_DEFINE_FINAL_TYPE (OutputTestStream, output_test_stream, GMIME_TYPE_STREAM)
 
 static ssize_t
-test_read (GMimeStream *base, char *buffer, size_t length)
+test_read (GMimeStream *base, char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	OutputTestStream *test_stream = (OutputTestStream *) base;
 
 	if (test_stream->fail_read) {
-		errno = EIO;
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT, "Text source timed out");
 		return -1;
 	}
 
@@ -59,7 +59,7 @@ test_read (GMimeStream *base, char *buffer, size_t length)
 }
 
 static ssize_t
-test_write (GMimeStream *base, const char *buffer, size_t length)
+test_write (GMimeStream *base, const char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	OutputTestStream *test_stream = (OutputTestStream *) base;
 
@@ -82,14 +82,18 @@ test_eos (GMimeStream *base)
 }
 
 static int
-test_flush (GMimeStream *base)
+test_flush (GMimeStream *base, GCancellable *cancellable, GError **error)
 {
-	errno = EIO;
-	return ((OutputTestStream *) base)->fail_flush ? -1 : 0;
+	if (((OutputTestStream *) base)->fail_flush) {
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_BROKEN_PIPE, "HTML destination disconnected");
+		return -1;
+	}
+
+	return 0;
 }
 
 static int
-test_close (GMimeStream *base)
+test_close (GMimeStream *base, GCancellable *cancellable, GError **error)
 {
 	((OutputTestStream *) base)->closes++;
 	return 0;
@@ -178,7 +182,7 @@ test_writer (void)
 	g_assert_cmpmem (bytes->data, bytes->len, "<a href=\"\" =javascript:x>&lt;&amp;&quot;&#39;&#128561;</a><br/>",
 			 strlen ("<a href=\"\" =javascript:x>&lt;&amp;&quot;&#39;&#128561;</a><br/>"));
 	g_object_unref (writer);
-	g_assert_cmpint (g_mime_stream_write_string (stream, "open"), ==, 4);
+	g_assert_cmpint (g_mime_stream_write_string (stream, "open", NULL, NULL), ==, 4);
 	g_object_unref (stream);
 }
 
@@ -1086,13 +1090,13 @@ test_callbacks_errors (void)
 	reader->fail_read = TRUE;
 	g_assert_false (
 		g_mime_text_converter_convert (base, GMIME_STREAM (reader), GMIME_STREAM (writer), &error));
-	g_assert_error (error, GMIME_ERROR, EIO);
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT);
 	g_clear_error (&error);
 	reader->fail_read = FALSE;
 	writer->fail_write = TRUE;
 	g_assert_false (
 		g_mime_text_converter_convert (base, GMIME_STREAM (reader), GMIME_STREAM (writer), &error));
-	g_assert_error (error, GMIME_ERROR, ENOSPC);
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NO_SPACE);
 	g_clear_error (&error);
 	g_assert_cmpuint (reader->closes, ==, 0);
 	g_assert_cmpuint (writer->closes, ==, 0);
@@ -1101,12 +1105,48 @@ test_callbacks_errors (void)
 	g_object_unref (converter);
 }
 
+static void
+test_stream_errors (void)
+{
+	OutputTestStream *stream = g_object_new (output_test_stream_get_type (), NULL);
+	GMimeHtmlWriter *writer = g_mime_html_writer_new (GMIME_STREAM (stream));
+	GMimeTextPart *part = g_mime_text_part_new ();
+	GMimeContent *content = g_mime_content_new_with_stream (GMIME_STREAM (stream), GMIME_CONTENT_ENCODING_UNSPECIFIED);
+	const char *charset = NULL;
+	GError *error = NULL;
+
+	stream->fail_flush = TRUE;
+	g_assert_false (g_mime_html_writer_flush (writer, &error));
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_BROKEN_PIPE);
+	g_assert_cmpstr (error->message, ==, "HTML destination disconnected");
+	g_clear_error (&error);
+
+	stream->fail_read = TRUE;
+	stream->length = 1;
+	g_assert_false (g_mime_charset_try_get_bom_encoding_from_stream (GMIME_STREAM (stream), &charset, &error));
+	g_assert_null (charset);
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT);
+	g_assert_cmpstr (error->message, ==, "Text source timed out");
+	g_clear_error (&error);
+	g_mime_part_set_content (GMIME_PART (part), content);
+	g_assert_null (g_mime_text_previewer_get_preview_text_from_part (part, &error));
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT);
+	g_assert_cmpstr (error->message, ==, "Text source timed out");
+	g_clear_error (&error);
+
+	g_object_unref (content);
+	g_object_unref (part);
+	g_object_unref (writer);
+	g_object_unref (stream);
+}
+
 int
 main (int argc, char **argv)
 {
 	g_test_init (&argc, &argv, NULL);
 	g_mime_init ();
 	g_test_add_func ("/html-output/writer", test_writer);
+	g_test_add_func ("/html-output/stream-errors", test_stream_errors);
 	g_test_add_func ("/html-output/plain-flowed", test_plain_flowed);
 	g_test_add_func ("/html-output/preserve-whitespace", test_preserve_whitespace);
 	g_test_add_func ("/html-output/line-callback", test_line_callback);

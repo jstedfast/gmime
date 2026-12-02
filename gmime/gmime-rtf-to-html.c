@@ -22,7 +22,6 @@
 #include <config.h>
 #endif
 
-#include <errno.h>
 #include <string.h>
 
 #include "gmime-rtf-to-html.h"
@@ -477,7 +476,6 @@ typedef struct {
 	GString *pending;
 	gsize position;
 	gboolean eof;
-	GError *error;
 } EncapsulatedHtmlStream;
 
 typedef GMimeStreamClass EncapsulatedHtmlStreamClass;
@@ -485,27 +483,20 @@ typedef GMimeStreamClass EncapsulatedHtmlStreamClass;
 G_DEFINE_FINAL_TYPE (EncapsulatedHtmlStream, encapsulated_html_stream, GMIME_TYPE_STREAM)
 
 static ssize_t
-extracted_read (GMimeStream *base, char *buffer, size_t length)
+extracted_read (GMimeStream *base, char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	EncapsulatedHtmlStream *self = (EncapsulatedHtmlStream *) base;
 	gsize n;
 
 	while (self->position == self->pending->len) {
-		if (self->error) {
-			errno = EIO;
-			return -1;
-		}
-
 		if (self->eof)
 			return 0;
 
 		g_string_truncate (self->pending, 0);
 		self->position = 0;
 
-		if (!_g_mime_rtf_interpreter_step (self->interpreter, &self->eof, &self->error)) {
-			errno = EIO;
+		if (!_g_mime_rtf_interpreter_step (self->interpreter, &self->eof, error))
 			return -1;
-		}
 	}
 
 	n = MIN (length, self->pending->len - self->position);
@@ -545,7 +536,6 @@ convert_extracted (RenderState *state, GMimeRtfInterpreter *interpreter, gboolea
 	GMimeTextConverter *base = (GMimeTextConverter *) options;
 	GMimeHtmlToHtml *filter = options->extracted_html;
 	GMimeTextConverter *html = (GMimeTextConverter *) filter;
-	GError *html_error = NULL;
 	gboolean ok;
 
 	stream->interpreter = interpreter;
@@ -559,15 +549,7 @@ convert_extracted (RenderState *state, GMimeRtfInterpreter *interpreter, gboolea
 	g_mime_html_to_html_set_output_html_fragment (filter, options->fragment);
 
 	/* Already UTF-8: charset conversion and flushing belong to the outer converter. */
-	ok = GMIME_TEXT_CONVERTER_GET_CLASS (html)->convert (html, (GMimeStream *) stream, output, &html_error);
-
-	if (stream->error) {
-		g_clear_error (&html_error);
-		g_propagate_error (error, g_steal_pointer (&stream->error));
-		ok = FALSE;
-	} else if (html_error) {
-		g_propagate_error (error, html_error);
-	}
+	ok = GMIME_TEXT_CONVERTER_GET_CLASS (html)->convert (html, (GMimeStream *) stream, output, error);
 
 	g_mime_text_converter_set_header (html, NULL);
 	g_mime_text_converter_set_footer (html, NULL);

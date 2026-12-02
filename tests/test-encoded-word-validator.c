@@ -64,7 +64,7 @@ assert_words (GArray *issues, guint invalid, guint placement)
 static GMimeStream *
 new_input (const char *wire, gboolean chunked)
 {
-	GMimeStream *input = g_mime_stream_mem_new_with_buffer (wire, strlen (wire));
+	GMimeStream *input = g_mime_stream_mem_new_with_buffer (wire, strlen (wire), NULL);
 	GMimeStream *stream;
 
 	if (!chunked)
@@ -84,7 +84,7 @@ read_issues (const char *wire, gboolean chunked, GMimeComplianceOptions *options
 
 	g_mime_reader_set_compliance_options (reader, options);
 	g_mime_reader_set_compliance_logger (reader, collect_issue, issues, NULL);
-	g_assert_true (g_mime_reader_read_message (reader, &error));
+	g_assert_true (g_mime_reader_read_message (reader, NULL, &error));
 	g_assert_no_error (error);
 	g_object_unref (reader);
 	g_object_unref (stream);
@@ -322,7 +322,7 @@ test_base64_pad_bits_gating (void)
 				g_mime_parser_set_compliance_options (parser, options);
 				if (logging)
 					g_mime_parser_set_compliance_logger (parser, collect_issue, issues, NULL);
-				message = g_mime_parser_construct_message (parser, NULL, &error);
+				message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (message);
 				g_assert_cmpstr (g_mime_message_get_subject (message), ==, "f");
@@ -331,10 +331,10 @@ test_base64_pad_bits_gating (void)
 				g_assert_cmpstr (g_mime_internet_address_get_name (address), ==, "fo");
 				part = g_mime_message_get_mime_part (message);
 				g_assert_true (GMIME_IS_PART (part));
-				g_assert_cmpint (g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (part)), decoded), ==, 2);
+				g_assert_cmpint (g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (part)), decoded, NULL, NULL), ==, 2);
 				bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (decoded));
 				g_assert_cmpmem (bytes->data, bytes->len, "fo", 2);
-				g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), NULL, output), >, 0);
+				g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), NULL, output, NULL, NULL), >, 0);
 				bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 				if (!baseline)
 					baseline = g_byte_array_ref (bytes);
@@ -397,10 +397,10 @@ test_gating_and_preservation (void)
 				g_mime_parser_set_compliance_options (parser, options);
 				if (logging)
 					g_mime_parser_set_compliance_logger (parser, collect_issue, issues, NULL);
-				message = g_mime_parser_construct_message (parser, NULL, &error);
+				message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (message);
-				g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), NULL, output), >, 0);
+				g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), NULL, output, NULL, NULL), >, 0);
 				bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 				if (baseline) {
 					g_assert_cmpmem (bytes->data, bytes->len, baseline->data, baseline->len);
@@ -665,7 +665,7 @@ test_limits_and_scale (void)
 			GError *error = NULL;
 
 			g_mime_reader_set_compliance_logger (reader, collect_issue, issues, NULL);
-			g_assert_false (g_mime_reader_read_message (reader, &error));
+			g_assert_false (g_mime_reader_read_message (reader, NULL, &error));
 			g_assert_nonnull (error);
 			g_clear_error (&error);
 			assert_words (issues, 0, 0);

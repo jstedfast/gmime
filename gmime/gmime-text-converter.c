@@ -22,7 +22,6 @@
 #include <config.h>
 #endif
 
-#include <errno.h>
 #include <string.h>
 
 #include "gmime-text-converter.h"
@@ -81,14 +80,6 @@ G_DEFINE_ABSTRACT_TYPE_WITH_PRIVATE (GMimeTextConverter, g_mime_text_converter, 
 G_DEFINE_FINAL_TYPE (GMimeTextToText, g_mime_text_to_text, GMIME_TYPE_TEXT_CONVERTER)
 G_DEFINE_FINAL_TYPE (GMimeTextToFlowed, g_mime_text_to_flowed, GMIME_TYPE_TEXT_CONVERTER)
 G_DEFINE_FINAL_TYPE (GMimeFlowedToText, g_mime_flowed_to_text, GMIME_TYPE_TEXT_CONVERTER)
-
-static gboolean
-text_io_error (GError **error, int code, const char *operation)
-{
-	g_set_error (error, GMIME_ERROR, code ? code : GMIME_ERROR_GENERAL, "Text conversion %s failed: %s", operation,
-		     code ? g_strerror (code) : "stream did not report an error");
-	return FALSE;
-}
 
 static void
 text_converter_finalize (GObject *object)
@@ -567,24 +558,12 @@ text_converter_convert (GMimeTextConverter *converter, GMimeStream *input, GMime
 	if (!klass->convert (converter, reader, writer, error))
 		goto done;
 
-	errno = 0;
-
-	if (g_mime_stream_flush (writer) < 0) {
-		text_io_error (error, errno, "flush");
+	if (g_mime_stream_flush (writer, NULL, error) < 0)
 		goto done;
-	}
 
 	success = TRUE;
 
 done:
-	if (!success) {
-		if (reader)
-			_g_mime_text_stream_propagate_error (reader, error);
-
-		if (writer)
-			_g_mime_text_stream_propagate_error (writer, error);
-	}
-
 	g_clear_object (&writer);
 	g_clear_object (&reader);
 	priv->active = FALSE;
@@ -606,7 +585,7 @@ done:
  * header/footer. Flushes output on success, without closing or rewinding either
  * stream. Output can be partial on failure. Shared backing storage must not
  * overlap. Invalid or unrepresentable characters are reported in %G_CONVERT_ERROR;
- * I/O errors use %GMIME_ERROR with errno, or %GMIME_ERROR_GENERAL when unavailable.
+ * I/O errors are propagated from the stream that failed.
  * Encoding defaults to UTF-8 with no BOM detection or emission, except
  * that RTF converters default to Latin-1 input to preserve wire bytes.
  *
@@ -648,7 +627,9 @@ g_mime_text_converter_convert_to_string (GMimeTextConverter *converter, const ch
 	if (length == -1)
 		length = strlen (text);
 
-	input = g_mime_stream_mem_new_with_buffer (text, length);
+	if (!(input = g_mime_stream_mem_new_with_buffer (text, length, error)))
+		return NULL;
+
 	output = g_mime_stream_mem_new ();
 
 	if (text_converter_convert (converter, input, output, FALSE, error)) {

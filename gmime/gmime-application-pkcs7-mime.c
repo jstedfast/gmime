@@ -24,7 +24,6 @@
 #endif
 
 #include <string.h>
-#include <errno.h>
 #include <zlib.h>
 
 #include "gmime-application-pkcs7-mime.h"
@@ -229,27 +228,23 @@ cms_invalid (GError **error)
 	return FALSE;
 }
 
-static gboolean
-cms_io_error (GError **error)
+static ssize_t
+cms_read_bytes (CmsReader *reader, unsigned char *buffer, size_t length)
 {
-	int errsv = errno;
+	ssize_t nread = g_mime_stream_read (reader->stream, (char *) buffer, length, NULL, reader->error);
 
-	g_set_error (error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-		     _("CMS I/O failed: %s"),
-		     errsv ? g_strerror (errsv) : "unknown I/O error");
+	if (!nread && !g_mime_stream_eos (reader->stream)) {
+		g_set_error_literal (reader->error, G_IO_ERROR, G_IO_ERROR_FAILED, _("CMS stream made no progress."));
+		return -1;
+	}
 
-	return FALSE;
+	return nread;
 }
 
 static gboolean
 cms_write (GMimeStream *stream, const void *buffer, size_t length, GError **error)
 {
-	errno = 0;
-
-	if (_g_mime_stream_write_all (stream, buffer, length) == -1)
-		return cms_io_error (error);
-
-	return TRUE;
+	return _g_mime_stream_write_all (stream, buffer, length, NULL, error) >= 0;
 }
 
 static guint64
@@ -274,11 +269,10 @@ cms_read (CmsReader *reader, unsigned char *buffer, size_t length)
 	}
 
 	while (length) {
-		errno = 0;
-		nread = g_mime_stream_read (reader->stream, (char *) buffer, length);
+		nread = cms_read_bytes (reader, buffer, length);
 
 		if (nread < 0)
-			return cms_io_error (reader->error);
+			return FALSE;
 
 		if (nread == 0)
 			return cms_invalid (reader->error);
@@ -378,11 +372,10 @@ cms_at_end (CmsReader *reader, gboolean *at_end)
 		if (reader->position == cms_limit (reader))
 			return cms_invalid (reader->error);
 
-		errno = 0;
-		nread = g_mime_stream_read (reader->stream, (char *) &byte, 1);
+		nread = cms_read_bytes (reader, &byte, 1);
 
 		if (nread < 0)
-			return cms_io_error (reader->error);
+			return FALSE;
 
 		if (nread == 0)
 			return cms_invalid (reader->error);
@@ -456,11 +449,10 @@ cms_finish (CmsReader *reader)
 			return FALSE;
 	}
 
-	errno = 0;
-	nread = g_mime_stream_read (reader->stream, (char *) &byte, 1);
+	nread = cms_read_bytes (reader, &byte, 1);
 
-	if (nread < 0 || (!nread && !g_mime_stream_eos (reader->stream)))
-		return cms_io_error (reader->error);
+	if (nread < 0)
+		return FALSE;
 
 	return nread ? cms_invalid (reader->error) : TRUE;
 }
@@ -739,10 +731,7 @@ g_mime_application_pkcs7_mime_compress (GMimeEntity *entity, GError **err)
 	g_mime_format_options_set_newline_format (options, GMIME_NEWLINE_FORMAT_DOS);
 	stream = g_mime_stream_mem_new ();
 
-	errno = 0;
-
-	if (g_mime_entity_write_to_stream (entity, options, stream) == -1) {
-		cms_io_error (err);
+	if (g_mime_entity_write_to_stream (entity, options, stream, NULL, err) == -1) {
 		g_mime_format_options_unref (options);
 		g_object_unref (stream);
 		return NULL;
@@ -812,7 +801,9 @@ g_mime_application_pkcs7_mime_compress (GMimeEntity *entity, GError **err)
 	    !cms_write (encoded, bytes->data, bytes->len, err))
 		goto done;
 
-	g_mime_stream_reset (encoded);
+	if (g_mime_stream_reset (encoded, NULL, err) < 0)
+		goto done;
+
 	pkcs7_mime = g_mime_application_pkcs7_mime_new (GMIME_SECURE_MIME_TYPE_COMPRESSED_DATA);
 	content = g_mime_content_new_with_stream (encoded, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	g_mime_part_set_content ((GMimePart *) pkcs7_mime, content);
@@ -877,11 +868,8 @@ g_mime_application_pkcs7_mime_decompress (GMimeApplicationPkcs7Mime *pkcs7_mime,
 		return NULL;
 	}
 
-	errno = 0;
-	if (!(compressed = g_mime_content_open (content))) {
-		cms_io_error (err);
+	if (!(compressed = g_mime_content_open (content, err)))
 		return NULL;
-	}
 
 	reader.stream = compressed;
 	reader.error = err;
@@ -927,17 +915,9 @@ g_mime_application_pkcs7_mime_decompress (GMimeApplicationPkcs7Mime *pkcs7_mime,
 	if (valid)
 		valid = cms_finish (&reader);
 
-	if (valid) {
-		errno = 0;
-
-		if (g_mime_stream_flush ((GMimeStream *) filtered) == -1)
-			valid = cms_io_error (err);
-	}
-
-	if (valid) {
-		g_mime_stream_reset (stream);
-		decompressed = g_mime_entity_load (NULL, stream, err);
-	}
+	if (valid && g_mime_stream_flush ((GMimeStream *) filtered, NULL, err) >= 0 &&
+	    g_mime_stream_reset (stream, NULL, err) >= 0)
+		decompressed = g_mime_entity_load (NULL, stream, NULL, err);
 
 	g_object_unref (filtered);
 	g_object_unref (stream);
@@ -1000,11 +980,8 @@ g_mime_application_pkcs7_mime_unwrap (GMimeApplicationPkcs7Mime *pkcs7_mime, GEr
 		return NULL;
 	}
 
-	errno = 0;
-	if (!(input = g_mime_content_open (content))) {
-		cms_io_error (err);
+	if (!(input = g_mime_content_open (content, err)))
 		return NULL;
-	}
 
 	reader.stream = input;
 	reader.error = err;
@@ -1072,13 +1049,11 @@ g_mime_application_pkcs7_mime_unwrap (GMimeApplicationPkcs7Mime *pkcs7_mime, GEr
 	    !cms_finish (&reader))
 		goto done;
 
-	errno = 0;
-	if (g_mime_stream_flush ((GMimeStream *) filtered) == -1 || g_mime_stream_reset (stream) == -1) {
-		cms_io_error (err);
+	if (g_mime_stream_flush ((GMimeStream *) filtered, NULL, err) < 0 ||
+	    g_mime_stream_reset (stream, NULL, err) < 0)
 		goto done;
-	}
 
-	entity = g_mime_entity_load (NULL, stream, err);
+	entity = g_mime_entity_load (NULL, stream, NULL, err);
 
 	if (!entity && (!err || !*err))
 		g_set_error_literal (err, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR,
@@ -1152,14 +1127,13 @@ g_mime_application_pkcs7_mime_encrypt (gpgme_ctx_t ctx, GMimeEntity *entity, gpg
 	gpgme_set_textmode (ctx, textmode);
 	gpgme_set_armor (ctx, armor);
 
-	if (!success) {
+	if (!success || g_mime_stream_reset (ciphertext, NULL, err) < 0) {
 		g_object_unref (ciphertext);
 		g_object_unref (stream);
 		return NULL;
 	}
 	
 	g_object_unref (stream);
-	g_mime_stream_reset (ciphertext);
 	
 	/* construct the application/pkcs7-mime part */
 	pkcs7_mime = g_mime_application_pkcs7_mime_new (GMIME_SECURE_MIME_TYPE_ENVELOPED_DATA);
@@ -1280,14 +1254,13 @@ g_mime_application_pkcs7_mime_sign (gpgme_ctx_t ctx, GMimeEntity *entity,
 	gpgme_set_textmode (ctx, textmode);
 	gpgme_set_armor (ctx, armor);
 
-	if (!success) {
+	if (!success || g_mime_stream_reset (ciphertext, NULL, err) < 0) {
 		g_object_unref (ciphertext);
 		g_object_unref (stream);
 		return NULL;
 	}
 	
 	g_object_unref (stream);
-	g_mime_stream_reset (ciphertext);
 	
 	/* construct the application/pkcs7-mime part */
 	pkcs7_mime = g_mime_application_pkcs7_mime_new (GMIME_SECURE_MIME_TYPE_SIGNED_DATA);

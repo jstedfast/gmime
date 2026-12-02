@@ -202,16 +202,16 @@ test_content_encoding_parser (void)
 	testsuite_check ("Parsed content uses encoding-name delimiters and legacy hyphenated aliases");
 	for (i = 0; i < G_N_ELEMENTS (cases); i++) {
 		text = g_strdup_printf ("Content-Type: text/plain\nContent-Transfer-Encoding: %s\n\nSGVsbG8=", cases[i].name);
-		source = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+		source = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 		parser = g_mime_parser_new_with_stream (source);
-		entity = g_mime_parser_construct_part (parser, NULL, &error);
+		entity = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_true (GMIME_IS_PART (entity));
 		g_assert_cmpint (g_mime_part_get_content_encoding (GMIME_PART (entity)), ==, cases[i].encoding);
 		content = g_mime_part_get_content (GMIME_PART (entity));
 		g_assert_cmpint (g_mime_content_get_encoding (content), ==, cases[i].encoding);
 		decoded = g_mime_stream_mem_new ();
-		g_assert_cmpint (g_mime_content_decode_to_stream (content, decoded), ==, strlen (cases[i].decoded));
+		g_assert_cmpint (g_mime_content_decode_to_stream (content, decoded, NULL, NULL), ==, strlen (cases[i].decoded));
 		bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (decoded));
 		g_assert_cmpmem (bytes->data, bytes->len, cases[i].decoded, strlen (cases[i].decoded));
 		g_object_unref (decoded);
@@ -501,8 +501,8 @@ read_all_bytes (const char *path, gboolean is_text)
 		filtered = mem;
 	}
 	
-	g_mime_stream_write_to_stream (stream, filtered);
-	g_mime_stream_flush (filtered);
+	g_mime_stream_write_to_stream (stream, filtered, NULL, NULL);
+	g_mime_stream_flush (filtered, NULL, NULL);
 	g_object_unref (filtered);
 	g_object_unref (stream);
 	
@@ -533,7 +533,7 @@ test_encoder (GMimeContentEncoding encoding, GByteArray *photo, GByteArray *expe
 	g_mime_stream_mem_set_owner ((GMimeStreamMem *) ostream, FALSE);
 	
 	if (encoding == GMIME_CONTENT_ENCODING_UUENCODE)
-		g_mime_stream_write_string (ostream, "begin 644 photo.jpg\n");
+		g_mime_stream_write_string (ostream, "begin 644 photo.jpg\n", NULL, NULL);
 	
 	/* create the filtered stream that will do all of the encoding for us */
 	filtered = g_mime_stream_filter_new (ostream);
@@ -541,21 +541,21 @@ test_encoder (GMimeContentEncoding encoding, GByteArray *photo, GByteArray *expe
 	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 	
-	while ((nread = g_mime_stream_read (istream, buf, size)) > 0) {
+	while ((nread = g_mime_stream_read (istream, buf, size, NULL, NULL)) > 0) {
 		nwritten = 0;
 		
 		do {
-			if ((n = g_mime_stream_write (GMIME_STREAM (filtered), buf + nwritten, nread - nwritten)) > 0)
+			if ((n = g_mime_stream_write (GMIME_STREAM (filtered), buf + nwritten, nread - nwritten, NULL, NULL)) > 0)
 				nwritten += n;
 		} while (nwritten < nread);
 	}
 	
-	g_mime_stream_flush (GMIME_STREAM (filtered));
+	g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL);
 	g_object_unref (filtered);
 	g_object_unref (istream);
 	
 	if (encoding == GMIME_CONTENT_ENCODING_UUENCODE)
-		g_mime_stream_write_string (ostream, "end\n");
+		g_mime_stream_write_string (ostream, "end\n", NULL, NULL);
 	
 	g_object_unref (ostream);
 	
@@ -580,8 +580,8 @@ test_encoder (GMimeContentEncoding encoding, GByteArray *photo, GByteArray *expe
 error:
 	path = g_strdup_printf ("%s.encode.%zu.txt", name, size);
 	ostream = g_mime_stream_fs_open (path, O_CREAT | O_TRUNC | O_RDWR, 0644, NULL);
-	g_mime_stream_write (ostream, (const char *) actual->data, actual->len);
-	g_mime_stream_flush (ostream);
+	g_mime_stream_write (ostream, (const char *) actual->data, actual->len, NULL, NULL);
+	g_mime_stream_flush (ostream, NULL, NULL);
 	g_object_unref (ostream);
 	
 	g_byte_array_free (actual, TRUE);
@@ -616,16 +616,16 @@ test_decoder (GMimeContentEncoding encoding, GByteArray *encoded, GByteArray *ex
 	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 	
-	while ((nread = g_mime_stream_read (istream, buf, size)) > 0) {
+	while ((nread = g_mime_stream_read (istream, buf, size, NULL, NULL)) > 0) {
 		nwritten = 0;
 		
 		do {
-			if ((n = g_mime_stream_write (GMIME_STREAM (filtered), buf + nwritten, nread - nwritten)) > 0)
+			if ((n = g_mime_stream_write (GMIME_STREAM (filtered), buf + nwritten, nread - nwritten, NULL, NULL)) > 0)
 				nwritten += n;
 		} while (nwritten < nread);
 	}
 	
-	g_mime_stream_flush (GMIME_STREAM (filtered));
+	g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL);
 	g_object_unref (filtered);
 	g_object_unref (istream);
 	g_object_unref (ostream);
@@ -651,8 +651,8 @@ test_decoder (GMimeContentEncoding encoding, GByteArray *encoded, GByteArray *ex
 error:
 	path = g_strdup_printf ("%s.decode.%zu.txt", name, size);
 	ostream = g_mime_stream_fs_open (path, O_CREAT | O_TRUNC | O_RDWR, 0644, NULL);
-	g_mime_stream_write (ostream, (const char *) actual->data, actual->len);
-	g_mime_stream_flush (ostream);
+	g_mime_stream_write (ostream, (const char *) actual->data, actual->len, NULL, NULL);
+	g_mime_stream_flush (ostream, NULL, NULL);
 	g_object_unref (ostream);
 	
 	g_byte_array_free (actual, TRUE);

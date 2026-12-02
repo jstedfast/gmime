@@ -45,7 +45,7 @@ typedef TestStreamOneByteClass ReaderInputClass;
 G_DEFINE_TYPE (ReaderInput, reader_input, TEST_TYPE_STREAM_ONEBYTE)
 
 static ssize_t
-reader_input_read (GMimeStream *stream, char *buffer, size_t length)
+reader_input_read (GMimeStream *stream, char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	ReaderInput *input = (ReaderInput *) stream;
 	ssize_t nread;
@@ -60,7 +60,7 @@ reader_input_read (GMimeStream *stream, char *buffer, size_t length)
 		return -1;
 	}
 	length = MIN (length, MIN (input->chunk, input->fail_after - input->bytes_read));
-	nread = g_mime_stream_read (input->parent_instance.source, buffer, length);
+	nread = g_mime_stream_read (input->parent_instance.source, buffer, length, cancellable, error);
 	if (nread > 0) {
 		input->bytes_read += nread;
 		input->read_length = nread;
@@ -69,7 +69,7 @@ reader_input_read (GMimeStream *stream, char *buffer, size_t length)
 }
 
 static gint64
-reader_input_tell (GMimeStream *stream)
+reader_input_tell (GMimeStream *stream, GError **error)
 {
 	ReaderInput *input = (ReaderInput *) stream;
 
@@ -77,18 +77,18 @@ reader_input_tell (GMimeStream *stream)
 		errno = ESPIPE;
 		return -1;
 	}
-	return input->origin + g_mime_stream_tell (input->parent_instance.source);
+	return input->origin + g_mime_stream_tell (input->parent_instance.source, error);
 }
 
 static int
-reader_input_reset (GMimeStream *stream)
+reader_input_reset (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	((ReaderInput *) stream)->resets++;
-	return g_mime_stream_reset (((ReaderInput *) stream)->parent_instance.source);
+	return g_mime_stream_reset (((ReaderInput *) stream)->parent_instance.source, cancellable, error);
 }
 
 static int
-reader_input_close (GMimeStream *stream)
+reader_input_close (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	((ReaderInput *) stream)->closes++;
 	return 0;
@@ -117,7 +117,7 @@ new_input (const char *data, gsize length, gsize chunk)
 {
 	ReaderInput *input = g_object_new (reader_input_get_type (), NULL);
 
-	input->parent_instance.source = g_mime_stream_mem_new_with_buffer (data, length);
+	input->parent_instance.source = g_mime_stream_mem_new_with_buffer (data, length, NULL);
 	input->chunk = chunk;
 	return input;
 }
@@ -129,6 +129,7 @@ typedef struct {
 	guint entities, max_entities, content_chunks;
 	gsize max_chunk;
 	guint stage, fail_stage, release_stage;
+	GCancellable *cancel_at_second_callback;
 	gboolean no_error, error_on_success, release;
 	GMimeReaderNewLineFormat newline_format;
 	gboolean trace_newlines, trace_reads, input_slices;
@@ -142,6 +143,12 @@ static gboolean
 record_callback (TestReader *reader, GError **error)
 {
 	reader->stage++;
+	if (reader->stage == 2 && reader->cancel_at_second_callback) {
+		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*!priv->reading*");
+		g_assert_false (g_mime_reader_read_headers ((GMimeReader *) reader, NULL, NULL));
+		g_test_assert_expected_messages ();
+		g_cancellable_cancel (reader->cancel_at_second_callback);
+	}
 	if (reader->release || reader->stage == reader->release_stage) {
 		reader->release = FALSE;
 		g_object_unref (reader);
@@ -453,7 +460,7 @@ test_headers (void)
 		TestReader *reader = new_reader (input, options);
 		GError *error = NULL;
 
-		g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, &error));
+		g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, NULL, &error));
 		g_assert_no_error (error);
 		g_assert_cmpstr (reader->trace->str, ==, expected);
 		g_assert_cmpint (g_mime_reader_tell ((GMimeReader *) reader), ==, 23);
@@ -502,7 +509,7 @@ test_reader_edge_cases (void)
 			TestReader *reader = new_reader (input, NULL);
 			GError *error = NULL;
 
-			g_assert_cmpint (g_mime_reader_read_headers ((GMimeReader *) reader, &error), ==, cases[i].success);
+			g_assert_cmpint (g_mime_reader_read_headers ((GMimeReader *) reader, NULL, &error), ==, cases[i].success);
 			g_assert_cmpuint (reader->stage, ==, cases[i].callbacks);
 			if (cases[i].success)
 				g_assert_no_error (error);
@@ -529,7 +536,7 @@ test_reader_edge_cases (void)
 			TestReader *reader = new_reader (input, NULL);
 			GError *error = NULL;
 
-			g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, &error));
+			g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_cmpuint (reader->stage, ==, 4);
 			g_assert_cmpint (g_mime_reader_tell ((GMimeReader *) reader), ==, wire->len - 4);
@@ -557,7 +564,7 @@ test_reader_limits_and_errors (void)
 		reader = new_reader (input, options);
 		/* Changing the original options must not change the reader's copy. */
 		g_mime_parser_options_set_max_header_length (options, 1);
-		result = g_mime_reader_read_headers ((GMimeReader *) reader, &error);
+		result = g_mime_reader_read_headers ((GMimeReader *) reader, NULL, &error);
 		g_assert_cmpint (result, ==, limit >= 10);
 		if (result) {
 			g_assert_no_error (error);
@@ -582,11 +589,11 @@ test_reader_limits_and_errors (void)
 			reader->fail_stage = stage;
 			reader->no_error = mode == 1;
 			reader->error_on_success = mode == 2;
-			g_assert_false (g_mime_reader_read_headers ((GMimeReader *) reader, &error));
+			g_assert_false (g_mime_reader_read_headers ((GMimeReader *) reader, NULL, &error));
 			g_assert_error (error, GMIME_ERROR, (mode == 1 ? GMIME_ERROR_GENERAL : GMIME_ERROR_NOT_SUPPORTED));
 			g_clear_error (&error);
 			reads = input->reads;
-			g_assert_false (g_mime_reader_read_headers ((GMimeReader *) reader, &error));
+			g_assert_false (g_mime_reader_read_headers ((GMimeReader *) reader, NULL, &error));
 			g_assert_error (error, GMIME_ERROR, (mode == 1 ? GMIME_ERROR_GENERAL : GMIME_ERROR_NOT_SUPPORTED));
 			g_assert_cmpuint (input->reads, ==, reads);
 			g_assert_cmpuint (reader->stage, ==, stage);
@@ -606,13 +613,43 @@ test_reader_limits_and_errors (void)
 
 			input->fail_after = offset;
 			input->unset_errno = missing_errno;
-			g_assert_false (g_mime_reader_read_headers ((GMimeReader *) reader, &error));
-			g_assert_error (error, GMIME_ERROR, (missing_errno ? GMIME_ERROR_GENERAL : EIO));
+			g_assert_false (g_mime_reader_read_headers ((GMimeReader *) reader, NULL, &error));
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 			g_clear_error (&error);
 			g_object_unref (reader);
 			g_object_unref (input);
 		}
 	}
+}
+
+static void
+test_reader_cancellation (void)
+{
+	static const char wire[] = "X: one\r\nY: two\r\n\r\nbody";
+	ReaderInput *input = new_input (wire, sizeof (wire) - 1, G_MAXSIZE);
+	TestReader *reader = new_reader (input, NULL);
+	GCancellable *cancellable = g_cancellable_new ();
+	GError *error = NULL;
+
+	reader->cancel_at_second_callback = cancellable;
+	g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, cancellable, &error));
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+	g_clear_error (&error);
+	g_assert_cmpuint (reader->stage, ==, 2);
+	g_assert_cmpuint (input->bytes_read, ==, sizeof (wire) - 1);
+	g_assert_false (g_mime_reader_read_entity ((GMimeReader *) reader, NULL, &error));
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+	g_clear_error (&error);
+	g_assert_cmpuint (reader->stage, ==, 2);
+
+	reader->cancel_at_second_callback = NULL;
+	g_object_unref (cancellable);
+	g_assert_cmpint (g_mime_stream_reset ((GMimeStream *) input, NULL, NULL), ==, 0);
+	g_mime_reader_set_stream ((GMimeReader *) reader, (GMimeStream *) input);
+	g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
+	g_assert_no_error (error);
+	g_object_unref (reader);
+	g_object_unref (input);
 }
 
 static void
@@ -625,36 +662,36 @@ test_reader_state (void)
 	GMimeReader *weak;
 	guint reads;
 
-	g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, &error));
+	g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, NULL, &error));
 	reads = input->reads;
-	g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, &error));
+	g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, NULL, &error));
 	g_assert_no_error (error);
 	/* The second block is buffered; its read-ahead only probes EOF. */
 	g_assert_cmpuint (input->reads, ==, reads + 1);
 	g_assert_cmpint (g_mime_reader_tell ((GMimeReader *) reader), ==, 12);
 	g_assert_nonnull (strstr (reader->trace->str, "B:6:3;"));
 	g_assert_true (g_mime_reader_eos ((GMimeReader *) reader));
-	g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, &error));
+	g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, NULL, &error));
 	g_assert_true (g_mime_reader_eos ((GMimeReader *) reader));
 	g_assert_true (g_str_has_suffix (reader->trace->str, "B:12:5;"));
 
 	/* Reinitialization clears sticky failures and starts a new line origin. */
 	g_mime_reader_set_stream ((GMimeReader *) reader, (GMimeStream *) input);
 	g_string_truncate (reader->trace, 0);
-	g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, &error));
+	g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, NULL, &error));
 	g_assert_cmpstr (reader->trace->str, ==, "B:12:1;");
 	g_object_unref (reader);
 	g_object_unref (input);
 
 	input = new_input ("garbage", 7, 1);
 	reader = new_reader (input, NULL);
-	g_assert_false (g_mime_reader_read_headers ((GMimeReader *) reader, &error));
+	g_assert_false (g_mime_reader_read_headers ((GMimeReader *) reader, NULL, &error));
 	g_clear_error (&error);
 	g_object_unref (input);
 	input = new_input ("X: a\n", 5, 1);
 	input->nonseekable = TRUE;
 	g_mime_reader_set_stream ((GMimeReader *) reader, (GMimeStream *) input);
-	g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, &error));
+	g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, NULL, &error));
 	g_assert_no_error (error);
 	g_assert_cmpint (g_mime_reader_tell ((GMimeReader *) reader), ==, 5);
 	g_assert_true (g_mime_reader_eos ((GMimeReader *) reader));
@@ -664,15 +701,15 @@ test_reader_state (void)
 	input = new_input ("\n", 1, 1);
 	input->origin = 100;
 	reader = new_reader (input, NULL);
-	g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, &error));
+	g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, NULL, &error));
 	g_assert_cmpstr (reader->trace->str, ==, "B:100:1;S:100:1:101;E:100:1:101:2;");
 	g_object_unref (reader);
 
 	input->origin = G_MAXINT64;
 	/* Reset only the test source, never the reader's stream. */
-	g_mime_stream_reset (input->parent_instance.source);
+	g_mime_stream_reset (input->parent_instance.source, NULL, NULL);
 	reader = new_reader (input, NULL);
-	g_assert_false (g_mime_reader_read_headers ((GMimeReader *) reader, &error));
+	g_assert_false (g_mime_reader_read_headers ((GMimeReader *) reader, NULL, &error));
 	g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
 	g_clear_error (&error);
 	g_object_unref (reader);
@@ -683,7 +720,7 @@ test_reader_state (void)
 	weak = (GMimeReader *) reader;
 	g_object_add_weak_pointer (G_OBJECT (reader), (gpointer *) &weak);
 	reader->release = TRUE;
-	g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, &error));
+	g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, NULL, &error));
 	g_assert_no_error (error);
 	g_assert_null (weak);
 	g_object_unref (input);
@@ -691,7 +728,7 @@ test_reader_state (void)
 	input = new_input (wire, strlen (wire), 1);
 	input->zero_read = TRUE;
 	reader = new_reader (input, NULL);
-	g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, &error));
+	g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, NULL, &error));
 	g_assert_cmpstr (reader->trace->str, ==, "B:0:1;");
 	g_assert_true (g_mime_reader_eos ((GMimeReader *) reader));
 	g_assert_cmpuint (input->reads, ==, 1);
@@ -719,11 +756,11 @@ test_reader_default_callbacks (void)
 	reader = g_mime_reader_new (options, (GMimeStream *) input);
 	g_mime_parser_options_set_detect_openpgp (options, FALSE);
 	g_assert_true (g_mime_parser_options_get_detect_openpgp (g_mime_reader_get_options (reader)));
-	g_assert_true (g_mime_reader_read_headers (reader, &error));
+	g_assert_true (g_mime_reader_read_headers (reader, NULL, &error));
 	g_assert_no_error (error);
 	g_assert_cmpint (g_mime_reader_tell (reader), ==, sizeof (wire) - 1);
 	g_assert_false (g_mime_reader_eos (reader));
-	g_assert_true (g_mime_reader_read_headers (reader, &error));
+	g_assert_true (g_mime_reader_read_headers (reader, NULL, &error));
 	g_assert_no_error (error);
 	g_assert_true (g_mime_reader_eos (reader));
 	g_assert_cmpuint (input->resets, ==, 0);
@@ -777,7 +814,7 @@ test_openpgp_option (void)
 								      construct == 3 ? "\1\1\1\1\n" : "",
 								      encoded ? "base64" : "7bit", body,
 								      construct == 3 ? "\n\1\1\1\1\n" : "");
-					GMimeStream *source = g_mime_stream_mem_new_with_buffer (wire, strlen (wire));
+					GMimeStream *source = g_mime_stream_mem_new_with_buffer (wire, strlen (wire), NULL);
 					GMimeStream *onebyte = test_stream_onebyte_new (source);
 					GMimeParser *parser = g_mime_parser_new_with_stream (onebyte);
 					GMimeEntity *entity;
@@ -790,9 +827,9 @@ test_openpgp_option (void)
 					else if (construct == 3)
 						g_mime_parser_set_format (parser, GMIME_FORMAT_MMDF);
 					if (construct == 0)
-						entity = g_mime_parser_construct_part (parser, options, &error);
+						entity = g_mime_parser_construct_part (parser, options, NULL, &error);
 					else
-						entity = GMIME_ENTITY (g_mime_parser_construct_message (parser, options, &error));
+						entity = GMIME_ENTITY (g_mime_parser_construct_message (parser, options, NULL, &error));
 					g_assert_no_error (error);
 					g_assert_nonnull (entity);
 					part = construct == 0 ? GMIME_PART (entity) : GMIME_PART (g_mime_message_get_mime_part (GMIME_MESSAGE (entity)));
@@ -828,7 +865,7 @@ test_openpgp_reuse (void)
 
 	for (i = 0; i < 5; i++)
 		g_string_append_printf (wire, "From sender Sat Jan  1 00:00:00 2000\nContent-Type: text/plain\n\n%s", armor);
-	stream = g_mime_stream_mem_new_with_buffer (wire->str, wire->len);
+	stream = g_mime_stream_mem_new_with_buffer (wire->str, wire->len, NULL);
 	parser = g_mime_parser_new_with_stream (stream);
 	g_mime_parser_set_format (parser, GMIME_FORMAT_MBOX);
 	for (i = 0; i < 5; i++) {
@@ -839,7 +876,7 @@ test_openpgp_reuse (void)
 		gboolean enabled = i == 0 || i == 3;
 
 		g_mime_parser_options_set_detect_openpgp (options, enabled);
-		message = g_mime_parser_construct_message (parser, i == 2 ? NULL : options, &error);
+		message = g_mime_parser_construct_message (parser, i == 2 ? NULL : options, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (message);
 		part = GMIME_PART (g_mime_message_get_mime_part (message));
@@ -863,10 +900,10 @@ test_openpgp_reuse (void)
 		wire = g_string_new ("Content-Type: multipart/mixed; boundary=b\n\n--b\nContent-Type: text/plain\n\n");
 		g_string_append (wire, armor);
 		g_string_append (wire, "--b\nContent-Type: text/plain\n\nordinary\n--b--\n");
-		stream = g_mime_stream_mem_new_with_buffer (wire->str, wire->len);
+		stream = g_mime_stream_mem_new_with_buffer (wire->str, wire->len, NULL);
 		parser = g_mime_parser_new_with_stream (stream);
 		g_mime_parser_options_set_detect_openpgp (options, i != 0);
-		entity = g_mime_parser_construct_part (parser, options, &error);
+		entity = g_mime_parser_construct_part (parser, options, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_true (GMIME_IS_MULTIPART (entity));
 		multipart = GMIME_MULTIPART (entity);
@@ -927,7 +964,7 @@ test_entity_traversal (void)
 			TestReader *reader = new_reader (input, NULL);
 			GError *error = NULL;
 
-			g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, &error));
+			g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_cmpuint (reader->entities, ==, 0);
 			g_assert_true (g_mime_reader_eos ((GMimeReader *) reader));
@@ -973,7 +1010,7 @@ test_entity_traversal (void)
 			TestReader *reader = new_reader (input, NULL);
 			GError *error = NULL;
 
-			g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, &error));
+			g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_cmpuint (reader->max_entities, ==, 2);
 			g_assert_nonnull (strstr (reader->trace->str, event));
@@ -1027,7 +1064,7 @@ test_binary_transfer_encoding (void)
 			TestReader *reader = new_reader (input, NULL);
 			GError *error = NULL;
 
-			g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, &error));
+			g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_nonnull (strstr (reader->trace->str, event));
 			g_assert_cmpuint (reader->max_entities, ==, cases[i].encoded ? 1 : 2);
@@ -1058,7 +1095,7 @@ test_entity_oversized_delimiter (void)
 			TestReader *reader = new_reader (input, NULL);
 			GError *error = NULL;
 
-			g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, &error));
+			g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_cmpint (g_mime_reader_tell ((GMimeReader *) reader), ==, strlen (wire));
 			if (newline) {
@@ -1112,7 +1149,7 @@ test_message_reading (void)
 			if (mode == 0)
 				input->origin = 0;
 			reader = new_reader (input, NULL);
-			g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+			g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_cmpstr (reader->trace->str, ==, expected);
 			g_assert_cmpint (reader->newline_format, ==, GMIME_READER_NEWLINE_MIXED);
@@ -1120,7 +1157,7 @@ test_message_reading (void)
 			g_assert_true (g_mime_reader_eos ((GMimeReader *) reader));
 			stages = reader->stage;
 			reads = input->reads;
-			g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+			g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 			g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
 			g_clear_error (&error);
 			g_assert_cmpuint (reader->stage, ==, stages);
@@ -1162,20 +1199,20 @@ test_message_bom_and_state (void)
 			GError *error = NULL;
 			guint reads;
 
-			g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+			g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 			g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
 			g_clear_error (&error);
 			g_assert_cmpstr (reader->trace->str, ==, cases[i].trace);
 			g_assert_false (g_mime_reader_eos ((GMimeReader *) reader));
 			reads = input->reads;
-			g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+			g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 			g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
 			g_clear_error (&error);
 			g_assert_cmpuint (input->reads, ==, reads);
 			g_object_unref (input);
 			input = new_input ("\xef\xbb\xbf\nbody", 8, chunk);
 			g_mime_reader_set_stream ((GMimeReader *) reader, (GMimeStream *) input);
-			g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+			g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_cmpint (g_mime_reader_tell ((GMimeReader *) reader), ==, 8);
 			g_object_unref (reader);
@@ -1187,7 +1224,7 @@ test_message_bom_and_state (void)
 			TestReader *reader = new_reader (input, NULL);
 			GError *error = NULL;
 
-			g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+			g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_nonnull (strstr (reader->trace->str, "H:0:1:13:13:1:"));
 			g_assert_nonnull (strstr (reader->trace->str, "H:13:2:11:11:1:"));
@@ -1205,8 +1242,8 @@ test_message_bom_and_state (void)
 
 		/* BOM handling belongs to stream initialization, not every public
 		 * operation. A preceding header read must not re-enable it. */
-		g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, &error));
-		g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+		g_assert_true (g_mime_reader_read_headers ((GMimeReader *) reader, NULL, &error));
+		g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 		g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
 		g_clear_error (&error);
 		g_assert_null (strstr (reader->trace->str, "M:"));
@@ -1224,7 +1261,7 @@ test_message_errors (void)
 	GError *error = NULL;
 	guint stages, stage, mode;
 
-	g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+	g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 	g_assert_no_error (error);
 	stages = reader->stage;
 	g_object_unref (reader);
@@ -1238,12 +1275,12 @@ test_message_errors (void)
 			reader->fail_stage = stage;
 			reader->no_error = mode == 1;
 			reader->error_on_success = mode == 2;
-			g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+			g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 			g_assert_error (error, GMIME_ERROR, (mode == 1 ? GMIME_ERROR_GENERAL : GMIME_ERROR_NOT_SUPPORTED));
 			g_clear_error (&error);
 			reads = input->reads;
 			g_assert_cmpuint (reader->stage, ==, stage);
-			g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+			g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 			g_assert_nonnull (error);
 			g_clear_error (&error);
 			g_assert_cmpuint (reader->stage, ==, stage);
@@ -1256,8 +1293,8 @@ test_message_errors (void)
 		input = new_input (wire, strlen (wire), 1);
 		input->fail_after = stage;
 		reader = new_reader (input, NULL);
-		g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, &error));
-		g_assert_error (error, GMIME_ERROR, EIO);
+		g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 		g_clear_error (&error);
 		g_object_unref (reader);
 		g_object_unref (input);
@@ -1272,7 +1309,7 @@ test_message_errors (void)
 		/* The outer envelope's end callback is the final notification. */
 		reader->release_stage = 10;
 		reader->fail_stage = stage ? 10 : 0;
-		g_assert_cmpint (g_mime_reader_read_message ((GMimeReader *) reader, &error), ==, !stage);
+		g_assert_cmpint (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error), ==, !stage);
 		if (stage) {
 			g_assert_error (error, GMIME_ERROR, GMIME_ERROR_NOT_SUPPORTED);
 			g_clear_error (&error);
@@ -1309,7 +1346,7 @@ test_content_newlines (void)
 			TestReader *reader = new_reader (input, NULL);
 			GError *error = NULL;
 
-			g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+			g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_cmpint (reader->newline_format, ==, cases[i].format);
 			g_object_unref (reader);
@@ -1324,7 +1361,7 @@ test_content_newlines (void)
 		TestReader *reader = new_reader (input, NULL);
 		GError *error = NULL;
 
-		g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+		g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 		g_assert_no_error (error);
 		/* Header, delimiter and epilogue line endings do not affect the
 		 * leaf's format, but its boundary-owned trailing CRLF does. */
@@ -1345,7 +1382,7 @@ test_entity_limits_and_errors (void)
 	GError *error = NULL;
 	guint stages, stage, mode;
 
-	g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, &error));
+	g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, NULL, &error));
 	g_assert_no_error (error);
 	stages = reader->stage;
 	g_object_unref (reader);
@@ -1359,12 +1396,12 @@ test_entity_limits_and_errors (void)
 			reader->fail_stage = stage;
 			reader->no_error = mode == 1;
 			reader->error_on_success = mode == 2;
-			g_assert_false (g_mime_reader_read_entity ((GMimeReader *) reader, &error));
+			g_assert_false (g_mime_reader_read_entity ((GMimeReader *) reader, NULL, &error));
 			g_assert_error (error, GMIME_ERROR, (mode == 1 ? GMIME_ERROR_GENERAL : GMIME_ERROR_NOT_SUPPORTED));
 			g_clear_error (&error);
 			g_assert_cmpuint (reader->stage, ==, stage);
 			reads = input->reads;
-			g_assert_false (g_mime_reader_read_entity ((GMimeReader *) reader, &error));
+			g_assert_false (g_mime_reader_read_entity ((GMimeReader *) reader, NULL, &error));
 			g_assert_nonnull (error);
 			g_clear_error (&error);
 			g_assert_cmpuint (input->reads, ==, reads);
@@ -1376,7 +1413,7 @@ test_entity_limits_and_errors (void)
 
 				g_mime_reader_set_stream ((GMimeReader *) reader, (GMimeStream *) replacement);
 				reader->entities = 0;
-				g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, &error));
+				g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, NULL, &error));
 				g_assert_no_error (error);
 				g_assert_cmpuint (reader->entities, ==, 0);
 				g_assert_cmpuint (replacement->resets, ==, 0);
@@ -1391,8 +1428,8 @@ test_entity_limits_and_errors (void)
 		input = new_input (wire, strlen (wire), 1);
 		input->fail_after = stage;
 		reader = new_reader (input, NULL);
-		g_assert_false (g_mime_reader_read_entity ((GMimeReader *) reader, &error));
-		g_assert_error (error, GMIME_ERROR, EIO);
+		g_assert_false (g_mime_reader_read_entity ((GMimeReader *) reader, NULL, &error));
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 		g_clear_error (&error);
 		g_object_unref (reader);
 		g_object_unref (input);
@@ -1401,7 +1438,7 @@ test_entity_limits_and_errors (void)
 		g_mime_parser_options_set_max_mime_depth (options, stage);
 		input = new_input (wire, strlen (wire), 1);
 		reader = new_reader (input, options);
-		g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, &error));
+		g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, NULL, &error));
 		g_assert_no_error (error);
 		g_assert_cmpuint (reader->max_entities, ==, stage + 1);
 		g_object_unref (reader);
@@ -1416,7 +1453,7 @@ test_entity_limits_and_errors (void)
 		g_object_add_weak_pointer (G_OBJECT (reader), (gpointer *) &weak);
 		reader->release_stage = 6; /* Release the caller's reference from content_read(). */
 		reader->fail_stage = mode ? 6 : 0;
-		g_assert_cmpint (g_mime_reader_read_entity ((GMimeReader *) reader, &error), ==, !mode);
+		g_assert_cmpint (g_mime_reader_read_entity ((GMimeReader *) reader, NULL, &error), ==, !mode);
 		if (mode) {
 			g_assert_error (error, GMIME_ERROR, GMIME_ERROR_NOT_SUPPORTED);
 			g_clear_error (&error);
@@ -1445,7 +1482,7 @@ test_boundary_index_failure_recovery (void)
 	g_string_append (wire, "\nleaf\n--b0--\n");
 	input = new_input (wire->str, wire->len, 1);
 	reader = new_reader (input, NULL);
-	g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, &error));
+	g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, NULL, &error));
 	g_assert_no_error (error);
 	stages = reader->stage;
 	expected = g_strdup (reader->trace->str);
@@ -1459,13 +1496,13 @@ test_boundary_index_failure_recovery (void)
 		input = new_input (wire->str, wire->len, 1);
 		reader = new_reader (input, NULL);
 		reader->fail_stage = stage;
-		g_assert_false (g_mime_reader_read_entity ((GMimeReader *) reader, &error));
+		g_assert_false (g_mime_reader_read_entity ((GMimeReader *) reader, NULL, &error));
 		g_assert_error (error, GMIME_ERROR, GMIME_ERROR_NOT_SUPPORTED);
 		g_clear_error (&error);
 		g_mime_reader_set_stream ((GMimeReader *) reader, (GMimeStream *) replacement);
 		reader->stage = reader->fail_stage = reader->entities = 0;
 		g_string_truncate (reader->trace, 0);
-		g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, &error));
+		g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, NULL, &error));
 		g_assert_no_error (error);
 		g_assert_cmpstr (reader->trace->str, ==, expected);
 		g_assert_cmpuint (reader->entities, ==, 0);
@@ -1496,7 +1533,7 @@ test_entity_streaming_and_depth (void)
 	input = new_input (wire->str, wire->len, 7);
 	input->nonseekable = TRUE;
 	reader = new_reader (input, NULL);
-	g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, &error));
+	g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, NULL, &error));
 	g_assert_no_error (error);
 	g_assert_cmpuint (reader->max_chunk, <=, 4226);
 	g_assert_cmpuint (reader->content_chunks, >, 10);
@@ -1511,7 +1548,7 @@ test_entity_streaming_and_depth (void)
 	g_mime_parser_options_set_max_mime_depth (options, 4096);
 	input = new_input (wire->str, wire->len, G_MAXSIZE);
 	reader = new_reader (input, options);
-	g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, &error));
+	g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, NULL, &error));
 	g_assert_no_error (error);
 	g_assert_cmpuint (reader->max_entities, ==, 2049);
 	g_assert_cmpuint (reader->entities, ==, 0);
@@ -1523,7 +1560,7 @@ test_entity_streaming_and_depth (void)
 	g_string_append (wire, "\nleaf\n--b0--\n");
 	input = new_input (wire->str, wire->len, 3);
 	reader = new_reader (input, options);
-	g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, &error));
+	g_assert_true (g_mime_reader_read_entity ((GMimeReader *) reader, NULL, &error));
 	g_assert_no_error (error);
 	g_assert_cmpuint (reader->max_entities, ==, 513);
 	g_assert_cmpuint (reader->entities, ==, 0);
@@ -1533,10 +1570,10 @@ test_entity_streaming_and_depth (void)
 
 	input = new_input ("\nbody", 5, 1);
 	plain = g_mime_reader_new (NULL, (GMimeStream *) input);
-	g_assert_true (g_mime_reader_read_entity (plain, &error));
+	g_assert_true (g_mime_reader_read_entity (plain, NULL, &error));
 	g_assert_no_error (error);
 	g_mime_reader_set_stream (plain, (GMimeStream *) input);
-	g_assert_false (g_mime_reader_read_entity (plain, &error));
+	g_assert_false (g_mime_reader_read_entity (plain, NULL, &error));
 	g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
 	g_clear_error (&error);
 	g_object_unref (plain);
@@ -1568,7 +1605,7 @@ test_mailboxes (void)
 		g_mime_reader_set_stream_with_format (base, (GMimeStream *) input, GMIME_FORMAT_MBOX);
 		/* Entity reads do not skip mailbox markers. An immediate marker
 		 * delimits empty content, whose line count must not underflow. */
-		g_assert_true (g_mime_reader_read_entity (base, &error));
+		g_assert_true (g_mime_reader_read_entity (base, NULL, &error));
 		g_assert_no_error (error);
 		g_assert_cmpint (g_mime_reader_tell (base), ==, 0);
 		g_assert_cmpuint (reader->content->len, ==, 0);
@@ -1589,7 +1626,7 @@ test_mailboxes (void)
 
 			g_mime_reader_set_stream_with_format (base, (GMimeStream *) input, format);
 			g_assert_cmpint (g_mime_reader_get_format (base), ==, format);
-			g_assert_true (g_mime_reader_read_message (base, &error));
+			g_assert_true (g_mime_reader_read_message (base, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_false (g_mime_reader_eos (base));
 			if (kind == 2)
@@ -1598,14 +1635,14 @@ test_mailboxes (void)
 				g_assert_cmpmem (reader->content->data, reader->content->len, "body\r\nFrom  \t", sizeof ("body\r\nFrom  \t") - 1);
 			else
 				g_assert_cmpmem (reader->content->data, reader->content->len, "body", 4);
-			g_assert_true (g_mime_reader_read_message (base, &error));
+			g_assert_true (g_mime_reader_read_message (base, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_true (g_mime_reader_eos (base));
 			g_assert_cmpmem (reader->content->data, reader->content->len, kind == 1 ? "last" : "last\n", kind == 1 ? 4 : 5);
 			if (!expected)
 				expected = g_strdup (reader->trace->str);
 			g_assert_cmpstr (reader->trace->str, ==, expected);
-			g_assert_false (g_mime_reader_read_message (base, &error));
+			g_assert_false (g_mime_reader_read_message (base, NULL, &error));
 			g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
 			g_clear_error (&error);
 			g_assert_cmpuint (input->resets, ==, 0);
@@ -1641,13 +1678,13 @@ test_long_mailbox_marker (void)
 		GError *error = NULL;
 
 		g_mime_reader_set_stream_with_format (base, (GMimeStream *) input, GMIME_FORMAT_MBOX);
-		g_assert_true (g_mime_reader_read_message (base, &error));
+		g_assert_true (g_mime_reader_read_message (base, NULL, &error));
 		g_assert_no_error (error);
 		g_assert_cmpuint (reader->max_chunk, <=, 4226);
 		g_assert_cmpuint (reader->boundary->len, ==, 20005);
 		g_assert_cmpmem (reader->boundary->data, reader->boundary->len, wire->str, 20005);
 		g_assert_cmpmem (reader->content->data, reader->content->len, "body", 4);
-		g_assert_true (g_mime_reader_read_message (base, &error));
+		g_assert_true (g_mime_reader_read_message (base, NULL, &error));
 		g_assert_no_error (error);
 		g_assert_true (g_mime_reader_eos (base));
 		g_assert_cmpmem (reader->boundary->data, reader->boundary->len, wire->str + second, 20005);
@@ -1676,7 +1713,7 @@ test_mailbox_failures (void)
 		guint stages;
 
 		g_mime_reader_set_stream_with_format ((GMimeReader *) reader, (GMimeStream *) input, format);
-		g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+		g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 		g_assert_no_error (error);
 		stages = reader->stage;
 		g_object_unref (reader);
@@ -1691,12 +1728,12 @@ test_mailbox_failures (void)
 				reader->fail_stage = stage;
 				reader->no_error = mode == 1;
 				reader->error_on_success = mode == 2;
-				g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+				g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 				g_assert_error (error, GMIME_ERROR, (mode == 1 ? GMIME_ERROR_GENERAL : GMIME_ERROR_NOT_SUPPORTED));
 				g_clear_error (&error);
 				g_assert_cmpuint (reader->stage, ==, stage);
 				reads = input->reads;
-				g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+				g_assert_false (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 				g_assert_nonnull (error);
 				g_clear_error (&error);
 				g_assert_cmpuint (input->reads, ==, reads);
@@ -1713,11 +1750,11 @@ test_mailbox_failures (void)
 			reader = new_reader (input, NULL);
 			g_mime_reader_set_stream_with_format ((GMimeReader *) reader, (GMimeStream *) input, format);
 			/* A failure beyond the first marker belongs to the next message. */
-			while (g_mime_reader_read_message ((GMimeReader *) reader, &error)) {
+			while (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error)) {
 				g_assert_no_error (error);
 				g_assert_cmpuint (++messages, <=, 2);
 			}
-			g_assert_error (error, GMIME_ERROR, EIO);
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 			g_clear_error (&error);
 			g_object_unref (reader);
 			g_object_unref (input);
@@ -1727,7 +1764,7 @@ test_mailbox_failures (void)
 		ReaderInput *input = new_input (truncated[i], strlen (truncated[i]), 1);
 		GMimeReader *reader = g_mime_reader_new_with_format (NULL, (GMimeStream *) input, GMIME_FORMAT_MBOX);
 
-		g_assert_false (g_mime_reader_read_message (reader, &error));
+		g_assert_false (g_mime_reader_read_message (reader, NULL, &error));
 		g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
 		g_clear_error (&error);
 		g_assert_cmpuint (input->resets, ==, 0);
@@ -1763,14 +1800,14 @@ test_status_reader_helpers (void)
 					break;
 			}
 			input->nonseekable = TRUE;
-			g_assert_cmpint (_g_mime_reader_skip_blank_lines (base, &error), ==, skip < length);
+			g_assert_cmpint (_g_mime_reader_skip_blank_lines (base, NULL, &error), ==, skip < length);
 			g_assert_no_error (error);
 			g_assert_cmpint (g_mime_reader_tell (base), ==, skip);
-			remainder = _g_mime_reader_read_to_eos (base, &error);
+			remainder = _g_mime_reader_read_to_eos (base, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (remainder);
-			g_assert_cmpint (g_mime_stream_tell (remainder), ==, 0);
-			count = g_mime_stream_read (remainder, bytes, sizeof bytes);
+			g_assert_cmpint (g_mime_stream_tell (remainder, NULL), ==, 0);
+			count = g_mime_stream_read (remainder, bytes, sizeof bytes, NULL, NULL);
 			g_assert_cmpint (count, ==, length - skip);
 			g_assert_cmpmem (bytes, count, wires[i] + skip, length - skip);
 			g_assert_true (g_mime_reader_eos (base));
@@ -1792,18 +1829,18 @@ test_status_reader_helpers (void)
 		guint reads;
 
 		input->fail_after = i;
-		more = _g_mime_reader_skip_blank_lines (reader, &error);
+		more = _g_mime_reader_skip_blank_lines (reader, NULL, &error);
 		if (!error) {
 			g_assert_true (more);
-			content = _g_mime_reader_read_to_eos (reader, &error);
+			content = _g_mime_reader_read_to_eos (reader, NULL, &error);
 			g_assert_null (content);
 		}
-		g_assert_error (error, GMIME_ERROR, EIO);
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 		g_clear_error (&error);
 		reads = input->reads;
-		content = _g_mime_reader_read_to_eos (reader, &error);
+		content = _g_mime_reader_read_to_eos (reader, NULL, &error);
 		g_assert_null (content);
-		g_assert_error (error, GMIME_ERROR, EIO);
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 		g_clear_error (&error);
 		g_assert_cmpuint (input->reads, ==, reads);
 		g_object_unref (reader);
@@ -1847,7 +1884,7 @@ test_content_length_range (void)
 				g_mime_reader_set_stream_with_format (base, GMIME_STREAM (input), GMIME_FORMAT_MBOX);
 				for (guint j = 0; j < cases[i].messages; j++) {
 					g_assert_false (g_mime_reader_eos (base));
-					g_assert_true (g_mime_reader_read_message (base, &error));
+					g_assert_true (g_mime_reader_read_message (base, NULL, &error));
 					g_assert_no_error (error);
 				}
 				g_assert_true (g_mime_reader_eos (base));
@@ -1880,7 +1917,7 @@ test_content_length_range (void)
 		input->origin = G_MAXINT64 - sizeof (wire) - 1024;
 		reader = g_mime_reader_new (options, GMIME_STREAM (input));
 		g_mime_reader_set_stream_with_format (reader, GMIME_STREAM (input), GMIME_FORMAT_MBOX);
-		g_assert_false (g_mime_reader_read_message (reader, &error));
+		g_assert_false (g_mime_reader_read_message (reader, NULL, &error));
 		g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
 		g_assert_cmpstr (error->message, ==, "Content-Length exceeds the stream offset range.");
 		g_clear_error (&error);
@@ -1936,7 +1973,7 @@ test_eof_before_body_separator (void)
 			GError *error = NULL;
 
 			g_mime_reader_set_compliance_logger (reader, collect_compliance, issues, NULL);
-			g_assert_true (g_mime_reader_read_message (reader, &error));
+			g_assert_true (g_mime_reader_read_message (reader, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_cmpuint (issues->len, ==, count);
 			for (guint k = 0; k < issues->len; k++) {
@@ -1987,7 +2024,7 @@ test_multipart_end_diagnostics (void)
 			GError *error = NULL;
 
 			g_mime_reader_set_compliance_logger (reader, collect_compliance, issues, NULL);
-			g_assert_true (g_mime_reader_read_message (reader, &error));
+			g_assert_true (g_mime_reader_read_message (reader, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_cmpuint (issues->len, ==, eof ? 2 : 1);
 			for (i = 0; i < issues->len; i++) {
@@ -2035,7 +2072,7 @@ check_repeated_headers (const char *name, const char *text, GMimeComplianceViola
 
 			testsuite_check ("Repeated headers: %s (%s, chunk %u)", name, dos ? "CRLF" : "LF", chunks[chunk]);
 			g_mime_reader_set_compliance_logger (reader, collect_repeated_headers, issues, NULL);
-			g_assert_true (g_mime_reader_read_message (reader, &error));
+			g_assert_true (g_mime_reader_read_message (reader, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_cmpuint (issues->len, ==, count);
 			for (i = 0; i < count; i++) {
@@ -2156,7 +2193,7 @@ test_repeated_headers (void)
 				g_mime_compliance_options_set_enabled_validators (options, GMIME_COMPLIANCE_VALIDATOR_NONE);
 				g_mime_reader_set_compliance_options (reader, options);
 				g_mime_reader_set_compliance_logger (reader, collect_compliance, issues, NULL);
-				g_assert_true (g_mime_reader_read_message (reader, &error));
+				g_assert_true (g_mime_reader_read_message (reader, NULL, &error));
 				g_assert_no_error (error);
 				g_assert_cmpuint (issues->len, ==, 4);
 				for (guint j = 0; j < 4; j++) {
@@ -2256,7 +2293,7 @@ test_repeated_content_ids (void)
 				GError *error = NULL;
 
 				g_mime_reader_set_compliance_logger (reader, collect_compliance, issues, NULL);
-				g_assert_true (entity ? g_mime_reader_read_entity (reader, &error) : g_mime_reader_read_message (reader, &error));
+				g_assert_true (entity ? g_mime_reader_read_entity (reader, NULL, &error) : g_mime_reader_read_message (reader, NULL, &error));
 				g_assert_no_error (error);
 				assert_content_ids (cases[i].wire, issues, cases[i].lines, cases[i].count);
 				g_array_set_size (issues, 0);
@@ -2280,7 +2317,7 @@ test_repeated_content_ids (void)
 		g_mime_reader_set_stream_with_format (reader, GMIME_STREAM (input), GMIME_FORMAT_MBOX);
 		g_mime_reader_set_compliance_logger (reader, collect_compliance, issues, NULL);
 		for (i = 0; i < 3; i++) {
-			g_assert_true (g_mime_reader_read_message (reader, &error));
+			g_assert_true (g_mime_reader_read_message (reader, NULL, &error));
 			g_assert_no_error (error);
 		}
 		g_assert_true (g_mime_reader_eos (reader));
@@ -2288,7 +2325,7 @@ test_repeated_content_ids (void)
 		g_array_set_size (issues, 0);
 		replacement = new_input (cases[8].wire, strlen (cases[8].wire), chunked ? 1 : G_MAXSIZE);
 		g_mime_reader_set_stream_with_format (reader, GMIME_STREAM (replacement), GMIME_FORMAT_MESSAGE);
-		g_assert_true (g_mime_reader_read_message (reader, &error));
+		g_assert_true (g_mime_reader_read_message (reader, NULL, &error));
 		g_assert_no_error (error);
 		assert_content_ids (cases[8].wire, issues, NULL, 0);
 		g_array_set_size (issues, 0);
@@ -2314,7 +2351,7 @@ test_repeated_content_ids (void)
 			g_mime_compliance_options_set_max_issues_per_violation (options, budget);
 			g_mime_reader_set_compliance_options (reader, options);
 			g_mime_reader_set_compliance_logger (reader, collect_compliance, issues, NULL);
-			g_assert_true (budget ? g_mime_reader_read_message (reader, &error) : g_mime_reader_read_headers (reader, &error));
+			g_assert_true (budget ? g_mime_reader_read_message (reader, NULL, &error) : g_mime_reader_read_headers (reader, NULL, &error));
 			g_assert_no_error (error);
 			assert_content_ids (limited, issues, lines, budget ? 1 : 3);
 			for (i = 0; i < issues->len; i++) {
@@ -2366,7 +2403,7 @@ test_content_id_model_preservation (void)
 				guint ids = 0;
 
 				parser = g_mime_parser_new_with_stream_and_storage (GMIME_STREAM (input),
-					GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_MEMORY, &error);
+					GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_MEMORY, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (parser);
 				g_mime_compliance_options_set_enabled_validators (options,
@@ -2374,7 +2411,7 @@ test_content_id_model_preservation (void)
 				g_mime_parser_set_compliance_options (parser, options);
 				if (logging)
 					g_mime_parser_set_compliance_logger (parser, collect_compliance, issues, NULL);
-				message = g_mime_parser_construct_message (parser, NULL, &error);
+				message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (message);
 				part = g_mime_message_get_mime_part (message);
@@ -2387,7 +2424,7 @@ test_content_id_model_preservation (void)
 						ids++;
 				}
 				g_assert_cmpuint (ids, ==, 2);
-				g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), NULL, output), >, 0);
+				g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), NULL, output, NULL, NULL), >, 0);
 				bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 				if (!baseline) {
 					baseline = g_byte_array_new ();
@@ -2532,7 +2569,7 @@ test_compliance_logging (void)
 		g_mime_compliance_options_set_max_issues_per_violation (options, 1);
 		g_mime_reader_set_compliance_options (base, options);
 		g_mime_reader_set_compliance_logger (base, collect_compliance, issues, NULL);
-		g_assert_true (g_mime_reader_read_message (base, &error));
+		g_assert_true (g_mime_reader_read_message (base, NULL, &error));
 		g_assert_no_error (error);
 		for (i = 0; i < issues->len; i++) {
 			const GMimeComplianceIssue *issue = &g_array_index (issues, GMimeComplianceIssue, i);
@@ -2574,7 +2611,7 @@ test_compliance_logging (void)
 
 		g_array_set_size (issues, 0);
 		g_mime_reader_set_compliance_logger (reader, changing_logger, &logger, logger_destroyed);
-		g_assert_true (g_mime_reader_read_entity (reader, &error));
+		g_assert_true (g_mime_reader_read_entity (reader, NULL, &error));
 		g_assert_no_error (error);
 		g_assert_cmpuint (logger.destroyed, ==, 1);
 		for (i = 0; i < issues->len; i++) {
@@ -2588,7 +2625,7 @@ test_compliance_logging (void)
 		input = new_input (encoded, sizeof (encoded) - 1, 1);
 		g_mime_reader_set_stream (reader, (GMimeStream *) input);
 		g_array_set_size (issues, 0);
-		g_assert_true (g_mime_reader_read_entity (reader, &error));
+		g_assert_true (g_mime_reader_read_entity (reader, NULL, &error));
 		g_assert_no_error (error);
 		for (i = 0; i < issues->len; i++) {
 			GMimeComplianceIssue *issue = &g_array_index (issues, GMimeComplianceIssue, i);
@@ -2601,7 +2638,7 @@ test_compliance_logging (void)
 		g_object_unref (input);
 		input = new_input (encoded, sizeof (encoded) - 1, 1);
 		g_mime_reader_set_stream (reader, (GMimeStream *) input);
-		g_assert_true (g_mime_reader_read_entity (reader, &error));
+		g_assert_true (g_mime_reader_read_entity (reader, NULL, &error));
 		g_assert_no_error (error);
 		g_assert_cmpuint (issues->len, ==, 0);
 		g_object_unref (reader);
@@ -2615,11 +2652,11 @@ test_compliance_logging (void)
 		g_array_set_size (issues, 0);
 		g_mime_reader_set_compliance_options (reader, options);
 		g_mime_reader_set_compliance_logger (reader, collect_compliance, issues, NULL);
-		g_assert_true (g_mime_reader_read_message (reader, &error));
+		g_assert_true (g_mime_reader_read_message (reader, NULL, &error));
 		g_assert_no_error (error);
 		first_count = issues->len;
 		g_assert_cmpuint (first_count, ==, 6);
-		g_assert_true (g_mime_reader_read_message (reader, &error));
+		g_assert_true (g_mime_reader_read_message (reader, NULL, &error));
 		g_assert_no_error (error);
 		g_assert_cmpuint (issues->len, ==, 2 * first_count);
 		for (i = 0; i < first_count; i++)
@@ -2653,7 +2690,7 @@ check_byte_issues (const char *wire, gsize length, const ByteIssue *expected, gu
 		gboolean *seen = g_new0 (gboolean, count);
 
 		g_mime_reader_set_compliance_logger ((GMimeReader *) reader, collect_compliance, issues, NULL);
-		g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+		g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 		g_assert_no_error (error);
 		for (i = 0; i < issues->len; i++) {
 			const GMimeComplianceIssue *issue = &g_array_index (issues, GMimeComplianceIssue, i);
@@ -2822,7 +2859,7 @@ test_compliance_failures (void)
 	TestReader *reader = new_reader (input, NULL);
 	GError *error = NULL;
 
-	g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+	g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 	g_assert_no_error (error);
 	stages = reader->stage;
 	g_object_unref (reader);
@@ -2840,12 +2877,15 @@ test_compliance_failures (void)
 			logger = (ChangingLogger) { (GMimeReader *) reader, issues, 0, FALSE };
 			g_array_set_size (issues, 0);
 			g_mime_reader_set_compliance_logger (logger.reader, changing_logger, &logger, logger_destroyed);
-			g_assert_false (g_mime_reader_read_message (logger.reader, &error));
-			g_assert_error (error, GMIME_ERROR, (stage ? GMIME_ERROR_NOT_SUPPORTED : EIO));
+			g_assert_false (g_mime_reader_read_message (logger.reader, NULL, &error));
+			if (stage)
+				g_assert_error (error, GMIME_ERROR, GMIME_ERROR_NOT_SUPPORTED);
+			else
+				g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 			g_clear_error (&error);
 			count = issues->len;
 			reads = input->reads;
-			g_assert_false (g_mime_reader_read_message (logger.reader, &error));
+			g_assert_false (g_mime_reader_read_message (logger.reader, NULL, &error));
 			g_assert_nonnull (error);
 			g_clear_error (&error);
 			g_assert_cmpuint (issues->len, ==, count);
@@ -2891,7 +2931,7 @@ test_mimekit_reference (const char *datadir)
 		g_mime_parser_options_set_max_mime_depth (options, 512);
 		reader = new_reader (input, options);
 		reader->trace_newlines = TRUE;
-		success = g_mime_reader_read_message ((GMimeReader *) reader, &error);
+		success = g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error);
 		if (success)
 			g_assert_no_error (error);
 		else
@@ -3020,7 +3060,7 @@ test_consumed_line_state (void)
 						g_mime_reader_set_compliance_logger ((GMimeReader *) reader,
 										    check_consumed_line_issue, &state, NULL);
 					}
-					g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+					g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 					g_assert_no_error (error);
 					g_assert_cmpint (g_mime_reader_tell ((GMimeReader *) reader), ==, wire->len);
 					g_assert_cmpuint (state.oversized, ==, logging && widths[width] > 1000 ? 4 : 0);
@@ -3056,9 +3096,9 @@ test_mailbox_marker_body_linefeed (void)
 		guint i, found = 0;
 
 		g_mime_reader_set_compliance_logger (reader, collect_compliance, issues, NULL);
-		g_assert_true (g_mime_reader_read_message (reader, &error));
+		g_assert_true (g_mime_reader_read_message (reader, NULL, &error));
 		g_assert_no_error (error);
-		g_assert_true (g_mime_reader_read_message (reader, &error));
+		g_assert_true (g_mime_reader_read_message (reader, NULL, &error));
 		g_assert_no_error (error);
 		for (i = 0; i < issues->len; i++) {
 			const GMimeComplianceIssue *issue = &g_array_index (issues, GMimeComplianceIssue, i);
@@ -3104,7 +3144,7 @@ test_mailbox_pretext_line_state (void)
 					GError *error = NULL;
 
 					g_mime_reader_set_compliance_logger (reader, check_consumed_line_issue, &state, NULL);
-					g_assert_false (g_mime_reader_read_message (reader, &error));
+					g_assert_false (g_mime_reader_read_message (reader, NULL, &error));
 					g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
 					g_assert_cmpuint (state.oversized, ==, widths[width] > 1000 ? 1 : 0);
 					g_clear_error (&error);
@@ -3154,7 +3194,7 @@ record_scan_trace (const char *data, gsize length, GMimeFormat format, gsize chu
 	do {
 		gint64 before = g_mime_reader_tell (reader);
 
-		success = g_mime_reader_read_message (reader, &error);
+		success = g_mime_reader_read_message (reader, NULL, &error);
 		g_string_append_printf (test->trace, "RESULT:%d:%" G_GINT64_FORMAT ":%d;",
 					success, g_mime_reader_tell (reader), g_mime_reader_eos (reader));
 		if (!success) {
@@ -3454,7 +3494,7 @@ test_content_input_slices (void)
 
 				reader->input_slices = chunks[chunk] >= 1021;
 				g_mime_reader_set_compliance_logger ((GMimeReader *) reader, check_content_flush, &check, NULL);
-				g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, &error));
+				g_assert_true (g_mime_reader_read_message ((GMimeReader *) reader, NULL, &error));
 				g_assert_no_error (error);
 				g_assert_cmpmem (reader->content->data, reader->content->len, body->str, body->len);
 				g_assert_cmpuint (check.flush_issues, ==, encoding && tail == 4 ? 1 : 0);
@@ -3594,6 +3634,7 @@ main (int argc, char **argv)
 	testsuite_check ("Raw header callbacks and chunk boundaries");
 	test_headers ();
 	test_reader_edge_cases ();
+	test_reader_cancellation ();
 	testsuite_check_passed ();
 	testsuite_check ("Explicit-stack entity, multipart and embedded-message traversal");
 	test_entity_traversal ();

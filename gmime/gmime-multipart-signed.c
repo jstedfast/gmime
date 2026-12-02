@@ -24,7 +24,6 @@
 #endif
 
 #include <string.h>
-#include <errno.h>
 
 #include "gmime-common.h"
 #include "gmime-multipart-signed.h"
@@ -244,10 +243,8 @@ g_mime_multipart_signed_sign (gpgme_ctx_t ctx, GMimeEntity *entity,
 	g_object_unref (filter);
 	
 	/* write the entity out to the stream */
-	errno = 0;
-	if (g_mime_entity_write_to_stream (entity, NULL, (GMimeStream *) filtered) < 0 ||
-	    g_mime_stream_flush ((GMimeStream *) filtered) < 0 || g_mime_stream_reset (stream) < 0) {
-		_g_mime_gpgme_io_error (err);
+	if (g_mime_entity_write_to_stream (entity, NULL, (GMimeStream *) filtered, NULL, err) < 0 ||
+	    g_mime_stream_flush ((GMimeStream *) filtered, NULL, err) < 0 || g_mime_stream_reset (stream, NULL, err) < 0) {
 		g_object_unref (filtered);
 		g_object_unref (stream);
 		return NULL;
@@ -291,7 +288,9 @@ g_mime_multipart_signed_sign (gpgme_ctx_t ctx, GMimeEntity *entity,
 	if (signed_result)
 		gpgme_result_unref (signed_result);
 
-	if (!micalg) {
+	if (!micalg || g_mime_stream_reset (sigstream, NULL, err) < 0 ||
+	    g_mime_stream_reset (stream, NULL, err) < 0) {
+		g_free (micalg);
 		g_object_unref (sigstream);
 		g_object_unref (filtered);
 		g_object_unref (stream);
@@ -299,12 +298,10 @@ g_mime_multipart_signed_sign (gpgme_ctx_t ctx, GMimeEntity *entity,
 	}
 	
 	g_object_unref (filtered);
-	g_mime_stream_reset (sigstream);
-	g_mime_stream_reset (stream);
 	
 	/* construct the content part */
 	parser = g_mime_parser_new_with_stream (stream);
-	entity = g_mime_parser_construct_part (parser, options, err);
+	entity = g_mime_parser_construct_part (parser, options, NULL, err);
 	g_object_unref (stream);
 	g_object_unref (parser);
 
@@ -377,7 +374,6 @@ g_mime_multipart_signed_verify (GMimeMultipartSigned *mps, gpgme_ctx_t ctx,
 	GMimeContent *wrapper;
 	const char *value;
 	ssize_t written;
-	int errsv;
 	
 	if (result)
 		*result = NULL;
@@ -443,26 +439,22 @@ g_mime_multipart_signed_verify (GMimeMultipartSigned *mps, gpgme_ctx_t ctx,
 	options = _g_mime_format_options_clone (NULL, FALSE);
 	g_mime_format_options_set_newline_format (options, GMIME_NEWLINE_FORMAT_DOS);
 	
-	errno = 0;
-	written = _g_mime_writer_write_for_signature (content, options, stream);
+	written = _g_mime_writer_write_for_signature (content, options, stream, NULL, err);
 	g_mime_format_options_unref (options);
 
 	if (written < 0)
-		goto io_error;
+		goto done;
 
-	errno = 0;
-	if (g_mime_stream_reset (stream) < 0)
-		goto io_error;
+	if (g_mime_stream_reset (stream, NULL, err) < 0)
+		goto done;
 	
 	/* get the signature stream */
 	sigstream = g_mime_stream_mem_new ();
-	errno = 0;
-	if (g_mime_content_decode_to_stream (wrapper, sigstream) < 0)
-		goto io_error;
+	if (g_mime_content_decode_to_stream (wrapper, sigstream, NULL, err) < 0)
+		goto done;
 
-	errno = 0;
-	if (g_mime_stream_reset (sigstream) < 0)
-		goto io_error;
+	if (g_mime_stream_reset (sigstream, NULL, err) < 0)
+		goto done;
 	
 	/* verify the signature */
 	success = g_mime_gpgme_verify (ctx, stream, sigstream, NULL, result, err);
@@ -474,13 +466,6 @@ g_mime_multipart_signed_verify (GMimeMultipartSigned *mps, gpgme_ctx_t ctx,
 			(int) priv->buffer->len, priv->buffer->data);
 	});
 	
-	goto done;
-
-io_error:
-	errsv = errno;
-	g_set_error (err, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-		     _("Cannot read MIME data for signature verification: %s."),
-		     errsv ? g_strerror (errsv) : _("Unknown error"));
 done:
 	g_clear_object (&sigstream);
 	g_clear_object (&stream);

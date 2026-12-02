@@ -37,9 +37,10 @@ void _g_mime_parser_reader_set_header_callback (GMimeReader *reader,
 					      gboolean (*callback) (GMimeHeader *, gboolean, gpointer, GError **), gpointer user_data);
 gint64 _g_mime_parser_reader_get_headers_begin (GMimeReader *reader);
 gint64 _g_mime_parser_reader_get_headers_end (GMimeReader *reader);
-GMimeHeaderList *_g_mime_parser_reader_construct_headers (GMimeReader *reader, gboolean stop_at_separator, GError **error);
-GMimeEntity *_g_mime_parser_reader_construct_part (GMimeReader *reader, GError **error);
-GMimeMessage *_g_mime_parser_reader_construct_message (GMimeReader *reader, GError **error);
+GMimeHeaderList *_g_mime_parser_reader_construct_headers (GMimeReader *reader, gboolean stop_at_separator,
+							  GCancellable *cancellable, GError **error);
+GMimeEntity *_g_mime_parser_reader_construct_part (GMimeReader *reader, GCancellable *cancellable, GError **error);
+GMimeMessage *_g_mime_parser_reader_construct_message (GMimeReader *reader, GCancellable *cancellable, GError **error);
 /* Borrowed opening envelope bytes, excluding CRLF, from the last successful
  * message operation. Cleared by the next construction operation, including
  * failures. MMDF closing separators do not replace the opening marker. */

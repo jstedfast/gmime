@@ -52,7 +52,7 @@ int main (int argc, char **argv)
 	
 	null = g_mime_stream_null_new ();
 	
-	g_mime_stream_write_to_stream (GMIME_STREAM (istream), null);
+	g_mime_stream_write_to_stream (GMIME_STREAM (istream), null, NULL, NULL);
 	
 	printf ("summary for %s:\n", argv[1]);
 	printf ("\tbest charset: %s\n", g_mime_filter_best_charset (best));

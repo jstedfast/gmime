@@ -20,6 +20,7 @@
 #include <errno.h>
 #include <string.h>
 
+#include "gmime-common.h"
 #include "gmime-openpgp.h"
 #include "gmime-internal.h"
 #include "gmime-error.h"
@@ -182,13 +183,13 @@ storage_append (OpenPGPStorage *storage, const char *buffer, gsize length, GErro
 }
 
 static gboolean
-stream_bounds (GMimeStream *stream, gint64 *start, gint64 *end)
+stream_bounds (GMimeStream *stream, gint64 *start, gint64 *end, GError **error)
 {
 	OpenPGPStream *self = (OpenPGPStream *) stream;
 	gint64 position = g_mime_stream_get_position (stream);
 
 	if (!self->storage) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return FALSE;
 	}
 
@@ -199,7 +200,7 @@ stream_bounds (GMimeStream *stream, gint64 *start, gint64 *end)
 
 	if (*start < self->start || *end > self->end || *end < *start ||
 	    position < *start || position > *end) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return FALSE;
 	}
 
@@ -207,14 +208,14 @@ stream_bounds (GMimeStream *stream, gint64 *start, gint64 *end)
 }
 
 static ssize_t
-snapshot_read (GMimeStream *stream, char *buffer, size_t length)
+snapshot_read (GMimeStream *stream, char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	OpenPGPStream *self = (OpenPGPStream *) stream;
 	OpenPGPStorage *storage = self->storage;
 	gint64 start, end, position;
 	gssize nread;
 
-	if (!stream_bounds (stream, &start, &end))
+	if (!stream_bounds (stream, &start, &end, error))
 		return -1;
 
 	position = g_mime_stream_get_position (stream);
@@ -226,17 +227,20 @@ snapshot_read (GMimeStream *stream, char *buffer, size_t length)
 	if (storage->file) {
 		g_mutex_lock (&storage->mutex);
 
-		if (!g_seekable_seek ((GSeekable *) storage->file, self->origin + position, G_SEEK_SET, NULL, NULL)) {
+		if (!g_seekable_seek ((GSeekable *) storage->file, self->origin + position, G_SEEK_SET, cancellable, error)) {
 			nread = -1;
 		} else {
 			nread = g_input_stream_read (g_io_stream_get_input_stream ((GIOStream *) storage->file),
-						    buffer, length, NULL, NULL);
+						    buffer, length, cancellable, error);
 		}
 
 		g_mutex_unlock (&storage->mutex);
 
-		if (nread <= 0) {
-			errno = EIO;
+		if (nread < 0)
+			return -1;
+
+		if (nread == 0) {
+			_g_mime_io_error (error, EIO);
 			return -1;
 		}
 	} else {
@@ -250,14 +254,14 @@ snapshot_read (GMimeStream *stream, char *buffer, size_t length)
 }
 
 static ssize_t
-snapshot_write (GMimeStream *stream, const char *buffer, size_t length)
+snapshot_write (GMimeStream *stream, const char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
-	errno = EBADF;
+	_g_mime_io_error (error, EBADF);
 	return -1;
 }
 
 static int
-snapshot_close (GMimeStream *stream)
+snapshot_close (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	OpenPGPStream *self = (OpenPGPStream *) stream;
 
@@ -267,11 +271,11 @@ snapshot_close (GMimeStream *stream)
 }
 
 static int
-snapshot_check (GMimeStream *stream)
+snapshot_check (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	gint64 start, end;
 
-	return stream_bounds (stream, &start, &end) ? 0 : -1;
+	return stream_bounds (stream, &start, &end, error) ? 0 : -1;
 }
 
 static gboolean
@@ -279,15 +283,15 @@ snapshot_eos (GMimeStream *stream)
 {
 	gint64 start, end;
 
-	return !stream_bounds (stream, &start, &end) || g_mime_stream_get_position (stream) == end;
+	return !stream_bounds (stream, &start, &end, NULL) || g_mime_stream_get_position (stream) == end;
 }
 
 static gint64
-snapshot_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
+snapshot_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error)
 {
 	gint64 start, end, origin;
 
-	if (!stream_bounds (stream, &start, &end))
+	if (!stream_bounds (stream, &start, &end, error))
 		return -1;
 
 	switch (whence) {
@@ -295,12 +299,12 @@ snapshot_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 	case GMIME_STREAM_SEEK_CUR: origin = g_mime_stream_get_position (stream); break;
 	case GMIME_STREAM_SEEK_END: origin = end; break;
 	default:
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 
 	if (offset < start - origin || offset > end - origin) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 
@@ -310,33 +314,33 @@ snapshot_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 }
 
 static gint64
-snapshot_tell (GMimeStream *stream)
+snapshot_tell (GMimeStream *stream, GError **error)
 {
-	return snapshot_check (stream) == 0 ? g_mime_stream_get_position (stream) : -1;
+	return snapshot_check (stream, NULL, error) == 0 ? g_mime_stream_get_position (stream) : -1;
 }
 
 static gint64
-snapshot_length (GMimeStream *stream)
+snapshot_length (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	gint64 start, end;
 
-	return stream_bounds (stream, &start, &end) ? end - start : -1;
+	return stream_bounds (stream, &start, &end, error) ? end - start : -1;
 }
 
 static GMimeStream *
-snapshot_substream (GMimeStream *stream, gint64 start, gint64 end)
+snapshot_substream (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error)
 {
 	OpenPGPStream *self = (OpenPGPStream *) stream;
 	gint64 lower, upper;
 
-	if (!stream_bounds (stream, &lower, &upper))
+	if (!stream_bounds (stream, &lower, &upper, error))
 		return NULL;
 
 	if (end == -1)
 		end = upper;
 
 	if (start < lower || end > upper || start > end) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return NULL;
 	}
 
@@ -346,7 +350,7 @@ snapshot_substream (GMimeStream *stream, gint64 start, gint64 end)
 static void
 snapshot_finalize (GObject *object)
 {
-	snapshot_close (GMIME_STREAM (object));
+	snapshot_close (GMIME_STREAM (object), NULL, NULL);
 	G_OBJECT_CLASS (openpgp_stream_parent_class)->finalize (object);
 }
 
@@ -582,7 +586,6 @@ g_mime_part_scan_openpgp (GMimePart *part, GError **error)
 	GMimeStream *input;
 	char buffer[4096];
 	ssize_t nread;
-	int saved_errno;
 
 	g_return_val_if_fail (GMIME_IS_PART (part), NULL);
 
@@ -592,22 +595,19 @@ g_mime_part_scan_openpgp (GMimePart *part, GError **error)
 		return NULL;
 	}
 
-	errno = 0;
-	if (!(input = g_mime_content_open (content))) {
-		saved_errno = errno ? errno : EIO;
-		g_set_error (error, GMIME_ERROR, saved_errno, _("Cannot open OpenPGP content: %s"), g_strerror (saved_errno));
+	if (!(input = g_mime_content_open (content, error)))
 		return NULL;
-	}
 
 	document = g_object_new (GMIME_TYPE_OPENPGP_DOCUMENT, NULL);
 	scanner.document = document;
 
 	while (TRUE) {
-		errno = 0;
-		nread = g_mime_stream_read (input, buffer, sizeof (buffer));
-		if (nread < 0 || (nread == 0 && !g_mime_stream_eos (input))) {
-			saved_errno = errno ? errno : EIO;
-			g_set_error (error, GMIME_ERROR, saved_errno, _("Cannot read OpenPGP content: %s"), g_strerror (saved_errno));
+		nread = g_mime_stream_read (input, buffer, sizeof (buffer), NULL, error);
+		if (nread < 0)
+			goto fail;
+
+		if (nread == 0 && !g_mime_stream_eos (input)) {
+			g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, _("OpenPGP stream made no progress."));
 			goto fail;
 		}
 
@@ -690,8 +690,7 @@ g_mime_openpgp_document_get_block (GMimeOpenPGPDocument *document, guint index)
  * @document: a decoded snapshot
  *
  * Opens an independently positioned, read-only view of the entire source.
- * Use substreams to read unprotected gaps. The stream retains its storage;
- * read failures are reported through errno, as for other GMime streams.
+ * Use substreams to read unprotected gaps. The stream retains its storage.
  *
  * Returns: (transfer full): a stream positioned at zero.
  **/

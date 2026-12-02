@@ -90,19 +90,19 @@ int main (void)
     g_assert_cmpmem (buffer, (out - buffer), "\234\161", 2);
     g_assert_cmpint (g_mime_iconv_close (cd), ==, 0);
 
-    input = g_mime_stream_mem_new_with_buffer (wire, sizeof wire - 1);
-    message = g_mime_message_load (NULL, input, &error);
+    input = g_mime_stream_mem_new_with_buffer (wire, sizeof wire - 1, NULL);
+    message = g_mime_message_load (NULL, input, NULL, &error);
     g_assert_no_error (error);
     g_assert_nonnull (message);
     g_assert_cmpstr (g_mime_message_get_subject (message), ==, "installed");
     content = g_mime_part_get_content (GMIME_PART (g_mime_message_get_mime_part (message)));
     output = g_mime_stream_mem_new ();
-    g_assert_cmpint (g_mime_content_decode_to_stream (content, output), ==, 6);
+    g_assert_cmpint (g_mime_content_decode_to_stream (content, output, NULL, NULL), ==, 6);
     decoded = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
     g_assert_cmpmem (decoded->data, decoded->len, "Hello\n", 6);
     g_object_unref (output);
     g_object_unref (message);
-    g_assert_cmpint (g_mime_stream_reset (input), ==, 0);
+    g_assert_cmpint (g_mime_stream_reset (input, NULL, NULL), ==, 0);
     parser = g_mime_parser_new ();
     compliance = g_mime_compliance_options_new ();
     g_mime_compliance_options_set_max_issues_per_violation (compliance, 1);
@@ -112,7 +112,7 @@ int main (void)
         g_mime_parser_get_compliance_options (parser)), ==, 1);
     g_mime_parser_set_compliance_logger (parser, report_issue, &diagnostics, destroy_logger);
     g_mime_parser_init_with_stream (parser, input);
-    message = g_mime_parser_construct_message (parser, NULL, &error);
+    message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
     g_assert_no_error (error);
     g_assert_nonnull (message);
     g_assert_cmpuint (diagnostics, >, 0);
@@ -125,7 +125,7 @@ int main (void)
     g_object_unref (message);
     g_object_unref (input);
 
-    input = g_mime_stream_mem_new_with_buffer ("123456789", 9);
+    input = g_mime_stream_mem_new_with_buffer ("123456789", 9, NULL);
     output = g_mime_stream_mem_new ();
     options = g_mime_yenc_options_new ();
     header = g_mime_yenc_header_new ("installed.bin", 9, 128, 0, 0, 0, 0, &error);
@@ -136,7 +136,7 @@ int main (void)
     g_object_unref (writer);
     g_object_unref (header);
     g_object_unref (input);
-    g_assert_cmpint (g_mime_stream_reset (output), ==, 0);
+    g_assert_cmpint (g_mime_stream_reset (output, NULL, NULL), ==, 0);
     reader = g_mime_yenc_reader_new (output, options);
     g_assert_true (g_mime_yenc_reader_read_next (reader, &error));
     g_assert_no_error (error);
@@ -184,7 +184,7 @@ issues = []
 p.set_compliance_logger(lambda issue: issues.append(issue.copy()))
 stream = GMime.StreamMem.new_with_buffer(b'Subject: installed\n\nbody\n')
 p.init_with_stream(stream)
-assert p.construct_message(None).get_subject() == 'installed'
+assert p.construct_message(None, None).get_subject() == 'installed'
 assert len(issues) > 0
 p.set_compliance_logger(None)
 p.set_compliance_options(None)
@@ -207,10 +207,10 @@ int main () {
     assert (parser.get_compliance_options ().get_max_issues_per_violation () == 1);
     uint issues = 0;
     parser.set_compliance_logger ((issue) => { issues++; });
-    var input = new GMime.StreamMem.with_buffer ("Subject: installed\\n\\nbody\\n".data);
-    parser.init_with_stream (input);
     try {
-        var parsed = parser.construct_message (null);
+        var input = new GMime.StreamMem.with_buffer ("Subject: installed\\n\\nbody\\n".data);
+        parser.init_with_stream (input);
+        var parsed = parser.construct_message (null, null);
         assert (parsed.get_subject () == "installed");
         assert (issues > 0);
         parser.set_compliance_logger (null);

@@ -64,10 +64,10 @@ check_chunks (gboolean relaxed, const char *input, size_t length, size_t split, 
 	gsize n = sizeof reference;
 	GError *error = NULL;
 
-	g_assert_cmpint (g_mime_stream_write (stream, input, split), ==, (ssize_t) split);
+	g_assert_cmpint (g_mime_stream_write (stream, input, split, NULL, NULL), ==, (ssize_t) split);
 	while (split < length) {
 		size_t count = MIN (length - split, chunk);
-		g_assert_cmpint (g_mime_stream_write (stream, input + split, count), ==, (ssize_t) count);
+		g_assert_cmpint (g_mime_stream_write (stream, input + split, count, NULL, NULL), ==, (ssize_t) count);
 		split += count;
 	}
 

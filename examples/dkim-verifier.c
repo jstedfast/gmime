@@ -32,7 +32,7 @@ verify_file (const char *path, GResolver *resolver, GMimeDmarcVerifier *verifier
 	char *formatted;
 	GArray *ids;
 
-	if (!(message = g_mime_message_load_from_file (NULL, path, &error))) {
+	if (!(message = g_mime_message_load_from_file (NULL, path, NULL, &error))) {
 		g_printerr ("%s: %s\n", path, error->message);
 		g_error_free (error);
 		return FALSE;

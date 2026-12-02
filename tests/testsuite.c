@@ -42,9 +42,9 @@
 GMimeMessage *
 testsuite_parse_message (const char *data, gsize length)
 {
-	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (data, length);
+	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (data, length, NULL);
 	GError *error = NULL;
-	GMimeMessage *message = g_mime_message_load_with_storage (NULL, stream, GMIME_CONTENT_STORAGE_SOURCE, &error);
+	GMimeMessage *message = g_mime_message_load_with_storage (NULL, stream, GMIME_CONTENT_STORAGE_SOURCE, NULL, &error);
 
 	g_assert_no_error (error);
 	g_assert_nonnull (message);
@@ -61,7 +61,7 @@ testsuite_serialize_message (GMimeMessage *message)
 	GBytes *bytes;
 
 	g_mime_format_options_set_newline_format (options, GMIME_NEWLINE_FORMAT_DOS);
-	g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), options, stream), >=, 0);
+	g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), options, stream, NULL, NULL), >=, 0);
 	bytes = g_bytes_new (array->data, array->len);
 	g_object_unref (stream);
 	g_mime_format_options_unref (options);
@@ -663,16 +663,16 @@ static void test_stream_onebyte_class_init (TestStreamOneByteClass *klass);
 static void test_stream_onebyte_init (TestStreamOneByte *stream, TestStreamOneByteClass *klass);
 static void test_stream_onebyte_finalize (GObject *object);
 
-static ssize_t stream_read (GMimeStream *stream, char *buf, size_t len);
-static ssize_t stream_write (GMimeStream *stream, const char *buf, size_t len);
-static int stream_flush (GMimeStream *stream);
-static int stream_close (GMimeStream *stream);
+static ssize_t stream_read (GMimeStream *stream, char *buf, size_t len, GCancellable *cancellable, GError **error);
+static ssize_t stream_write (GMimeStream *stream, const char *buf, size_t len, GCancellable *cancellable, GError **error);
+static int stream_flush (GMimeStream *stream, GCancellable *cancellable, GError **error);
+static int stream_close (GMimeStream *stream, GCancellable *cancellable, GError **error);
 static gboolean stream_eos (GMimeStream *stream);
-static int stream_reset (GMimeStream *stream);
-static gint64 stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence);
-static gint64 stream_tell (GMimeStream *stream);
-static gint64 stream_length (GMimeStream *stream);
-static GMimeStream *stream_substream (GMimeStream *stream, gint64 start, gint64 end);
+static int stream_reset (GMimeStream *stream, GCancellable *cancellable, GError **error);
+static gint64 stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error);
+static gint64 stream_tell (GMimeStream *stream, GError **error);
+static gint64 stream_length (GMimeStream *stream, GCancellable *cancellable, GError **error);
+static GMimeStream *stream_substream (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error);
 
 static GMimeStreamClass *parent_class = NULL;
 
@@ -742,21 +742,21 @@ test_stream_onebyte_finalize (GObject *object)
 
 
 static ssize_t
-stream_read (GMimeStream *stream, char *buf, size_t len)
+stream_read (GMimeStream *stream, char *buf, size_t len, GCancellable *cancellable, GError **error)
 {
 	TestStreamOneByte *test = (TestStreamOneByte *) stream;
 	
-	return g_mime_stream_read (test->source, buf, MIN (len, 1));
+	return g_mime_stream_read (test->source, buf, MIN (len, 1), cancellable, error);
 }
 
 static ssize_t
-stream_write (GMimeStream *stream, const char *buf, size_t len)
+stream_write (GMimeStream *stream, const char *buf, size_t len, GCancellable *cancellable, GError **error)
 {
 	TestStreamOneByte *test = (TestStreamOneByte *) stream;
 	size_t nwritten = 0;
 	
 	while (nwritten < len) {
-		if (g_mime_stream_write (test->source, buf + nwritten, 1) > 0)
+		if (g_mime_stream_write (test->source, buf + nwritten, 1, cancellable, error) > 0)
 			nwritten++;
 	}
 	
@@ -764,19 +764,19 @@ stream_write (GMimeStream *stream, const char *buf, size_t len)
 }
 
 static int
-stream_flush (GMimeStream *stream)
+stream_flush (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	TestStreamOneByte *test = (TestStreamOneByte *) stream;
 	
-	return g_mime_stream_flush (test->source);
+	return g_mime_stream_flush (test->source, cancellable, error);
 }
 
 static int
-stream_close (GMimeStream *stream)
+stream_close (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	TestStreamOneByte *test = (TestStreamOneByte *) stream;
 	
-	return g_mime_stream_close (test->source);
+	return g_mime_stream_close (test->source, cancellable, error);
 }
 
 static gboolean
@@ -788,44 +788,44 @@ stream_eos (GMimeStream *stream)
 }
 
 static int
-stream_reset (GMimeStream *stream)
+stream_reset (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	TestStreamOneByte *test = (TestStreamOneByte *) stream;
 	
-	return g_mime_stream_reset (test->source);
+	return g_mime_stream_reset (test->source, cancellable, error);
 }
 
 static gint64
-stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
+stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error)
 {
 	TestStreamOneByte *test = (TestStreamOneByte *) stream;
 	
-	return g_mime_stream_seek (test->source, offset, whence);
+	return g_mime_stream_seek (test->source, offset, whence, cancellable, error);
 }
 
 static gint64
-stream_tell (GMimeStream *stream)
+stream_tell (GMimeStream *stream, GError **error)
 {
 	TestStreamOneByte *test = (TestStreamOneByte *) stream;
 	
-	return g_mime_stream_tell (test->source);
+	return g_mime_stream_tell (test->source, error);
 }
 
 static gint64
-stream_length (GMimeStream *stream)
+stream_length (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	TestStreamOneByte *test = (TestStreamOneByte *) stream;
 	
-	return g_mime_stream_length (test->source);
+	return g_mime_stream_length (test->source, cancellable, error);
 }
 
 static GMimeStream *
-stream_substream (GMimeStream *stream, gint64 start, gint64 end)
+stream_substream (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error)
 {
 	TestStreamOneByte *test = (TestStreamOneByte *) stream;
 	
 	/* The public wrapper attaches the returned substream to this stream. */
-	return GMIME_STREAM_GET_CLASS (test->source)->substream (test->source, start, end);
+	return GMIME_STREAM_GET_CLASS (test->source)->substream (test->source, start, end, cancellable, error);
 }
 
 

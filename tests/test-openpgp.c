@@ -30,7 +30,7 @@
 static GMimePart *
 make_part (const char *bytes, gsize length, GMimeContentEncoding encoding, gboolean onebyte)
 {
-	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (bytes, length);
+	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (bytes, length, NULL);
 	GMimeContent *content;
 	GMimePart *part;
 
@@ -65,8 +65,8 @@ assert_stream (GMimeStream *stream, const char *expected, gsize length)
 	gsize position = 0;
 	ssize_t nread;
 
-	g_assert_cmpint (g_mime_stream_reset (stream), ==, 0);
-	while ((nread = g_mime_stream_read (stream, buffer, sizeof (buffer))) > 0) {
+	g_assert_cmpint (g_mime_stream_reset (stream, NULL, NULL), ==, 0);
+	while ((nread = g_mime_stream_read (stream, buffer, sizeof (buffer), NULL, NULL)) > 0) {
 		g_assert_cmpuint (position + nread, <=, length);
 		g_assert_cmpmem (buffer, nread, expected + position, nread);
 		position += nread;
@@ -116,7 +116,7 @@ test_discovery (void)
 			g_assert_cmpint (g_mime_openpgp_block_get_offset (block), ==, offset);
 			g_assert_cmpint (g_mime_openpgp_block_get_length (block), ==, strlen (blocks[i]));
 			stream = g_mime_openpgp_block_open_stream (block);
-			g_assert_cmpint (g_mime_stream_tell (stream), ==, 0);
+			g_assert_cmpint (g_mime_stream_tell (stream, NULL), ==, 0);
 			assert_stream (stream, blocks[i], strlen (blocks[i]));
 			g_object_unref (stream);
 			g_object_unref (block);
@@ -225,6 +225,7 @@ test_storage (const char *directory)
 	GMimePart *part;
 	GString *text;
 	char buffer[6];
+	GError *error = NULL;
 	guint i;
 
 	testsuite_check ("Spill threshold, immutable storage, independent views, and temporary-file lifetime");
@@ -241,27 +242,29 @@ test_storage (const char *directory)
 		source = g_mime_openpgp_document_open_stream (document);
 		first = g_mime_openpgp_block_open_stream (block);
 		second = g_mime_openpgp_block_open_stream (block);
-		sub = g_mime_stream_substream (first, 5, 10);
+		sub = g_mime_stream_substream (first, 5, 10, NULL, NULL);
 		g_mime_part_set_content (part, NULL);
 		g_object_unref (part);
 		g_object_unref (document);
-		g_assert_cmpint (g_mime_stream_read (first, buffer, 3), ==, 3);
-		g_assert_cmpint (g_mime_stream_read (second, buffer, 5), ==, 5);
+		g_assert_cmpint (g_mime_stream_read (first, buffer, 3, NULL, NULL), ==, 3);
+		g_assert_cmpint (g_mime_stream_read (second, buffer, 5, NULL, NULL), ==, 5);
 		g_assert_cmpmem (buffer, 5, "-----", 5);
-		g_assert_cmpint (g_mime_stream_tell (first), ==, 3);
-		g_assert_cmpint (g_mime_stream_write (first, "x", 1), ==, -1);
-		g_assert_cmpint (errno, ==, EBADF);
-		g_assert_cmpint (g_mime_stream_seek (first, G_MININT64, GMIME_STREAM_SEEK_CUR), ==, -1);
-		g_assert_cmpint (g_mime_stream_seek (first, G_MAXINT64, GMIME_STREAM_SEEK_END), ==, -1);
+		g_assert_cmpint (g_mime_stream_tell (first, NULL), ==, 3);
+		g_assert_cmpint (g_mime_stream_write (first, "x", 1, NULL, &error), ==, -1);
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EBADF));
+		g_clear_error (&error);
+		g_assert_cmpint (g_mime_stream_seek (first, G_MININT64, GMIME_STREAM_SEEK_CUR, NULL, NULL), ==, -1);
+		g_assert_cmpint (g_mime_stream_seek (first, G_MAXINT64, GMIME_STREAM_SEEK_END, NULL, NULL), ==, -1);
 		assert_stream (second, MESSAGE, sizeof (MESSAGE) - 1);
 		assert_stream (source, text->str, text->len);
-		g_assert_cmpint (g_mime_stream_close (first), ==, 0);
-		g_assert_cmpint (g_mime_stream_read (first, buffer, 1), ==, -1);
-		g_assert_cmpint (errno, ==, EBADF);
+		g_assert_cmpint (g_mime_stream_close (first, NULL, NULL), ==, 0);
+		g_assert_cmpint (g_mime_stream_read (first, buffer, 1, NULL, &error), ==, -1);
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EBADF));
+		g_clear_error (&error);
 		assert_stream (sub, "BEGIN", 5);
-		g_assert_cmpint (g_mime_stream_seek (sub, 0, GMIME_STREAM_SEEK_SET), ==, -1);
-		g_assert_cmpint (g_mime_stream_reset (sub), ==, 0);
-		g_assert_cmpint (g_mime_stream_tell (sub), ==, 5);
+		g_assert_cmpint (g_mime_stream_seek (sub, 0, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, -1);
+		g_assert_cmpint (g_mime_stream_reset (sub, NULL, NULL), ==, 0);
+		g_assert_cmpint (g_mime_stream_tell (sub, NULL), ==, 5);
 		g_object_unref (first);
 		g_object_unref (second);
 		g_object_unref (source);
@@ -287,17 +290,19 @@ typedef GMimeStreamMemClass FaultStreamClass;
 G_DEFINE_TYPE (FaultStream, fault_stream, GMIME_TYPE_STREAM_MEM)
 
 static ssize_t
-fault_read (GMimeStream *stream, char *buffer, size_t length)
+fault_read (GMimeStream *stream, char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	FaultStream *self = (FaultStream *) stream;
-	gint64 position = g_mime_stream_tell (stream);
+	gint64 position = g_mime_stream_tell (stream, error);
 
 	if (position >= self->fail_at) {
-		errno = 0;
-		return self->stall ? 0 : -1;
+		if (self->stall)
+			return 0;
+		g_set_error_literal (error, G_FILE_ERROR, G_FILE_ERROR_ACCES, "Snapshot source denied");
+		return -1;
 	}
 	return GMIME_STREAM_CLASS (fault_stream_parent_class)->read (stream, buffer,
-								    MIN (length, (gsize) (self->fail_at - position)));
+								    MIN (length, (gsize) (self->fail_at - position)), cancellable, error);
 }
 
 static void
@@ -338,15 +343,32 @@ test_errors (const char *directory)
 		g_mime_part_set_content (part, content);
 		g_object_unref (content);
 		g_assert_null (g_mime_part_scan_openpgp (part, &error));
-		g_assert_error (error, GMIME_ERROR, EIO);
+		if (fault->stall) {
+			g_assert_error (error, G_IO_ERROR, G_IO_ERROR_FAILED);
+		} else {
+			g_assert_error (error, G_FILE_ERROR, G_FILE_ERROR_ACCES);
+			g_assert_cmpstr (error->message, ==, "Snapshot source denied");
+		}
 		g_clear_error (&error);
 		g_assert_cmpuint (snapshot_files (directory), ==, 0);
-		g_mime_stream_close (GMIME_STREAM (fault));
+		g_mime_stream_close (GMIME_STREAM (fault), NULL, NULL);
 		g_assert_null (g_mime_part_scan_openpgp (part, &error));
 		g_assert_nonnull (error);
 		g_clear_error (&error);
 		g_object_unref (fault);
 	}
+	data = g_byte_array_new ();
+	g_byte_array_append (data, (const guint8 *) MESSAGE, sizeof (MESSAGE) - 1);
+	fault = g_object_new (fault_stream_get_type (), NULL);
+	g_mime_stream_mem_set_byte_array (GMIME_STREAM_MEM (fault), data);
+	g_mime_stream_mem_set_owner (GMIME_STREAM_MEM (fault), TRUE);
+	content = g_mime_content_new_with_stream (GMIME_STREAM (fault), GMIME_CONTENT_ENCODING_UNSPECIFIED);
+	g_mime_part_set_content (part, content);
+	g_assert_cmpint (g_mime_part_get_openpgp_data (part), ==, GMIME_OPENPGP_DATA_NONE);
+	fault->fail_at = G_MAXINT64;
+	g_assert_cmpint (g_mime_part_get_openpgp_data (part), ==, GMIME_OPENPGP_DATA_ENCRYPTED);
+	g_object_unref (content);
+	g_object_unref (fault);
 	g_object_unref (part);
 	testsuite_check_passed ();
 }
@@ -378,7 +400,7 @@ static GMimeStream *
 sign_text (gpgme_ctx_t ctx, const char *text, gpgme_sig_mode_t mode)
 {
 	GError *error = NULL;
-	GMimeStream *input = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+	GMimeStream *input = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 	GMimeStream *output = g_mime_stream_mem_new ();
 
 	g_assert_true (g_mime_gpgme_sign (ctx, mode, input, output, NULL, &error));
@@ -437,7 +459,7 @@ test_crypto (const char *datadir)
 	g_string_append (text, "unprotected gap\n" MESSAGE);
 	recipients[0] = first_key;
 	recipients[1] = NULL;
-	input = g_mime_stream_mem_new_with_buffer (expected[2], strlen (expected[2]));
+	input = g_mime_stream_mem_new_with_buffer (expected[2], strlen (expected[2]), NULL);
 	output = g_mime_stream_mem_new ();
 	g_assert_true (g_mime_gpgme_encrypt (ctx, TRUE, GPGME_ENCRYPT_ALWAYS_TRUST, recipients, NULL,
 					    input, output, NULL, NULL, &error));

@@ -82,21 +82,21 @@ G_GNUC_INTERNAL void _g_mime_tnef_put_uint64 (guint8 *buffer, guint64 value);
 G_GNUC_INTERNAL char *_g_mime_tnef_guid_to_string (const guint8 *buffer);
 G_GNUC_INTERNAL gboolean _g_mime_tnef_guid_from_string (const char *text, guint8 *buffer);
 G_GNUC_INTERNAL char *_g_mime_tnef_get_charset (int codepage);
-G_GNUC_INTERNAL char *_g_mime_tnef_decode_string (const char *charset, GBytes *bytes, gboolean unicode);
-G_GNUC_INTERNAL char *_g_mime_tnef_decode_string_full (const char *charset, GBytes *bytes, gboolean unicode, gsize *written);
+G_GNUC_INTERNAL gboolean _g_mime_tnef_is_text_error (const GError *error);
+G_GNUC_INTERNAL char *_g_mime_tnef_decode_string (const char *charset, GBytes *bytes, gboolean unicode, GError **error);
+G_GNUC_INTERNAL char *_g_mime_tnef_decode_string_full (const char *charset, GBytes *bytes, gboolean unicode, gsize *written, GError **error);
 G_GNUC_INTERNAL GBytes *_g_mime_tnef_encode_string (const char *charset, const char *text, gboolean unicode,
 						    GError **error);
 G_GNUC_INTERNAL int _g_mime_tnef_get_fixed_width (GMimeTnefPropertyType type);
 G_GNUC_INTERNAL int _g_mime_tnef_get_attribute_level (GMimeTnefAttributeTag tag);
 G_GNUC_INTERNAL gboolean _g_mime_tnef_invalid_operation (GError **error, const char *message);
-G_GNUC_INTERNAL gboolean _g_mime_tnef_io_error (GError **error);
 G_GNUC_INTERNAL gboolean _g_mime_tnef_write_all (GMimeStream *stream, const guint8 *buffer, gsize length,
 						 GError **error);
 G_GNUC_INTERNAL GDateTime *_g_mime_tnef_decode_date (GMimeTnefPropertyType type, const guint8 *buffer);
-G_GNUC_INTERNAL ssize_t _g_mime_tnef_stream_no_read (GMimeStream *stream, char *buffer, size_t length);
-G_GNUC_INTERNAL int _g_mime_tnef_stream_no_reset (GMimeStream *stream);
-G_GNUC_INTERNAL gint64 _g_mime_tnef_stream_no_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence);
-G_GNUC_INTERNAL GMimeStream *_g_mime_tnef_stream_no_substream (GMimeStream *stream, gint64 start, gint64 end);
+G_GNUC_INTERNAL ssize_t _g_mime_tnef_stream_no_read (GMimeStream *stream, char *buffer, size_t length, GCancellable *cancellable, GError **error);
+G_GNUC_INTERNAL int _g_mime_tnef_stream_no_reset (GMimeStream *stream, GCancellable *cancellable, GError **error);
+G_GNUC_INTERNAL gint64 _g_mime_tnef_stream_no_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error);
+G_GNUC_INTERNAL GMimeStream *_g_mime_tnef_stream_no_substream (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error);
 
 typedef gboolean (*GMimeTnefStreamClosedFunc) (GObject *owner, GMimeStream *stream, const GError *fault,
 					       GError **error);

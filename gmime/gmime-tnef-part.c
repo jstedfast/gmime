@@ -22,7 +22,6 @@
 #include <config.h>
 #endif
 
-#include <errno.h>
 #include "gmime-error.h"
 #include "gmime-internal.h"
 #include "gmime-tnef-part.h"
@@ -103,12 +102,8 @@ g_mime_tnef_part_load_tnef_message (GMimeTnefPart *part, const GMimeTnefOptions 
 		return NULL;
 	}
 
-	errno = 0;
-	if (!(stream = g_mime_content_open (content))) {
-		int errsv = errno ? errno : EIO;
-		g_set_error (error, GMIME_ERROR, errsv, "Cannot open TNEF content: %s", g_strerror (errsv));
+	if (!(stream = g_mime_content_open (content, error)))
 		return NULL;
-	}
 
 	if (!options && (charset = g_mime_entity_get_content_type_parameter ((GMimeEntity *) part, "charset")) &&
 	    *charset && (codepage = _g_mime_charset_get_codepage (charset)) > 0) {

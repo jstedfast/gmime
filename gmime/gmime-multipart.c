@@ -55,7 +55,7 @@ static void g_mime_multipart_finalize (GObject *object);
 
 /* GMimeEntity class methods */
 static ssize_t multipart_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options,
-					  gboolean content_only, GMimeStream *stream);
+					  gboolean content_only, GMimeStream *stream, GCancellable *cancellable, GError **error);
 static gboolean multipart_prepare (GMimeEntity *object, GMimeEncodingConstraint constraint,
 				   guint max_line_length, GError **error);
 
@@ -281,9 +281,9 @@ multipart_is_truncated (GMimeMultipart *multipart)
 }
 
 static ssize_t
-multipart_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options, gboolean content_only, GMimeStream *stream)
+multipart_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options, gboolean content_only, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
-	return _g_mime_writer_write (object, options, content_only, stream);
+	return _g_mime_writer_write (object, options, content_only, stream, cancellable, error);
 }
 
 static gboolean

@@ -45,7 +45,7 @@ typedef GMimeStreamClass ProbeStreamClass;
 G_DEFINE_TYPE (ProbeStream, probe_stream, GMIME_TYPE_STREAM)
 
 static ssize_t
-probe_read (GMimeStream *stream, char *buffer, size_t count)
+probe_read (GMimeStream *stream, char *buffer, size_t count, GCancellable *cancellable, GError **error)
 {
 	ProbeStream *probe = (ProbeStream *) stream;
 
@@ -61,7 +61,7 @@ probe_read (GMimeStream *stream, char *buffer, size_t count)
 }
 
 static ssize_t
-probe_write (GMimeStream *stream, const char *buffer, size_t count)
+probe_write (GMimeStream *stream, const char *buffer, size_t count, GCancellable *cancellable, GError **error)
 {
 	ProbeStream *probe = (ProbeStream *) stream;
 
@@ -85,14 +85,14 @@ probe_eos (GMimeStream *stream)
 }
 
 static int
-probe_close (GMimeStream *stream)
+probe_close (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	((ProbeStream *) stream)->closes++;
 	return 0;
 }
 
 static int
-probe_flush (GMimeStream *stream)
+probe_flush (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	if (((ProbeStream *) stream)->fail_flush) {
 		errno = EIO;
@@ -189,7 +189,7 @@ test_bogus_comment_round_trip (void)
 
 		g_assert_no_error (error);
 		g_assert_cmpstr (result, ==, cases[i].expected);
-		stream = g_mime_stream_mem_new_with_buffer (result, strlen (result));
+		stream = g_mime_stream_mem_new_with_buffer (result, strlen (result), NULL);
 		tokenizer = g_mime_html_tokenizer_new (stream);
 		g_assert_true (g_mime_html_tokenizer_read_next_token (tokenizer, &token, &error));
 		g_assert_nonnull (token);
@@ -510,7 +510,7 @@ test_paragraph_closes_anchor (void)
 	for (int recover = 0; recover < 2; recover++) {
 		const char *expected = recover ? "<p><a><p><svg></svg></a><title>sample</title>" :
 			"<p><a></a><p><svg></a><title>sample</title>";
-		GMimeStream *stream = g_mime_stream_mem_new_with_buffer (expected, strlen (expected));
+		GMimeStream *stream = g_mime_stream_mem_new_with_buffer (expected, strlen (expected), NULL);
 		GMimeHtmlTokenizer *tokenizer = g_mime_html_tokenizer_new (stream);
 		GMimeHtmlToken *token;
 		GError *error = NULL;
@@ -890,7 +890,7 @@ test_preview (void)
 	const char input[] = "<body>a<p>b\0c\0d</body>";
 	const char *expected[] = { "a b\357\277\275c\357\277\275d", "a b\357\277\275\342\200\246" };
 	for (guint i = 0; i < G_N_ELEMENTS (expected); i++) {
-		GMimeStream *stream = g_mime_stream_mem_new_with_buffer (input, sizeof input - 1);
+		GMimeStream *stream = g_mime_stream_mem_new_with_buffer (input, sizeof input - 1, NULL);
 		GError *error = NULL;
 		char *actual;
 
@@ -926,7 +926,7 @@ test_preview (void)
 	g_assert_no_error (error);
 	g_assert_cmpstr (actual, ==, "a b");
 	g_free (actual);
-	GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("a\342\200\213b", 5);
+	GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("a\342\200\213b", 5, NULL);
 
 	actual = g_mime_text_previewer_get_preview_text_from_stream (plain, stream, "x-unknown", &error);
 	g_assert_no_error (error);
@@ -994,7 +994,7 @@ test_preview_part (void)
 	g_object_unref (part);
 	/* A declared unknown charset falls back through UTF-8 to Latin-1. */
 	part = g_mime_text_part_new ();
-	GMimeStream *input = g_mime_stream_mem_new_with_buffer ("caf\351", 4);
+	GMimeStream *input = g_mime_stream_mem_new_with_buffer ("caf\351", 4, NULL);
 	GMimeContent *content = g_mime_content_new_with_stream (input, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 
 	g_mime_part_set_content (GMIME_PART (part), content);
@@ -1008,7 +1008,7 @@ test_preview_part (void)
 	g_object_unref (part);
 	GMimeTextPreviewer *previewer = GMIME_TEXT_PREVIEWER (g_mime_plain_text_previewer_new ());
 
-	input = g_mime_stream_mem_new_with_buffer ("caf\351", 4);
+	input = g_mime_stream_mem_new_with_buffer ("caf\351", 4, NULL);
 	actual = g_mime_text_previewer_get_preview_text_from_stream (previewer, input, "iso-8859-1", &error);
 	g_assert_no_error (error);
 	g_assert_cmpstr (actual, ==, "caf\303\251");
@@ -1156,19 +1156,19 @@ test_markdown_stream (void)
 	static const char source[] = "skip\xff\xfe" "<\0b\0>\0\xe9\0<\0/\0b\0>\0";
 	static const char expected[] = "out:\xef\xbb\xbf**\xc3\xa9**\n";
 	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (g_mime_html_to_markdown_new ());
-	GMimeStream *input = g_mime_stream_mem_new_with_buffer (source, sizeof source - 1);
+	GMimeStream *input = g_mime_stream_mem_new_with_buffer (source, sizeof source - 1, NULL);
 	GMimeStream *output = g_mime_stream_mem_new ();
 	GByteArray *bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 	GError *error = NULL;
 
 	g_mime_text_converter_set_detect_encoding_from_byte_order_mark (converter, TRUE);
 	g_mime_text_converter_set_write_bom (converter, TRUE);
-	g_assert_cmpint (g_mime_stream_seek (input, 4, GMIME_STREAM_SEEK_SET), ==, 4);
-	g_assert_cmpint (g_mime_stream_write (output, "out:", 4), ==, 4);
+	g_assert_cmpint (g_mime_stream_seek (input, 4, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 4);
+	g_assert_cmpint (g_mime_stream_write (output, "out:", 4, NULL, NULL), ==, 4);
 	g_assert_true (g_mime_text_converter_convert (converter, input, output, &error));
 	g_assert_no_error (error);
 	g_assert_cmpmem (bytes->data, bytes->len, expected, sizeof expected - 1);
-	g_assert_cmpint (g_mime_stream_tell (input), ==, sizeof source - 1);
+	g_assert_cmpint (g_mime_stream_tell (input, NULL), ==, sizeof source - 1);
 	g_object_unref (output);
 	g_object_unref (input);
 	g_object_unref (converter);
@@ -1205,7 +1205,7 @@ test_io_failures (void)
 		output->fail_write = FALSE;
 		output->fail_flush = TRUE;
 		g_assert_false (g_mime_text_converter_convert (converter, GMIME_STREAM (input), GMIME_STREAM (output), &error));
-		g_assert_error (error, GMIME_ERROR, EIO);
+		g_assert_error (error, G_IO_ERROR, G_IO_ERROR_FAILED);
 		g_clear_error (&error);
 		g_assert_cmpuint (output->written, ==, GMIME_IS_HTML_TO_MARKDOWN (converter) ? 5 :
 				  GMIME_IS_HTML_TO_HTML (converter) ? input->length : 4);

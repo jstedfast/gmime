@@ -15,10 +15,10 @@ filter_bytes (GMimeFilter *filter, const guint8 *data, gsize length, gsize chunk
 	g_mime_stream_filter_add (stream, filter);
 	for (gsize offset = 0; offset < length; ) {
 		gsize size = MIN (chunk, length - offset);
-		g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), (const char *) data + offset, size), ==, size);
+		g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), (const char *) data + offset, size, NULL, NULL), ==, size);
 		offset += size;
 	}
-	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, 0);
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream), NULL, NULL), ==, 0);
 	result = g_byte_array_ref (g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output)));
 	g_object_unref (stream);
 	g_object_unref (output);
@@ -126,15 +126,15 @@ encode_rtf (const guint8 *data, gsize length, gboolean compress)
 	g_assert_true (g_mime_tnef_property_writer_write_property_tag (properties, GMIME_TNEF_PROPERTY_TAG_RTF_COMPRESSED, NULL));
 	encoded = g_mime_tnef_property_writer_open_rtf_compressed_stream (properties, compress, NULL);
 	if (length)
-		g_assert_cmpint (g_mime_stream_write (encoded, (const char *) data, length), ==, length);
-	g_assert_cmpint (g_mime_stream_close (encoded), ==, 0);
+		g_assert_cmpint (g_mime_stream_write (encoded, (const char *) data, length, NULL, NULL), ==, length);
+	g_assert_cmpint (g_mime_stream_close (encoded, NULL, NULL), ==, 0);
 	g_assert_true (g_mime_tnef_property_writer_close (properties, NULL));
 	g_assert_true (g_mime_tnef_writer_close (writer, NULL));
 	g_object_unref (encoded);
 	g_object_unref (properties);
 	g_object_unref (writer);
 
-	g_assert_cmpint (g_mime_stream_reset (output), ==, 0);
+	g_assert_cmpint (g_mime_stream_reset (output, NULL, NULL), ==, 0);
 	reader = g_mime_tnef_reader_new (output, NULL);
 	do {
 		g_assert_true (g_mime_tnef_reader_read (reader, NULL));

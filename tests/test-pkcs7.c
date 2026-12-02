@@ -229,8 +229,8 @@ test_export (gpgme_ctx_t ctx, const char *path)
 	
 	ostream = g_mime_stream_fs_new (fd);
 	istream = g_mime_stream_mem_new ();
-	g_mime_stream_write_to_stream (ostream, istream);
-	g_mime_stream_reset (istream);
+	g_mime_stream_write_to_stream (ostream, istream, NULL, NULL);
+	g_mime_stream_reset (istream, NULL, NULL);
 	g_object_unref (ostream);
 	
 	keys[0] = "mimekit@example.com";
@@ -369,8 +369,8 @@ int main (int argc, char **argv)
 	istream = g_mime_stream_mem_new ();
 	ostream = g_mime_stream_mem_new ();
 	
-	g_mime_stream_write_string (istream, "this is some cleartext\r\n");
-	g_mime_stream_reset (istream);
+	g_mime_stream_write_string (istream, "this is some cleartext\r\n", NULL, NULL);
+	g_mime_stream_reset (istream, NULL, NULL);
 	
 	what = "GPGME CMS::sign";
 	testsuite_check ("%s", what);
@@ -380,8 +380,8 @@ int main (int argc, char **argv)
 		
 		what = "GPGME CMS::verify";
 		testsuite_check ("%s", what);
-		g_mime_stream_reset (istream);
-		g_mime_stream_reset (ostream);
+		g_mime_stream_reset (istream, NULL, NULL);
+		g_mime_stream_reset (ostream, NULL, NULL);
 		test_verify (ctx, istream, ostream);
 		testsuite_check_passed ();
 	} catch (ex) {
@@ -389,7 +389,7 @@ int main (int argc, char **argv)
 	} finally;
 	
 	g_object_unref (ostream);
-	g_mime_stream_reset (istream);
+	g_mime_stream_reset (istream, NULL, NULL);
 	ostream = g_mime_stream_mem_new ();
 	
 	what = "GPGME CMS::sign (detached)";
@@ -400,8 +400,8 @@ int main (int argc, char **argv)
 		
 		what = "GPGME CMS::verify (detached)";
 		testsuite_check ("%s", what);
-		g_mime_stream_reset (istream);
-		g_mime_stream_reset (ostream);
+		g_mime_stream_reset (istream, NULL, NULL);
+		g_mime_stream_reset (ostream, NULL, NULL);
 		test_verify_detached (ctx, istream, ostream);
 		testsuite_check_passed ();
 	} catch (ex) {
@@ -409,7 +409,7 @@ int main (int argc, char **argv)
 	} finally;
 	
 	g_object_unref (ostream);
-	g_mime_stream_reset (istream);
+	g_mime_stream_reset (istream, NULL, NULL);
 	ostream = g_mime_stream_mem_new ();
 	
 	what = "GPGME CMS::encrypt";
@@ -420,10 +420,10 @@ int main (int argc, char **argv)
 		
 		what = "GPGME CMS::decrypt";
 		testsuite_check ("%s", what);
-		g_mime_stream_reset (istream);
-		g_mime_stream_reset (ostream);
+		g_mime_stream_reset (istream, NULL, NULL);
+		g_mime_stream_reset (ostream, NULL, NULL);
 		test_decrypt (ctx, istream, ostream, FALSE);
-		g_mime_stream_reset (ostream);
+		g_mime_stream_reset (ostream, NULL, NULL);
 		test_decrypt (ctx, istream, ostream, TRUE);
 		testsuite_check_passed ();
 	} catch (ex) {

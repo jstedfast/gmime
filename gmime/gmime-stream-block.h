@@ -39,9 +39,10 @@ struct _GMimeStreamBlockClass {
 	GMimeStreamClass parent_class;
 };
 
-
 GMimeStream *g_mime_stream_block_new (void);
-int g_mime_stream_block_set_length (GMimeStreamBlock *stream, gint64 length);
+
+int g_mime_stream_block_set_length (GMimeStreamBlock *stream, gint64 length, GError **error);
+
 GByteArray *g_mime_stream_block_to_byte_array (GMimeStreamBlock *stream, GError **error);
 
 G_END_DECLS

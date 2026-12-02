@@ -1076,11 +1076,11 @@ test_ah_injection (void)
 			const struct _ah_inject_test *test = inject_test_data + i;
 			testsuite_check ("Autocrypt injection[%u] (%s)", i, test->name);
 			
-			stream = g_mime_stream_mem_new_with_buffer (test->before, strlen (test->before));
+			stream = g_mime_stream_mem_new_with_buffer (test->before, strlen (test->before), NULL);
 			parser = g_mime_parser_new_with_stream (stream);
 			g_object_unref (stream);
 			
-			before = g_mime_parser_construct_message (parser, NULL, NULL);
+			before = g_mime_parser_construct_message (parser, NULL, NULL, NULL);
 			g_object_unref (parser);
 			
 			if (test->acheader) {
@@ -1143,7 +1143,7 @@ test_ah_injection (void)
 			
 			if (test->after) {
 				stream = g_mime_stream_mem_new ();
-				g_mime_entity_write_to_stream (GMIME_ENTITY (before), NULL, stream);
+				g_mime_entity_write_to_stream (GMIME_ENTITY (before), NULL, stream, NULL, NULL);
 				
 				GByteArray *bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
 				char *got = (char *) bytes->data;
@@ -1170,7 +1170,7 @@ test_ah_injection (void)
 					throw (exception_new ("decryption failed: %s!\n", err->message));
 				
 				stream = g_mime_stream_mem_new ();
-				g_mime_entity_write_to_stream (cleartext, NULL, stream);
+				g_mime_entity_write_to_stream (cleartext, NULL, stream, NULL, NULL);
 				g_object_unref (cleartext);
 				
 				GByteArray *bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
@@ -1244,16 +1244,16 @@ test_ah_message_parse (void)
 			testsuite_check ("Autocrypt message[%u] (%s)", i, test->name);
 
 			/* make GMimeMessage from test->msg */
-			GMimeStream *stream = g_mime_stream_mem_new_with_buffer (test->msg, strlen(test->msg));
+			GMimeStream *stream = g_mime_stream_mem_new_with_buffer (test->msg, strlen(test->msg), NULL);
 			GMimeParser *parser = g_mime_parser_new_with_stream (stream);
-			message = g_mime_parser_construct_message (parser, NULL, NULL);
+			message = g_mime_parser_construct_message (parser, NULL, NULL, NULL);
 			g_object_unref (parser);
 			g_object_unref (stream);
 			/* make GMimeEntity from test->innerpart */
 			if (test->innerpart) {
-				stream = g_mime_stream_mem_new_with_buffer (test->innerpart, strlen(test->innerpart));
+				stream = g_mime_stream_mem_new_with_buffer (test->innerpart, strlen(test->innerpart), NULL);
 				parser = g_mime_parser_new_with_stream (stream);
-				innerpart = g_mime_parser_construct_part (parser, NULL, NULL);
+				innerpart = g_mime_parser_construct_part (parser, NULL, NULL, NULL);
 				g_object_unref (parser);
 				g_object_unref (stream);
 			}
@@ -1423,7 +1423,7 @@ import_secret_key (void)
 		"-----END PGP PRIVATE KEY BLOCK-----\n"
 		;
 	gpgme_ctx_t ctx = test_crypto_context (GPGME_PROTOCOL_OpenPGP);
-	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (secret_key, sizeof(secret_key));
+	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (secret_key, sizeof(secret_key), NULL);
 	GError *err = NULL;
 
 	testsuite_check ("Importing secret key");

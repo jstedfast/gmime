@@ -152,7 +152,7 @@ appointment (GByteArray *pattern)
 	g_object_unref (w);
 	g_string_free (text, TRUE);
 	g_date_time_unref (d);
-	g_assert_cmpint (g_mime_stream_reset (s), ==, 0);
+	g_assert_cmpint (g_mime_stream_reset (s, NULL, NULL), ==, 0);
 	m = g_mime_tnef_message_load (s, NULL, NULL);
 	g_assert_nonnull (m);
 	g_object_unref (s);
@@ -204,7 +204,7 @@ convert (GByteArray *pattern, guint count, guint64 size, int expected_loss)
 		if ((int) loss->kind == expected_loss) found = TRUE;
 	}
 	if (expected_loss >= 0) g_assert_true (found);
-	g_assert_cmpint (g_mime_content_write_to_stream (g_mime_part_get_content (part), stream), >, 0);
+	g_assert_cmpint (g_mime_content_write_to_stream (g_mime_part_get_content (part), stream, NULL, NULL), >, 0);
 	buf = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
 	text = g_strndup ((const char *) buf->data, buf->len);
 	g_object_unref (stream);
@@ -339,7 +339,7 @@ test_meeting (gconstpointer user_data)
 	g_assert_true (g_mime_tnef_writer_close (writer, NULL));
 	g_object_unref (writer);
 
-	g_assert_cmpint (g_mime_stream_reset (stream), ==, 0);
+	g_assert_cmpint (g_mime_stream_reset (stream, NULL, NULL), ==, 0);
 	source = g_mime_tnef_message_load (stream, NULL, NULL);
 	g_assert_nonnull (source);
 	result = g_mime_tnef_message_convert_to_mime (source, NULL, NULL);
@@ -347,7 +347,7 @@ test_meeting (gconstpointer user_data)
 	part = find_calendar (g_mime_message_get_mime_part (g_mime_tnef_conversion_result_get_message (result)), &retained);
 	g_assert_nonnull (part);
 	g_assert_cmpstr (g_mime_entity_get_content_type_parameter (GMIME_ENTITY (part), "method"), ==, meeting->method);
-	g_assert_cmpint (g_mime_content_write_to_stream (g_mime_part_get_content (part), output), >, 0);
+	g_assert_cmpint (g_mime_content_write_to_stream (g_mime_part_get_content (part), output, NULL, NULL), >, 0);
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 	calendar = g_strndup ((const char *) bytes->data, bytes->len);
 	expected = g_strdup_printf ("\r\nMETHOD:%s\r\n", meeting->method);

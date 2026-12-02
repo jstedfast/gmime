@@ -69,7 +69,7 @@ variable (GByteArray *props, GMimeTnefPropertyTag tag, const void *data, guint l
 static GMimeStream *
 input (GByteArray *buf)
 {
-	return g_mime_stream_mem_new_with_buffer ((const char *) buf->data, buf->len);
+	return g_mime_stream_mem_new_with_buffer ((const char *) buf->data, buf->len, NULL);
 }
 
 static void
@@ -148,10 +148,10 @@ test_preference (void)
 	a = g_mime_tnef_attachment_open_read (attachment);
 	b = g_mime_tnef_attachment_open_read (attachment);
 	g_object_unref (message);
-	g_assert_cmpint (g_mime_stream_read (a, block, 2), ==, 2);
-	g_assert_cmpint (g_mime_stream_read (b, block, sizeof block), ==, 4);
+	g_assert_cmpint (g_mime_stream_read (a, block, 2, NULL, NULL), ==, 2);
+	g_assert_cmpint (g_mime_stream_read (b, block, sizeof block, NULL, NULL), ==, 4);
 	g_assert_cmpmem (block, 4, "data", 4);
-	g_assert_cmpint (g_mime_stream_read (a, block, sizeof block), ==, 2);
+	g_assert_cmpint (g_mime_stream_read (a, block, sizeof block, NULL, NULL), ==, 2);
 	g_assert_cmpmem (block, 2, "ta", 2);
 	g_object_unref (a);
 	g_object_unref (b);

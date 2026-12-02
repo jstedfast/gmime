@@ -31,6 +31,7 @@ typedef struct {
 	GInputStream parent;
 	int *calls;
 	int error;
+	GCancellable *expected_cancellable;
 } CloseInput;
 
 typedef GInputStreamClass CloseInputClass;
@@ -39,6 +40,7 @@ typedef struct {
 	GOutputStream parent;
 	int *calls;
 	int error;
+	GCancellable *expected_cancellable;
 } CloseOutput;
 
 typedef GOutputStreamClass CloseOutputClass;
@@ -49,13 +51,15 @@ G_DEFINE_TYPE (CloseOutput, close_output, G_TYPE_OUTPUT_STREAM)
 static gssize
 input_read (GInputStream *stream, void *buffer, gsize count, GCancellable *cancellable, GError **error)
 {
-	g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "input read failure");
+	g_assert_true (cancellable == ((CloseInput *) stream)->expected_cancellable);
+	g_set_error_literal (error, G_FILE_ERROR, G_FILE_ERROR_NOMEM, "input read failure");
 	return -1;
 }
 
 static gssize
 output_write (GOutputStream *stream, const void *buffer, gsize count, GCancellable *cancellable, GError **error)
 {
+	g_assert_true (cancellable == ((CloseOutput *) stream)->expected_cancellable);
 	g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NO_SPACE, "output write failure");
 	return -1;
 }
@@ -65,6 +69,7 @@ input_close (GInputStream *stream, GCancellable *cancellable, GError **error)
 {
 	CloseInput *input = (CloseInput *) stream;
 
+	g_assert_true (cancellable == input->expected_cancellable);
 	(*input->calls)++;
 	if (input->error < 0)
 		return TRUE;
@@ -77,6 +82,7 @@ output_close (GOutputStream *stream, GCancellable *cancellable, GError **error)
 {
 	CloseOutput *output = (CloseOutput *) stream;
 
+	g_assert_true (cancellable == output->expected_cancellable);
 	(*output->calls)++;
 	if (output->error < 0)
 		return TRUE;
@@ -169,12 +175,16 @@ test_gio_close (gboolean finalize)
 			CloseInput *input = g_object_new (close_input_get_type (), NULL);
 			CloseOutput *output = g_object_new (close_output_get_type (), NULL);
 			int input_calls = 0, output_calls = 0;
+			GCancellable *token = finalize ? NULL : g_cancellable_new ();
+			GError *error = NULL;
 
 			g_object_add_weak_pointer (G_OBJECT (file), (gpointer *) &weak_file);
 			input->calls = &input_calls;
 			input->error = cases[i].input_error;
+			input->expected_cancellable = token;
 			output->calls = &output_calls;
 			output->error = cases[i].output_error;
+			output->expected_cancellable = token;
 			priv->istream = G_INPUT_STREAM (input);
 			priv->ostream = G_OUTPUT_STREAM (output);
 			g_mime_stream_gio_set_owner (GMIME_STREAM_GIO (stream), owner);
@@ -182,17 +192,26 @@ test_gio_close (gboolean finalize)
 
 			if (!finalize) {
 				errno = 0;
-				g_assert_cmpint (g_mime_stream_close (stream), ==, cases[i].expected ? -1 : 0);
-				if (cases[i].expected)
+				g_assert_cmpint (g_mime_stream_close (stream, token, &error), ==, cases[i].expected ? -1 : 0);
+				if (cases[i].expected) {
+					gboolean first = cases[i].input_error >= 0;
+					int code = first ? cases[i].input_error : cases[i].output_error;
 					g_assert_cmpint (errno, ==, cases[i].expected);
+					g_assert_error (error, G_IO_ERROR, code);
+					g_assert_cmpstr (error->message, ==, first ? "input close failure" : "output close failure");
+					g_clear_error (&error);
+				} else {
+					g_assert_no_error (error);
+				}
 				g_assert_cmpint (input_calls, ==, 1);
 				g_assert_cmpint (output_calls, ==, 1);
 				g_assert_null (priv->istream);
 				g_assert_null (priv->ostream);
 				g_assert_null (priv->file);
-				g_assert_cmpint (g_mime_stream_close (stream), ==, 0);
+				g_assert_cmpint (g_mime_stream_close (stream, NULL, NULL), ==, 0);
 			}
 			g_object_unref (stream);
+			g_clear_object (&token);
 			g_assert_cmpint (weak_file == NULL, ==, owner);
 			g_assert_cmpint (input_calls, ==, 1);
 			g_assert_cmpint (output_calls, ==, 1);
@@ -212,12 +231,12 @@ test_gio_lifetime (void)
 
 	g_object_add_weak_pointer (G_OBJECT (file), (gpointer *) &weak_file);
 	parent = g_mime_stream_gio_new_with_bounds (file, 0, 10);
-	sub = g_mime_stream_substream (parent, 1, 3);
+	sub = g_mime_stream_substream (parent, 1, 3, NULL, NULL);
 	g_assert_nonnull (sub);
 	g_assert_false (g_mime_stream_gio_get_owner (GMIME_STREAM_GIO (sub)));
 	g_object_unref (parent);
 	g_assert_nonnull (weak_file);
-	g_assert_cmpint (g_mime_stream_close (sub), ==, 0);
+	g_assert_cmpint (g_mime_stream_close (sub, NULL, NULL), ==, 0);
 	g_assert_nonnull (weak_file);
 	g_object_unref (sub);
 	g_assert_null (weak_file);
@@ -226,7 +245,9 @@ test_gio_lifetime (void)
 static void
 test_gio_unseekable (void)
 {
+	GCancellable *token = g_cancellable_new ();
 	GMimeStreamGIOPrivate *priv;
+	GError *error = NULL;
 	GMimeStream *stream;
 	CloseOutput *output;
 	CloseInput *input;
@@ -236,32 +257,42 @@ test_gio_unseekable (void)
 
 	for (writing = 0; writing < 2; writing++) {
 		stream = g_mime_stream_gio_new (g_file_new_for_path ("."));
-		g_assert_cmpint (g_mime_stream_seek (stream, 1, GMIME_STREAM_SEEK_SET), ==, 1);
+		g_assert_cmpint (g_mime_stream_seek (stream, 1, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 1);
 		priv = _g_mime_stream_gio_get_private (GMIME_STREAM_GIO (stream));
 		calls = 0;
 		if (writing) {
 			output = g_object_new (close_output_get_type (), NULL);
 			output->calls = &calls;
+			output->expected_cancellable = token;
 			priv->ostream = G_OUTPUT_STREAM (output);
-			g_assert_cmpint (g_mime_stream_write (stream, "x", 1), ==, -1);
+			g_assert_cmpint (g_mime_stream_write (stream, "x", 1, token, &error), ==, -1);
 			g_assert_cmpint (errno, ==, ENOSPC);
+			g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NO_SPACE);
+			g_assert_cmpstr (error->message, ==, "output write failure");
+			output->expected_cancellable = NULL;
 		} else {
 			input = g_object_new (close_input_get_type (), NULL);
 			input->calls = &calls;
+			input->expected_cancellable = token;
 			priv->istream = G_INPUT_STREAM (input);
-			g_assert_cmpint (g_mime_stream_read (stream, buf, 1), ==, -1);
+			g_assert_cmpint (g_mime_stream_read (stream, buf, 1, token, &error), ==, -1);
 			g_assert_cmpint (errno, ==, EIO);
+			g_assert_error (error, G_FILE_ERROR, G_FILE_ERROR_NOMEM);
+			g_assert_cmpstr (error->message, ==, "input read failure");
+			input->expected_cancellable = NULL;
 		}
-		g_assert_cmpint (g_mime_stream_seek (stream, 0, GMIME_STREAM_SEEK_SET), ==, -1);
+		g_clear_error (&error);
+		g_assert_cmpint (g_mime_stream_seek (stream, 0, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, -1);
 		g_assert_cmpint (errno, ==, EINVAL);
-		g_assert_cmpint (g_mime_stream_reset (stream), ==, -1);
+		g_assert_cmpint (g_mime_stream_reset (stream, NULL, NULL), ==, -1);
 		g_assert_cmpint (errno, ==, EINVAL);
-		g_assert_cmpint (g_mime_stream_length (stream), ==, -1);
+		g_assert_cmpint (g_mime_stream_length (stream, NULL, NULL), ==, -1);
 		g_assert_cmpint (errno, ==, EINVAL);
-		g_assert_cmpint (g_mime_stream_tell (stream), ==, 1);
+		g_assert_cmpint (g_mime_stream_tell (stream, NULL), ==, 1);
 		g_object_unref (stream);
 		g_assert_cmpint (calls, ==, 1);
 	}
+	g_object_unref (token);
 }
 
 static void
@@ -276,17 +307,17 @@ test_wrappers (void)
 			source = g_mime_stream_mem_new ();
 			bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (source));
 			wrapper = g_mime_stream_buffer_new (source, GMIME_STREAM_BUFFER_BLOCK_WRITE);
-			g_assert_cmpint (g_mime_stream_write (wrapper, "abc", 3), ==, 3);
+			g_assert_cmpint (g_mime_stream_write (wrapper, "abc", 3, NULL, NULL), ==, 3);
 			g_assert_cmpuint (bytes->len, ==, 0);
 			if (flush)
-				g_assert_cmpint (g_mime_stream_flush (wrapper), ==, 0);
+				g_assert_cmpint (g_mime_stream_flush (wrapper, NULL, NULL), ==, 0);
 			if (!finalize) {
-				g_assert_cmpint (g_mime_stream_close (wrapper), ==, 0);
-				g_assert_cmpint (g_mime_stream_close (wrapper), ==, 0);
+				g_assert_cmpint (g_mime_stream_close (wrapper, NULL, NULL), ==, 0);
+				g_assert_cmpint (g_mime_stream_close (wrapper, NULL, NULL), ==, 0);
 			}
 			g_object_unref (wrapper);
 			g_assert_cmpuint (bytes->len, ==, flush ? 3 : 0);
-			g_assert_cmpint (g_mime_stream_write (source, "x", 1), ==, 1);
+			g_assert_cmpint (g_mime_stream_write (source, "x", 1, NULL, NULL), ==, 1);
 			g_object_unref (source);
 		}
 
@@ -295,25 +326,25 @@ test_wrappers (void)
 		g_assert_cmpint (g_mime_stream_cat_add_source (GMIME_STREAM_CAT (wrapper), source), ==, 0);
 		g_assert_cmpint (g_mime_stream_cat_add_source (GMIME_STREAM_CAT (wrapper), source), ==, 0);
 		if (!finalize) {
-			g_assert_cmpint (g_mime_stream_close (wrapper), ==, 0);
-			g_assert_cmpint (g_mime_stream_close (wrapper), ==, 0);
+			g_assert_cmpint (g_mime_stream_close (wrapper, NULL, NULL), ==, 0);
+			g_assert_cmpint (g_mime_stream_close (wrapper, NULL, NULL), ==, 0);
 		}
 		g_object_unref (wrapper);
-		g_assert_cmpint (g_mime_stream_write (source, "x", 1), ==, 1);
+		g_assert_cmpint (g_mime_stream_write (source, "x", 1, NULL, NULL), ==, 1);
 		g_object_unref (source);
 
 		for (owner = 0; owner < 2; owner++) {
 			source = g_mime_stream_mem_new ();
 			wrapper = GMIME_STREAM (g_mime_stream_filter_new (source));
 			g_mime_stream_filter_set_owner (GMIME_STREAM_FILTER (wrapper), owner);
-			g_assert_cmpint (g_mime_stream_write (wrapper, "abc", 3), ==, 3);
+			g_assert_cmpint (g_mime_stream_write (wrapper, "abc", 3, NULL, NULL), ==, 3);
 			if (!finalize) {
-				g_assert_cmpint (g_mime_stream_close (wrapper), ==, 0);
-				g_assert_cmpint (g_mime_stream_close (wrapper), ==, 0);
+				g_assert_cmpint (g_mime_stream_close (wrapper, NULL, NULL), ==, 0);
+				g_assert_cmpint (g_mime_stream_close (wrapper, NULL, NULL), ==, 0);
 			}
 			g_object_unref (wrapper);
 			errno = 0;
-			g_assert_cmpint (g_mime_stream_write (source, "x", 1), ==, owner && !finalize ? -1 : 1);
+			g_assert_cmpint (g_mime_stream_write (source, "x", 1, NULL, NULL), ==, owner && !finalize ? -1 : 1);
 			if (owner && !finalize)
 				g_assert_cmpint (errno, ==, EBADF);
 			g_object_unref (source);

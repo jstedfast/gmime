@@ -22,7 +22,6 @@
 #include <config.h>
 #endif
 
-#include <errno.h>
 #include <string.h>
 
 #include "gmime-html-writer.h"
@@ -469,12 +468,5 @@ g_mime_html_writer_flush (GMimeHtmlWriter *writer, GError **error)
 	if (!g_mime_html_writer_finish (writer, error))
 		return FALSE;
 
-	errno = 0;
-	if (g_mime_stream_flush (writer->stream) == -1) {
-		g_set_error (error, GMIME_ERROR, errno ? errno : EIO, "HTML writer flush failed: %s",
-			     g_strerror (errno ? errno : EIO));
-		return FALSE;
-	}
-
-	return TRUE;
+	return g_mime_stream_flush (writer->stream, NULL, error) == 0;
 }

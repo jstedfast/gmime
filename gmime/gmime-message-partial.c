@@ -25,7 +25,6 @@
 
 #include <stdlib.h>
 #include <string.h>
-#include <errno.h>
 
 #include "gmime-message-partial.h"
 #include "gmime-visitor.h"
@@ -325,7 +324,7 @@ g_mime_message_partial_join (GMimeParserOptions *options, GMimeMessage *message,
 	GMimeStream *stream;
 	GMimeContent *wrapper;
 	GMimeMessage *joined;
-	int total, number, errsv;
+	int total, number;
 	const char *id = NULL;
 	size_t i;
 	
@@ -404,15 +403,8 @@ g_mime_message_partial_join (GMimeParserOptions *options, GMimeMessage *message,
 			goto exception;
 		}
 
-		errno = 0;
-
-		if (!(stream = g_mime_content_open (wrapper))) {
-			errsv = errno;
-			g_set_error (error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-				     "Failed to open partial content: %s",
-				     errsv ? g_strerror (errsv) : "unknown I/O error");
+		if (!(stream = g_mime_content_open (wrapper, error)))
 			goto exception;
-		}
 
 		g_mime_stream_cat_add_source (cat, stream);
 		g_object_unref (stream);
@@ -420,7 +412,7 @@ g_mime_message_partial_join (GMimeParserOptions *options, GMimeMessage *message,
 
 	g_free (parts);
 	
-	joined = g_mime_message_load (options, (GMimeStream *) cat, error);
+	joined = g_mime_message_load (options, (GMimeStream *) cat, NULL, error);
 	g_object_unref (cat);
 
 	if (joined)
@@ -520,7 +512,6 @@ g_mime_message_partial_split (GMimeMessage *message, size_t max_size, size_t *np
 	gint64 len, end;
 	const char *id;
 	gint64 start;
-	int errsv;
 	guint i;
 
 	g_return_val_if_fail (nparts != NULL, NULL);
@@ -543,13 +534,8 @@ g_mime_message_partial_split (GMimeMessage *message, size_t max_size, size_t *np
 	_g_mime_format_options_set_hide_unknown_headers (options, TRUE);
 	stream = g_mime_stream_mem_new ();
 	
-	errno = 0;
-
-	if (g_mime_entity_write_to_stream ((GMimeEntity *) message, options, stream) == -1) {
-		errsv = errno;
-		g_set_error (error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-			     "Failed to serialize the message: %s",
-			     errsv ? g_strerror (errsv) : "unknown I/O error");
+	if (g_mime_entity_write_to_stream ((GMimeEntity *) message, options, stream, NULL, error) == -1) {
+		g_prefix_error (error, "Failed to serialize the message: ");
 		g_mime_format_options_unref (options);
 		g_object_unref (stream);
 		return NULL;
@@ -557,9 +543,10 @@ g_mime_message_partial_split (GMimeMessage *message, size_t max_size, size_t *np
 
 	g_mime_format_options_unref (options);
 
-	g_mime_stream_reset (stream);
-	
-	len = g_mime_stream_length (stream);
+	if ((len = g_mime_stream_length (stream, NULL, error)) == -1) {
+		g_object_unref (stream);
+		return NULL;
+	}
 	
 	/* optimization */
 	if ((guint64) len <= max_size) {
@@ -603,13 +590,10 @@ g_mime_message_partial_split (GMimeMessage *message, size_t max_size, size_t *np
 			return NULL;
 		}
 
-		substream = g_mime_stream_substream (stream, start, end);
+		substream = g_mime_stream_substream (stream, start, end, NULL, error);
 
 		if (!substream) {
-			errsv = errno;
-			g_set_error (error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-				     "Failed to create a partial stream: %s",
-				     errsv ? g_strerror (errsv) : "unknown I/O error");
+			g_prefix_error (error, "Failed to create a partial stream: ");
 			g_ptr_array_unref (parts);
 			g_object_unref (stream);
 			return NULL;

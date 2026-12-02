@@ -85,16 +85,6 @@ collection_finalize (GObject *object)
 	G_OBJECT_CLASS (g_mime_attachment_collection_parent_class)->finalize (object);
 }
 
-static void
-set_io_error (GError **error, const char *operation)
-{
-	int errsv = errno;
-
-	g_set_error (error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-		     "Failed to %s attachment content: %s", operation,
-		     errsv ? g_strerror (errsv) : "unknown I/O error");
-}
-
 static gboolean
 load_content (GMimePart *part, GMimeStream *stream, gboolean copy_stream, GError **error)
 {
@@ -110,11 +100,8 @@ load_content (GMimePart *part, GMimeStream *stream, gboolean copy_stream, GError
 
 	if (filter || copy_stream) {
 		while (TRUE) {
-			errno = 0;
-			if ((nread = g_mime_stream_read (stream, buffer, sizeof (buffer))) == -1) {
-				set_io_error (error, "read");
+			if ((nread = g_mime_stream_read (stream, buffer, sizeof (buffer), NULL, error)) == -1)
 				goto fail;
-			}
 			if (nread == 0)
 				break;
 
@@ -126,15 +113,12 @@ load_content (GMimePart *part, GMimeStream *stream, gboolean copy_stream, GError
 
 				/* GMimeStreamMem uses a GByteArray, whose length is limited to guint. */
 				if ((gsize) nread > G_MAXUINT - array->len) {
-					errno = EOVERFLOW;
-					set_io_error (error, "buffer");
+					g_set_error_literal (error, G_IO_ERROR, g_io_error_from_errno (EOVERFLOW),
+							     "Attachment exceeds memory stream capacity");
 					goto fail;
 				}
-				errno = 0;
-				if (_g_mime_stream_write_all (content, buffer, nread) == -1) {
-					set_io_error (error, "copy");
+				if (_g_mime_stream_write_all (content, buffer, nread, NULL, error) == -1)
 					goto fail;
-				}
 			}
 		}
 	}
@@ -147,11 +131,8 @@ load_content (GMimePart *part, GMimeStream *stream, gboolean copy_stream, GError
 		g_mime_part_set_content_encoding (part, GMIME_CONTENT_ENCODING_BASE64);
 	}
 
-	errno = 0;
-	if (g_mime_stream_reset (content ? content : stream) == -1) {
-		set_io_error (error, "rewind");
+	if (g_mime_stream_reset (content ? content : stream, NULL, error) == -1)
 		goto fail;
-	}
 	wrapper = g_mime_content_new_with_stream (content ? content : stream, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	g_mime_part_set_content (part, wrapper);
 	g_object_unref (wrapper);
@@ -191,17 +172,18 @@ create_attachment (GMimeAttachmentCollection *collection, const char *path, GMim
 	}
 
 	if (g_mime_content_type_is_type (type, "message", "rfc822")) {
-		position = g_mime_stream_seek (stream, 0, GMIME_STREAM_SEEK_CUR);
+		/* Optional fallback probe: a non-seekable message can still parse successfully. */
+		position = auto_detected ? g_mime_stream_seek (stream, 0, GMIME_STREAM_SEEK_CUR, NULL, NULL) : -1;
 
 		/* The caller may close the stream immediately after adding the attachment. */
 		parser = g_mime_parser_new_with_stream_and_storage (stream, GMIME_FORMAT_MESSAGE,
-								 GMIME_CONTENT_STORAGE_MEMORY, &local_error);
+								 GMIME_CONTENT_STORAGE_MEMORY, NULL, &local_error);
 		if (!parser) {
 			g_propagate_error (error, local_error);
 			goto done;
 		}
 
-		message = g_mime_parser_construct_message (parser, NULL, &local_error);
+		message = g_mime_parser_construct_message (parser, NULL, NULL, &local_error);
 		g_object_unref (parser);
 
 		if (message) {
@@ -222,11 +204,8 @@ create_attachment (GMimeAttachmentCollection *collection, const char *path, GMim
 
 				type = g_mime_content_type_new ("application", "octet-stream");
 
-				errno = 0;
-				if (g_mime_stream_seek (stream, position, GMIME_STREAM_SEEK_SET) == -1) {
-					set_io_error (error, "rewind");
+				if (g_mime_stream_seek (stream, position, GMIME_STREAM_SEEK_SET, NULL, error) == -1)
 					goto done;
-				}
 			} else {
 				g_propagate_error (error, local_error);
 				goto done;
@@ -371,7 +350,7 @@ g_mime_attachment_collection_add (GMimeAttachmentCollection *collection, GMimeEn
  *
  * Copies @data into owned storage, then constructs and appends an attachment.
  * @data may be %NULL only when @length is zero. Inputs larger than %G_MAXUINT
- * bytes fail with %GMIME_ERROR and EOVERFLOW because native memory streams use
+ * bytes fail with %G_IO_ERROR because native memory streams use
  * #GByteArray. A supplied @content_type is retained by ordinary parts, not
  * cloned; its name parameter is updated on success.
  *
@@ -398,12 +377,8 @@ g_mime_attachment_collection_add_data (GMimeAttachmentCollection *collection, co
 	g_return_val_if_fail (content_type == NULL || GMIME_IS_CONTENT_TYPE (content_type), NULL);
 	g_return_val_if_fail (error == NULL || *error == NULL, NULL);
 
-	if (length > G_MAXUINT) {
-		g_set_error_literal (error, GMIME_ERROR, EOVERFLOW, "Attachment data exceeds the native memory stream limit");
+	if (!(stream = g_mime_stream_mem_new_with_buffer (data ? (const char *) data : "", length, error)))
 		return NULL;
-	}
-
-	stream = g_mime_stream_mem_new_with_buffer (data ? (const char *) data : "", length);
 	attachment = create_attachment (collection, file_name, stream, content_type, FALSE, error);
 	g_object_unref (stream);
 
@@ -430,7 +405,7 @@ g_mime_attachment_collection_add_data (GMimeAttachmentCollection *collection, co
  * original position. I/O failures and explicit message/rfc822 format errors
  * propagate. Native parser recovery rules still apply. Ordinary part content
  * is limited to %G_MAXUINT bytes by #GMimeStreamMem; exceeding this returns
- * %GMIME_ERROR with EOVERFLOW.
+ * a %G_IO_ERROR.
  *
  * Returns: (nullable) (transfer full): the added entity, or %NULL on failure.
  **/
@@ -458,7 +433,7 @@ g_mime_attachment_collection_add_stream (GMimeAttachmentCollection *collection, 
  *
  * Opens @file_name and constructs an attachment using
  * g_mime_attachment_collection_add_stream(). The file is closed on both success
- * and failure. File open and input I/O errors use %GMIME_ERROR with errno codes.
+ * and failure. Input I/O errors are propagated from the stream.
  * File paths must also be valid UTF-8 for the attachment's file name metadata.
  *
  * Returns: (nullable) (transfer full): the added entity, or %NULL on failure.

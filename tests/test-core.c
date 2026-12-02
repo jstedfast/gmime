@@ -54,6 +54,7 @@ typedef struct {
 	gboolean fail_close;
 	gboolean zero_read;
 	gboolean unset_error;
+	gboolean read_timeout;
 } TestStreamFailure;
 
 typedef TestStreamOneByteClass TestStreamFailureClass;
@@ -61,7 +62,7 @@ typedef TestStreamOneByteClass TestStreamFailureClass;
 G_DEFINE_TYPE (TestStreamFailure, test_stream_failure, TEST_TYPE_STREAM_ONEBYTE)
 
 static ssize_t
-failure_stream_read (GMimeStream *stream, char *buf, size_t len)
+failure_stream_read (GMimeStream *stream, char *buf, size_t len, GCancellable *cancellable, GError **error)
 {
 	TestStreamFailure *test = (TestStreamFailure *) stream;
 	ssize_t nread;
@@ -72,6 +73,8 @@ failure_stream_read (GMimeStream *stream, char *buf, size_t len)
 		return 0;
 	}
 	if (test->bytes_read == test->fail_after) {
+		if (test->read_timeout)
+			g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT, "Source read timed out");
 		errno = test->unset_error ? 0 : EIO;
 		return -1;
 	}
@@ -79,14 +82,14 @@ failure_stream_read (GMimeStream *stream, char *buf, size_t len)
 	len = MIN (len, test->fail_after - test->bytes_read);
 	if (test->onebyte)
 		len = MIN (len, 1);
-	nread = g_mime_stream_read (test->parent_instance.source, buf, len);
+	nread = g_mime_stream_read (test->parent_instance.source, buf, len, cancellable, error);
 	if (nread > 0)
 		test->bytes_read += nread;
 	return nread;
 }
 
 static gint64
-failure_stream_tell (GMimeStream *stream)
+failure_stream_tell (GMimeStream *stream, GError **error)
 {
 	TestStreamFailure *test = (TestStreamFailure *) stream;
 
@@ -94,11 +97,11 @@ failure_stream_tell (GMimeStream *stream)
 		errno = ESPIPE;
 		return -1;
 	}
-	return test->position_offset + g_mime_stream_tell (test->parent_instance.source);
+	return test->position_offset + g_mime_stream_tell (test->parent_instance.source, error);
 }
 
 static ssize_t
-failure_stream_write (GMimeStream *stream, const char *buf, size_t len)
+failure_stream_write (GMimeStream *stream, const char *buf, size_t len, GCancellable *cancellable, GError **error)
 {
 	TestStreamFailure *test = (TestStreamFailure *) stream;
 	ssize_t nwritten;
@@ -114,14 +117,14 @@ failure_stream_write (GMimeStream *stream, const char *buf, size_t len)
 	len = MIN (len, test->fail_after - test->bytes_written);
 	if (test->onebyte)
 		len = MIN (len, 1);
-	nwritten = g_mime_stream_write (test->parent_instance.source, buf, len);
+	nwritten = g_mime_stream_write (test->parent_instance.source, buf, len, cancellable, error);
 	if (nwritten > 0)
 		test->bytes_written += nwritten;
 	return nwritten;
 }
 
 static int
-failure_stream_reset (GMimeStream *stream)
+failure_stream_reset (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	TestStreamFailure *test = (TestStreamFailure *) stream;
 
@@ -130,11 +133,11 @@ failure_stream_reset (GMimeStream *stream)
 		return -1;
 	}
 
-	return g_mime_stream_reset (test->parent_instance.source);
+	return g_mime_stream_reset (test->parent_instance.source, cancellable, error);
 }
 
 static int
-failure_stream_flush (GMimeStream *stream)
+failure_stream_flush (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	((TestStreamFailure *) stream)->flush_calls++;
 	errno = EIO;
@@ -142,7 +145,7 @@ failure_stream_flush (GMimeStream *stream)
 }
 
 static int
-failure_stream_close (GMimeStream *stream)
+failure_stream_close (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	TestStreamFailure *test = (TestStreamFailure *) stream;
 
@@ -152,7 +155,7 @@ failure_stream_close (GMimeStream *stream)
 		return -1;
 	}
 
-	return g_mime_stream_close (test->parent_instance.source);
+	return g_mime_stream_close (test->parent_instance.source, cancellable, error);
 }
 
 static void
@@ -187,22 +190,23 @@ typedef GMimeContentClass TestContentClass;
 G_DEFINE_TYPE (TestContent, test_content, GMIME_TYPE_CONTENT)
 
 static ssize_t
-test_content_write_to_stream (GMimeContent *content, GMimeStream *stream)
+test_content_write_to_stream (GMimeContent *content, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	const char *text = ((TestContent *) content)->encoded_text;
 
 	((TestContent *) content)->write_calls++;
-	return g_mime_stream_write (stream, text ? text : "Q2F0", text ? strlen (text) : 4);
+	return g_mime_stream_write (stream, text ? text : "Q2F0", text ? strlen (text) : 4, cancellable, error);
 }
 
 static ssize_t
-test_content_decode_to_stream (GMimeContent *content, GMimeStream *stream)
+test_content_decode_to_stream (GMimeContent *content, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	TestContent *custom = (TestContent *) content;
 
 	custom->decode_calls++;
 	if (custom->fail_decode) {
 		errno = 0;
+		g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_GENERAL, "Custom decoder failed");
 		return -1;
 	}
 	if (custom->detach_message) {
@@ -211,7 +215,7 @@ test_content_decode_to_stream (GMimeContent *content, GMimeStream *stream)
 		g_mime_message_set_mime_part (custom->detach_message, GMIME_ENTITY (replacement));
 		g_object_unref (replacement);
 	}
-	return GMIME_CONTENT_CLASS (test_content_parent_class)->decode_to_stream (content, stream);
+	return GMIME_CONTENT_CLASS (test_content_parent_class)->decode_to_stream (content, stream, cancellable, error);
 }
 
 static void
@@ -308,10 +312,10 @@ test_header_list_loading (void)
 		options = g_mime_parser_options_new ();
 		check (g_mime_parser_options_set_charset_encoding (options, "windows-1251", NULL),
 		       "set standalone header fallback charset");
-		stream = g_mime_stream_mem_new_with_buffer (text, sizeof (text) - 1);
+		stream = g_mime_stream_mem_new_with_buffer (text, sizeof (text) - 1, NULL);
 		input = onebyte ? test_stream_onebyte_new (stream) : g_object_ref (stream);
 		parser = g_mime_parser_new_with_stream (input);
-		headers = g_mime_parser_construct_headers (parser, options, &error);
+		headers = g_mime_parser_construct_headers (parser, options, NULL, &error);
 		g_assert_nonnull (headers);
 		position = strstr (text, "\r\n\r\n") - text;
 		check (error == NULL && g_mime_header_list_get_count (headers) == 5,
@@ -341,12 +345,12 @@ test_header_list_loading (void)
 		       "loaded headers own raw data and a parser-option snapshot after input teardown");
 		g_object_unref (headers);
 
-		stream = g_mime_stream_mem_new_with_buffer (blocks, sizeof (blocks) - 1);
+		stream = g_mime_stream_mem_new_with_buffer (blocks, sizeof (blocks) - 1, NULL);
 		input = onebyte ? test_stream_onebyte_new (stream) : g_object_ref (stream);
 		parser = g_mime_parser_new_with_stream (input);
-		headers = g_mime_parser_construct_headers (parser, NULL, &error);
+		headers = g_mime_parser_construct_headers (parser, NULL, NULL, &error);
 		position = g_mime_parser_tell (parser);
-		next = g_mime_parser_construct_headers (parser, NULL, &error);
+		next = g_mime_parser_construct_headers (parser, NULL, NULL, &error);
 		g_assert_nonnull (headers);
 		g_assert_nonnull (next);
 		check (error == NULL && g_mime_header_list_get_count (headers) == 1 &&
@@ -360,7 +364,7 @@ test_header_list_loading (void)
 		g_object_unref (headers);
 		g_object_unref (next);
 		for (i = 0; i < 2; i++) {
-			headers = g_mime_parser_construct_headers (parser, NULL, &error);
+			headers = g_mime_parser_construct_headers (parser, NULL, NULL, &error);
 			g_assert_nonnull (headers);
 			check (error == NULL && g_mime_header_list_get_count (headers) == 0 &&
 			       g_mime_parser_eos (parser) && g_mime_parser_tell (parser) == sizeof (blocks) - 1 &&
@@ -375,19 +379,19 @@ test_header_list_loading (void)
 	}
 
 	for (i = 0; i < G_N_ELEMENTS (empty); i++) {
-		stream = g_mime_stream_mem_new_with_buffer (empty[i], strlen (empty[i]));
-		headers = g_mime_header_list_load (NULL, stream, &error);
+		stream = g_mime_stream_mem_new_with_buffer (empty[i], strlen (empty[i]), NULL);
+		headers = g_mime_header_list_load (NULL, stream, NULL, &error);
 		g_assert_nonnull (headers);
 		check (error == NULL && g_mime_header_list_get_count (headers) == 0,
 		       "loading an empty stream or empty header block returns an empty list");
-		check (g_mime_stream_reset (stream) == 0, "header loading leaves the input stream open");
+		check (g_mime_stream_reset (stream, NULL, NULL) == 0, "header loading leaves the input stream open");
 		g_object_unref (stream);
 		g_object_unref (headers);
 	}
 
-	stream = g_mime_stream_mem_new_with_buffer (text, sizeof (text) - 1);
-	g_mime_stream_seek (stream, strstr (text, "sUbJeCt") - text, GMIME_STREAM_SEEK_SET);
-	headers = g_mime_header_list_load (NULL, stream, &error);
+	stream = g_mime_stream_mem_new_with_buffer (text, sizeof (text) - 1, NULL);
+	g_mime_stream_seek (stream, strstr (text, "sUbJeCt") - text, GMIME_STREAM_SEEK_SET, NULL, NULL);
+	headers = g_mime_header_list_load (NULL, stream, NULL, &error);
 	g_assert_nonnull (headers);
 	g_object_unref (stream);
 	header = g_mime_header_list_get_header_at (headers, 0);
@@ -415,11 +419,11 @@ test_header_list_loading_errors (void)
 	int onebyte, delta;
 
 	g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*GMIME_IS_STREAM (stream)*");
-	check (g_mime_header_list_load (NULL, NULL, &error) == NULL && error == NULL,
+	check (g_mime_header_list_load (NULL, NULL, NULL, &error) == NULL && error == NULL,
 	       "header loading rejects a NULL input stream");
 	g_test_assert_expected_messages ();
 	g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*GMIME_IS_PARSER (parser)*");
-	check (g_mime_parser_construct_headers (NULL, NULL, &error) == NULL && error == NULL,
+	check (g_mime_parser_construct_headers (NULL, NULL, NULL, &error) == NULL && error == NULL,
 	       "header-only parsing rejects a NULL parser");
 	g_test_assert_expected_messages ();
 
@@ -428,9 +432,9 @@ test_header_list_loading_errors (void)
 			wire = g_strconcat (fields[i], i == G_N_ELEMENTS (fields) - 1 ? "" : "\nbody", NULL);
 			for (delta = -1; delta <= 1; delta++) {
 				g_mime_parser_options_set_max_header_length (options, strlen (fields[i]) + delta);
-				stream = g_mime_stream_mem_new_with_buffer (wire, strlen (wire));
+				stream = g_mime_stream_mem_new_with_buffer (wire, strlen (wire), NULL);
 				input = onebyte ? test_stream_onebyte_new (stream) : g_object_ref (stream);
-				headers = g_mime_header_list_load (options, input, &error);
+				headers = g_mime_header_list_load (options, input, NULL, &error);
 				if (delta < 0) {
 					check (headers == NULL && g_error_matches (error, GMIME_ERROR, GMIME_ERROR_HEADER_TOO_LONG),
 					       "header loading enforces the exact raw-header byte limit");
@@ -447,9 +451,9 @@ test_header_list_loading_errors (void)
 		}
 
 		for (i = 0; i < G_N_ELEMENTS (invalid); i++) {
-			stream = g_mime_stream_mem_new_with_buffer (invalid[i], strlen (invalid[i]));
+			stream = g_mime_stream_mem_new_with_buffer (invalid[i], strlen (invalid[i]), NULL);
 			input = onebyte ? test_stream_onebyte_new (stream) : g_object_ref (stream);
-			headers = g_mime_header_list_load (NULL, input, &error);
+			headers = g_mime_header_list_load (NULL, input, NULL, &error);
 			check (headers == NULL && g_error_matches (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR),
 			       "header loading reports malformed or incomplete initial fields");
 			g_clear_object (&headers);
@@ -460,39 +464,39 @@ test_header_list_loading_errors (void)
 
 		for (i = 0; i < 4; i++) {
 			failure = g_object_new (test_stream_failure_get_type (), NULL);
-			failure->parent_instance.source = g_mime_stream_mem_new_with_buffer (text, sizeof (text) - 1);
+			failure->parent_instance.source = g_mime_stream_mem_new_with_buffer (text, sizeof (text) - 1, NULL);
 			failure->fail_after = i == 3 ? strstr (text, "\n\n") - text + 2 : i * 7;
 			failure->onebyte = onebyte;
 			failure->nonseekable = TRUE;
 			g_mime_stream_construct (GMIME_STREAM (failure), 0, -1);
 			parser = g_mime_parser_new_with_stream (GMIME_STREAM (failure));
-			headers = g_mime_parser_construct_headers (parser, NULL, &error);
+			headers = g_mime_parser_construct_headers (parser, NULL, NULL, &error);
 			if (i == 3) {
 				check (headers != NULL && error == NULL && g_mime_header_list_get_count (headers) == 2 &&
 				       failure->bytes_read == failure->fail_after,
 				       "header-only parsing does not request body data after consuming the separator");
-				next = g_mime_parser_construct_headers (parser, NULL, &error);
-				check (next == NULL && g_error_matches (error, GMIME_ERROR, EIO) &&
+				next = g_mime_parser_construct_headers (parser, NULL, NULL, &error);
+				check (next == NULL && g_error_matches (error, G_IO_ERROR, g_io_error_from_errno (EIO)) &&
 				       g_mime_parser_get_headers_begin (parser) == -1 &&
 				       g_mime_parser_get_headers_end (parser) == -1,
 				       "failure on a subsequent header block clears the preceding block's offsets");
 				g_clear_object (&next);
 			} else {
-				check (headers == NULL && g_error_matches (error, GMIME_ERROR, EIO),
+				check (headers == NULL && g_error_matches (error, G_IO_ERROR, g_io_error_from_errno (EIO)),
 				       "header-only parsing discards partial fields and propagates input I/O errors");
 				check (g_mime_parser_get_headers_begin (parser) == -1 &&
 				       g_mime_parser_get_headers_end (parser) == -1,
 				       "failed header-only parsing does not expose stale header-block offsets");
 				g_clear_error (&error);
 				calls = failure->read_calls;
-				headers = g_mime_parser_construct_headers (parser, NULL, &error);
-				check (headers == NULL && g_error_matches (error, GMIME_ERROR, EIO) &&
+				headers = g_mime_parser_construct_headers (parser, NULL, NULL, &error);
+				check (headers == NULL && g_error_matches (error, G_IO_ERROR, g_io_error_from_errno (EIO)) &&
 				       failure->read_calls == calls, "a failed header parser preserves its error without reading again");
 				g_clear_error (&error);
-				stream = g_mime_stream_mem_new_with_buffer (text, sizeof (text) - 1);
+				stream = g_mime_stream_mem_new_with_buffer (text, sizeof (text) - 1, NULL);
 				g_mime_parser_init_with_stream (parser, stream);
 				g_object_unref (stream);
-				headers = g_mime_parser_construct_headers (parser, NULL, &error);
+				headers = g_mime_parser_construct_headers (parser, NULL, NULL, &error);
 				check (headers != NULL && error == NULL && g_mime_header_list_get_count (headers) == 2,
 				       "reinitializing a failed header parser clears its error and partial input");
 			}
@@ -526,14 +530,14 @@ test_header_list_file_loading (void)
 	missing = g_build_filename (directory, "missing.eml", NULL);
 
 	g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*filename != NULL*");
-	check (g_mime_header_list_load_file (NULL, NULL, &error) == NULL && error == NULL,
+	check (g_mime_header_list_load_file (NULL, NULL, NULL, &error) == NULL && error == NULL,
 	       "filename header loading rejects a NULL filename");
 	g_test_assert_expected_messages ();
 
 	for (i = 0; i < G_N_ELEMENTS (empty); i++) {
 		g_assert_true (g_file_set_contents (filename, empty[i], -1, &error));
 		g_assert_no_error (error);
-		headers = g_mime_header_list_load_file (NULL, filename, &error);
+		headers = g_mime_header_list_load_file (NULL, filename, NULL, &error);
 		check (headers != NULL && error == NULL && g_mime_header_list_get_count (headers) == 0,
 		       "filename header loading accepts empty files and empty header blocks");
 		g_clear_object (&headers);
@@ -543,7 +547,7 @@ test_header_list_file_loading (void)
 	options = g_mime_parser_options_new ();
 	check (g_mime_parser_options_set_charset_encoding (options, "windows-1251", NULL),
 	       "set file-loaded header fallback charset");
-	headers = g_mime_header_list_load_file (options, filename, &error);
+	headers = g_mime_header_list_load_file (options, filename, NULL, &error);
 	g_mime_parser_options_unref (options);
 	check (headers != NULL && error == NULL && g_mime_header_list_get_count (headers) == 4,
 	       "filename header loading accepts UTF-8 paths and retains all headers, not the body");
@@ -561,27 +565,27 @@ test_header_list_file_loading (void)
 	}
 	g_clear_error (&error);
 
-	headers = g_mime_header_list_load_file (NULL, missing, &error);
+	headers = g_mime_header_list_load_file (NULL, missing, NULL, &error);
 	check (headers == NULL && g_error_matches (error, GMIME_ERROR, ENOENT) &&
 	       strstr (error->message, missing) != NULL,
 	       "filename header loading reports missing files with their filename and errno");
 	g_clear_object (&headers);
 	g_clear_error (&error);
-	check (g_mime_header_list_load_file (NULL, missing, NULL) == NULL,
+	check (g_mime_header_list_load_file (NULL, missing, NULL, NULL) == NULL,
 	       "filename header loading can omit the error location on an open failure");
-	headers = g_mime_header_list_load_file (NULL, directory, &error);
-	check (headers == NULL && error != NULL && error->domain == GMIME_ERROR && error->code > 0,
+	headers = g_mime_header_list_load_file (NULL, directory, NULL, &error);
+	check (headers == NULL && error != NULL && (error->domain == GMIME_ERROR || error->domain == G_IO_ERROR),
 	       "filename header loading reports directory open or read failures");
 	g_clear_object (&headers);
 	g_clear_error (&error);
 
 	g_assert_true (g_file_set_contents (filename, "broken", -1, &error));
-	headers = g_mime_header_list_load_file (NULL, filename, &error);
+	headers = g_mime_header_list_load_file (NULL, filename, NULL, &error);
 	check (headers == NULL && g_error_matches (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR),
 	       "filename header loading propagates fatal syntax errors");
 	g_clear_object (&headers);
 	g_clear_error (&error);
-	check (g_mime_header_list_load_file (NULL, filename, NULL) == NULL,
+	check (g_mime_header_list_load_file (NULL, filename, NULL, NULL) == NULL,
 	       "filename header loading can omit the error location on a parse failure");
 	g_assert_cmpint (g_unlink (filename), ==, 0);
 
@@ -589,7 +593,7 @@ test_header_list_file_loading (void)
 	options = g_mime_parser_options_new ();
 	for (i = 6; i <= 8; i++) {
 		g_mime_parser_options_set_max_header_length (options, i);
-		headers = g_mime_header_list_load_file (options, filename, &error);
+		headers = g_mime_header_list_load_file (options, filename, NULL, &error);
 		if (i == 6)
 			check (headers == NULL && g_error_matches (error, GMIME_ERROR, GMIME_ERROR_HEADER_TOO_LONG),
 			       "filename header loading propagates the configured raw-header limit");
@@ -617,11 +621,11 @@ check_header_list_separator (GMimeHeaderList *headers, GMimeFormatOptions *forma
 	char *expected = g_strconcat (fields, separator ? newline : "", NULL);
 	ssize_t nwritten;
 
-	nwritten = g_mime_header_list_write_to_stream (headers, format, output);
+	nwritten = g_mime_header_list_write_to_stream (headers, format, output, NULL, NULL);
 	check (nwritten == (ssize_t) strlen (expected) && array->len == strlen (expected) &&
 	       (array->len == 0 || !memcmp (array->data, expected, array->len)),
 	       "header-list writing preserves separator state, headers-only strings and normalized byte counts");
-	check (g_mime_stream_write_string (output, "still open") == 10,
+	check (g_mime_stream_write_string (output, "still open", NULL, NULL) == 10,
 	       "header-list writing leaves the caller's stream open");
 	g_free (expected);
 	g_free (fields);
@@ -650,8 +654,8 @@ test_header_list_separators (void)
 		g_object_unref (headers);
 
 		for (i = 0; i < G_N_ELEMENTS (wires); i++) {
-			input = g_mime_stream_mem_new_with_buffer (wires[i], strlen (wires[i]));
-			headers = g_mime_header_list_load (NULL, input, &error);
+			input = g_mime_stream_mem_new_with_buffer (wires[i], strlen (wires[i]), NULL);
+			headers = g_mime_header_list_load (NULL, input, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (headers);
 			g_object_unref (input);
@@ -665,8 +669,8 @@ test_header_list_separators (void)
 		for (op = 0; op < 24; op++) {
 			const char *wire = op == 23 ? "X-One: one\nX-One: duplicate\n" : "X-One: one\nX-Two: two\n";
 
-			input = g_mime_stream_mem_new_with_buffer (wire, strlen (wire));
-			headers = g_mime_header_list_load (NULL, input, &error);
+			input = g_mime_stream_mem_new_with_buffer (wire, strlen (wire), NULL);
+			headers = g_mime_header_list_load (NULL, input, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (headers);
 			g_object_unref (input);
@@ -702,11 +706,11 @@ test_header_list_separators (void)
 			check_header_list_separator (headers, format, op >= 7 && op != 20);
 			g_object_unref (headers);
 		}
-		input = g_mime_stream_mem_new_with_buffer (blocks, strlen (blocks));
+		input = g_mime_stream_mem_new_with_buffer (blocks, strlen (blocks), NULL);
 		parser = g_mime_parser_new_with_stream (input);
 		g_object_unref (input);
 		for (i = 0; i < 3; i++) {
-			headers = g_mime_parser_construct_headers (parser, NULL, &error);
+			headers = g_mime_parser_construct_headers (parser, NULL, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (headers);
 			check_header_list_separator (headers, format, i == 0);
@@ -759,7 +763,7 @@ test_header_list_writing_errors (void)
 				failure->nonseekable = TRUE;
 				g_weak_ref_init (&reference, failure);
 				errno = 0;
-				nwritten = g_mime_header_list_write_to_stream (headers, format, GMIME_STREAM (failure));
+				nwritten = g_mime_header_list_write_to_stream (headers, format, GMIME_STREAM (failure), NULL, NULL);
 				if (limit == strlen (expected))
 					check (nwritten == (ssize_t) limit, "header-list writing completes short writes on a nonseekable output");
 				else
@@ -790,13 +794,13 @@ test_header_list_writing_errors (void)
 			filter = g_mime_filter_basic_new (GMIME_CONTENT_ENCODING_BASE64, TRUE);
 			g_mime_stream_filter_add (filtered, filter);
 			g_object_unref (filter);
-			check (g_mime_stream_write (GMIME_STREAM (filtered), "a", 1) == 1,
+			check (g_mime_stream_write (GMIME_STREAM (filtered), "a", 1, NULL, NULL) == 1,
 			       "filter buffers an incomplete base64 input block");
 			errno = 0;
 			if (limit == 5)
-				check (g_mime_stream_flush (GMIME_STREAM (filtered)) == 0, "filter completion output handles short writes");
+				check (g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL) == 0, "filter completion output handles short writes");
 			else
-				check (g_mime_stream_flush (GMIME_STREAM (filtered)) == -1 && errno == (zero ? EIO : ENOSPC),
+				check (g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL) == -1 && errno == (zero ? EIO : ENOSPC),
 				       "filter completion output propagates failures and zero writes");
 			array = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 			check (array->len == limit && (limit == 0 || !memcmp (array->data, "YQ==\n", limit)),
@@ -810,7 +814,7 @@ test_header_list_writing_errors (void)
 	header->formatter = failing_header_formatter;
 	output = g_mime_stream_mem_new ();
 	errno = 0;
-	check (g_mime_header_list_write_to_stream (headers, format, output) == -1 && errno == EINVAL,
+	check (g_mime_header_list_write_to_stream (headers, format, output, NULL, NULL) == -1 && errno == EINVAL,
 	       "header-list writing propagates formatter failures");
 	g_object_unref (output);
 	errno = 0;
@@ -861,12 +865,12 @@ test_entity_header_separators (void)
 	g_mime_format_options_set_newline_format (format, GMIME_NEWLINE_FORMAT_UNIX);
 	for (as_message = 0; as_message < 2; as_message++) {
 		for (i = 0; i < G_N_ELEMENTS (wires); i++) {
-			input = g_mime_stream_mem_new_with_buffer (wires[i], strlen (wires[i]));
+			input = g_mime_stream_mem_new_with_buffer (wires[i], strlen (wires[i]), NULL);
 			parser = g_mime_parser_new_with_stream (input);
 			if (as_message)
-				entity = GMIME_ENTITY (g_mime_parser_construct_message (parser, NULL, &error));
+				entity = GMIME_ENTITY (g_mime_parser_construct_message (parser, NULL, NULL, &error));
 			else
-				entity = g_mime_parser_construct_part (parser, NULL, &error);
+				entity = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (entity);
 			g_object_unref (parser);
@@ -884,9 +888,9 @@ test_entity_header_separators (void)
 		}
 	}
 
-	input = g_mime_stream_mem_new_with_buffer (truncated, strlen (truncated));
+	input = g_mime_stream_mem_new_with_buffer (truncated, strlen (truncated), NULL);
 	parser = g_mime_parser_new_with_stream (input);
-	entity = g_mime_parser_construct_part (parser, NULL, &error);
+	entity = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_true (GMIME_IS_MULTIPART (entity));
 	check_header_list_separator (g_mime_entity_get_header_list (g_mime_multipart_get_part (GMIME_MULTIPART (entity), 0)),
@@ -956,7 +960,7 @@ header_wire_string (GMimeHeader *header, GMimeFormatOptions *options)
 	GByteArray *bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
 	char *str;
 
-	check (g_mime_header_write_to_stream (header, options, stream) >= 0, "write standalone header");
+	check (g_mime_header_write_to_stream (header, options, stream, NULL, NULL) >= 0, "write standalone header");
 	str = bytes->len ? g_strndup ((const char *) bytes->data, bytes->len) : g_strdup ("");
 	g_object_unref (stream);
 
@@ -1468,9 +1472,9 @@ test_rfc2047_token_recovery (void)
 				g_free (decoded);
 				if (!phrase) {
 					char *wire = g_strconcat ("Subject:", input, NULL);
-					GMimeStream *stream = g_mime_stream_mem_new_with_buffer (wire, strlen (wire));
+					GMimeStream *stream = g_mime_stream_mem_new_with_buffer (wire, strlen (wire), NULL);
 					GError *error = NULL;
-					GMimeHeaderList *headers = g_mime_header_list_load (options, stream, &error);
+					GMimeHeaderList *headers = g_mime_header_list_load (options, stream, NULL, &error);
 					GMimeHeader *header;
 
 					g_assert_no_error (error);
@@ -1806,14 +1810,14 @@ test_raw_message_ids (void)
 			g_string_append_c (wire, '\n');
 		}
 		g_string_append (wire, "\nbody\n");
-		input = g_mime_stream_mem_new_with_buffer (wire->str, wire->len);
-		message = g_mime_message_load (NULL, input, &error);
+		input = g_mime_stream_mem_new_with_buffer (wire->str, wire->len, NULL);
+		message = g_mime_message_load (NULL, input, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (message);
 		check_raw_message_ids (message, cases[i].single, cases[i].reference);
 
 		output = g_mime_stream_mem_new ();
-		g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), NULL, output), >=, 0);
+		g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), NULL, output, NULL, NULL), >=, 0);
 		bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 		g_assert_cmpmem (bytes->data, bytes->len, wire->str, wire->len);
 		g_object_unref (output);
@@ -2175,9 +2179,9 @@ test_message_reply_ids (void)
 
 	raw = "In-Reply-To: noise; <> <reply@@host> <ignored@host>\r\n"
 	      "Resent-Message-Id: <resent@@host>\r\n\r\nbody";
-	stream = g_mime_stream_mem_new_with_buffer (raw, strlen (raw));
+	stream = g_mime_stream_mem_new_with_buffer (raw, strlen (raw), NULL);
 	parser = g_mime_parser_new_with_stream (stream);
-	message = g_mime_parser_construct_message (parser, NULL, &error);
+	message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 	g_assert_no_error (error);
 	check (message && !g_strcmp0 (g_mime_message_get_in_reply_to (message), "reply@host") &&
 	       !g_strcmp0 (g_mime_message_get_resent_message_id (message), "resent@host"),
@@ -2415,9 +2419,9 @@ test_message_references (void)
 	g_free (text);
 	g_object_unref (refs);
 
-	stream = g_mime_stream_mem_new_with_buffer (input, strlen (input));
+	stream = g_mime_stream_mem_new_with_buffer (input, strlen (input), NULL);
 	parser = g_mime_parser_new_with_stream (stream);
-	message = g_mime_parser_construct_message (parser, NULL, &error);
+	message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 	g_assert_no_error (error);
 	refs = g_mime_message_get_references (message);
 	check (g_mime_message_id_list_length (refs) == 2 &&
@@ -2688,9 +2692,9 @@ test_message_priorities (void)
 	}
 	g_object_unref (message);
 
-	stream = g_mime_stream_mem_new_with_buffer (input, strlen (input));
+	stream = g_mime_stream_mem_new_with_buffer (input, strlen (input), NULL);
 	parser = g_mime_parser_new_with_stream (stream);
-	message = g_mime_parser_construct_message (parser, NULL, &error);
+	message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 	g_assert_no_error (error);
 	check (g_mime_message_get_importance (message) == GMIME_MESSAGE_IMPORTANCE_HIGH &&
 	       g_mime_message_get_priority (message) == GMIME_MESSAGE_PRIORITY_URGENT &&
@@ -2829,9 +2833,9 @@ test_message_dates (void)
 			g_string_append_c (wire, ':');
 			g_string_append_len (wire, value, sizeof (value) - 1);
 			g_string_append (wire, "\nbody");
-			stream = g_mime_stream_mem_new_with_buffer (wire->str, wire->len);
+			stream = g_mime_stream_mem_new_with_buffer (wire->str, wire->len, NULL);
 			parser = g_mime_parser_new_with_stream (stream);
-			parsed = g_mime_parser_construct_message (parser, NULL, &error);
+			parsed = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (parsed);
 			date = properties[type].get (parsed);
@@ -2965,9 +2969,9 @@ test_message_dates (void)
 		g_object_unref (replacement);
 	}
 
-	stream = g_mime_stream_mem_new_with_buffer (input, strlen (input));
+	stream = g_mime_stream_mem_new_with_buffer (input, strlen (input), NULL);
 	parser = g_mime_parser_new_with_stream (stream);
-	message = g_mime_parser_construct_message (parser, NULL, &error);
+	message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 	g_assert_no_error (error);
 	check (g_date_time_get_day_of_month (g_mime_message_get_date (message)) == 28 &&
 	       g_date_time_get_day_of_month (g_mime_message_get_resent_date (message)) == 1,
@@ -3170,11 +3174,11 @@ test_message_resent_addresses (void)
 
 		wire = g_strdup_printf ("%s: local\r\n%s: Accepted <accepted@example.com>\r\n\r\nbody",
 					properties[type].name, properties[type].name);
-		stream = g_mime_stream_mem_new_with_buffer (wire, strlen (wire));
+		stream = g_mime_stream_mem_new_with_buffer (wire, strlen (wire), NULL);
 		parser = g_mime_parser_new_with_stream (stream);
 		options = g_mime_parser_options_new ();
 		testsuite_allow_bare_local_addresses (options, TRUE);
-		message = g_mime_parser_construct_message (parser, options, &error);
+		message = g_mime_parser_construct_message (parser, options, NULL, &error);
 		g_assert_no_error (error);
 		list = properties[type].get (message);
 		text = g_mime_internet_address_list_to_string (list, NULL, FALSE);
@@ -3616,9 +3620,9 @@ test_part_content_duration (void)
 	g_object_unref (part);
 
 	wire = g_strdup ("Content-Type: text/plain\r\nContent-Duration: 0007\r\nContent-Duration: 9\r\n\r\nbody");
-	stream = g_mime_stream_mem_new_with_buffer (wire, strlen (wire));
+	stream = g_mime_stream_mem_new_with_buffer (wire, strlen (wire), NULL);
 	parser = g_mime_parser_new_with_stream (stream);
-	entity = g_mime_parser_construct_part (parser, NULL, &error);
+	entity = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 	g_assert_no_error (error);
 	check (GMIME_IS_TEXT_PART (entity) && g_mime_part_get_content_duration (GMIME_PART (entity)) == 7,
 	       "parsed text parts inherit content duration and first-header semantics");
@@ -3657,7 +3661,7 @@ test_text_part_charset_errors (void)
 		for (j = 0; j < 2; j++) {
 			for (offset = 0; offset <= 8; offset++) {
 				failure = g_object_new (test_stream_failure_get_type (), NULL);
-				failure->parent_instance.source = g_mime_stream_mem_new_with_buffer ("SGVsbG8=", 8);
+				failure->parent_instance.source = g_mime_stream_mem_new_with_buffer ("SGVsbG8=", 8, NULL);
 				failure->fail_after = offset;
 				failure->onebyte = i;
 				failure->unset_error = j;
@@ -3667,7 +3671,7 @@ test_text_part_charset_errors (void)
 				g_object_unref (content);
 				check (!g_mime_text_part_get_text_with_charset (part, "utf-8", &error),
 				       "explicit text decoding never returns a prefix after a read failure");
-				g_assert_error (error, GMIME_ERROR, (j ? GMIME_ERROR_GENERAL : EIO));
+				g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 				g_clear_error (&error);
 				g_assert_cmpuint (failure->bytes_read, ==, offset);
 				g_assert_cmpuint (failure->reset_calls, ==, 1);
@@ -3676,7 +3680,7 @@ test_text_part_charset_errors (void)
 				failure->fail_reset_on = failure->reset_calls + 1;
 				check (!g_mime_text_part_get_text_with_charset (part, "utf-8", &error),
 				       "explicit text decoding reports rewind failures");
-				g_assert_error (error, GMIME_ERROR, (j ? GMIME_ERROR_GENERAL : ESPIPE));
+				g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (j ? EIO : ESPIPE));
 				g_clear_error (&error);
 				failure->bytes_read = 0;
 				text = g_mime_text_part_get_text_with_charset (part, "utf-8", &error);
@@ -3688,14 +3692,14 @@ test_text_part_charset_errors (void)
 				failure->fail_reset_on = failure->reset_calls + 2;
 				check (!g_mime_text_part_get_text_with_charset (part, "utf-8", &error),
 				       "explicit text decoding propagates the final rewind error after complete input");
-				g_assert_error (error, GMIME_ERROR, (j ? GMIME_ERROR_GENERAL : ESPIPE));
+				g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (j ? EIO : ESPIPE));
 				g_clear_error (&error);
 				g_object_unref (failure);
 			}
 		}
 	}
 
-	stream = g_mime_stream_mem_new_with_buffer ("ignored", 7);
+	stream = g_mime_stream_mem_new_with_buffer ("ignored", 7, NULL);
 	custom = g_object_new (test_content_get_type (), NULL);
 	g_mime_content_set_stream (GMIME_CONTENT (custom), stream);
 	g_object_unref (stream);
@@ -3764,8 +3768,8 @@ test_charset_bom_detection (void)
 		payload[0] = 'x';
 		memcpy (payload + 1, cases[i].bytes, cases[i].length);
 		for (mode = 0; mode < 4; mode++) {
-			source = g_mime_stream_mem_new_with_buffer ((const char *) payload, cases[i].length + 1);
-			g_assert_cmpint (g_mime_stream_seek (source, 1, GMIME_STREAM_SEEK_SET), ==, 1);
+			source = g_mime_stream_mem_new_with_buffer ((const char *) payload, cases[i].length + 1, NULL);
+			g_assert_cmpint (g_mime_stream_seek (source, 1, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 1);
 			failure = g_object_new (test_stream_failure_get_type (), NULL);
 			failure->parent_instance.source = g_object_ref (source);
 			failure->fail_after = mode == 2 ? 2 : G_MAXSIZE;
@@ -3781,10 +3785,10 @@ test_charset_bom_detection (void)
 			g_assert_no_error (error);
 			check (found == (expected != NULL) && !g_strcmp0 (charset, expected) &&
 			       failure->read_calls == 1 && failure->bytes_read == available &&
-			       g_mime_stream_tell (source) == (gint64) (1 + available),
+			       g_mime_stream_tell (source, NULL) == (gint64) (1 + available),
 			       "stream BOM detection makes one read at the current position and never fills short reads");
 			check (failure->reset_calls == 0 && failure->close_calls == 0 &&
-			       g_mime_stream_read (source, (char *) bytes, 1) == (available < cases[i].length ? 1 : 0),
+			       g_mime_stream_read (source, (char *) bytes, 1, NULL, NULL) == (available < cases[i].length ? 1 : 0),
 			       "stream BOM detection does not rewind, close or consume the remaining content");
 			g_object_unref (failure);
 			g_object_unref (source);
@@ -3812,7 +3816,7 @@ test_charset_bom_detection (void)
 
 	for (unset = 0; unset < 2; unset++) {
 		failure = g_object_new (test_stream_failure_get_type (), NULL);
-		failure->parent_instance.source = g_mime_stream_mem_new_with_buffer ("\357\273\277tail", 7);
+		failure->parent_instance.source = g_mime_stream_mem_new_with_buffer ("\357\273\277tail", 7, NULL);
 		failure->unset_error = unset;
 		g_mime_stream_construct (GMIME_STREAM (failure), 0, -1);
 		charset = "stale";
@@ -3820,7 +3824,7 @@ test_charset_bom_detection (void)
 		       charset == NULL && failure->read_calls == 1 && failure->bytes_read == 0 &&
 		       failure->reset_calls == 0 && failure->close_calls == 0,
 		       "BOM read failures clear the charset without seeking, retrying or closing");
-		g_assert_error (error, GMIME_ERROR, (unset ? GMIME_ERROR_GENERAL : EIO));
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 		g_clear_error (&error);
 		check (!g_mime_charset_try_get_bom_encoding_from_stream (GMIME_STREAM (failure), &charset, NULL),
 		       "BOM read failures can omit the error location");
@@ -4075,11 +4079,11 @@ test_message_text_bodies (void)
 	g_object_unref (message);
 
 	for (i = 0; i < 2; i++) {
-		stream = g_mime_stream_mem_new_with_buffer (wire, sizeof (wire) - 1);
+		stream = g_mime_stream_mem_new_with_buffer (wire, sizeof (wire) - 1, NULL);
 		parser = g_mime_parser_new_with_stream_and_storage (stream, GMIME_FORMAT_MESSAGE,
-								  i ? GMIME_CONTENT_STORAGE_SOURCE : GMIME_CONTENT_STORAGE_MEMORY, &error);
+								  i ? GMIME_CONTENT_STORAGE_SOURCE : GMIME_CONTENT_STORAGE_MEMORY, NULL, &error);
 		g_assert_no_error (error);
-		message = g_mime_parser_construct_message (parser, NULL, &error);
+		message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 		g_assert_no_error (error);
 		g_object_unref (parser);
 		g_object_unref (stream);
@@ -4151,10 +4155,10 @@ test_message_text_decoding (void)
 		for (encoding = 0; encoding < 2; encoding++) {
 			if (encoding) {
 				encoded = g_base64_encode ((const guchar *) cases[i].bytes, cases[i].length);
-				stream = g_mime_stream_mem_new_with_buffer (encoded, strlen (encoded));
+				stream = g_mime_stream_mem_new_with_buffer (encoded, strlen (encoded), NULL);
 				g_free (encoded);
 			} else {
-				stream = g_mime_stream_mem_new_with_buffer (cases[i].bytes, cases[i].length);
+				stream = g_mime_stream_mem_new_with_buffer (cases[i].bytes, cases[i].length, NULL);
 			}
 			content = g_mime_content_new_with_stream (stream, encoding ? GMIME_CONTENT_ENCODING_BASE64 : GMIME_CONTENT_ENCODING_UNSPECIFIED);
 			g_mime_part_set_content (GMIME_PART (part), content);
@@ -4168,7 +4172,7 @@ test_message_text_decoding (void)
 				g_clear_error (&error);
 				g_assert_null (g_mime_message_get_text_body (message, NULL));
 			}
-			g_assert_cmpint (g_mime_stream_tell (stream), ==, 0);
+			g_assert_cmpint (g_mime_stream_tell (stream, NULL), ==, 0);
 			g_object_unref (stream);
 			after = g_mime_entity_get_headers (GMIME_ENTITY (part), NULL);
 			check (!strcmp (after, headers), "automatic decoding leaves the original charset and raw headers unchanged");
@@ -4216,7 +4220,7 @@ test_message_text_errors (void)
 	for (unset_error = 0; unset_error < 2; unset_error++) {
 		for (offset = 0; offset <= 8; offset++) {
 			failure = g_object_new (test_stream_failure_get_type (), NULL);
-			failure->parent_instance.source = g_mime_stream_mem_new_with_buffer ("SGVsbG8=", 8);
+			failure->parent_instance.source = g_mime_stream_mem_new_with_buffer ("SGVsbG8=", 8, NULL);
 			failure->fail_after = offset;
 			failure->onebyte = TRUE;
 			failure->unset_error = unset_error;
@@ -4225,7 +4229,7 @@ test_message_text_errors (void)
 			g_mime_part_set_content (GMIME_PART (part), content);
 			g_object_unref (content);
 			g_assert_null (g_mime_message_get_text_body (message, &error));
-			g_assert_error (error, GMIME_ERROR, (unset_error ? GMIME_ERROR_GENERAL : EIO));
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 			g_clear_error (&error);
 			g_assert_cmpuint (failure->bytes_read, ==, offset);
 			g_assert_cmpuint (failure->reset_calls, ==, 1);
@@ -4234,7 +4238,7 @@ test_message_text_errors (void)
 			failure->fail_after = G_MAXSIZE;
 			failure->fail_reset_on = failure->reset_calls + 1;
 			g_assert_null (g_mime_message_get_text_body (message, &error));
-			g_assert_error (error, GMIME_ERROR, (unset_error ? GMIME_ERROR_GENERAL : ESPIPE));
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (unset_error ? EIO : ESPIPE));
 			g_clear_error (&error);
 			failure->bytes_read = 0;
 			check_message_text_value (message, GMIME_TEXT_FORMAT_PLAIN, "Hello", "body decoding can be retried after an I/O failure");
@@ -4242,14 +4246,14 @@ test_message_text_errors (void)
 			failure->bytes_read = 0;
 			failure->fail_reset_on = failure->reset_calls + 2;
 			g_assert_null (g_mime_message_get_text_body (message, &error));
-			g_assert_error (error, GMIME_ERROR, (unset_error ? GMIME_ERROR_GENERAL : ESPIPE));
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (unset_error ? EIO : ESPIPE));
 			g_clear_error (&error);
 			g_object_unref (failure);
 		}
 	}
 
 	failure = g_object_new (test_stream_failure_get_type (), NULL);
-	failure->parent_instance.source = g_mime_stream_mem_new_with_buffer ("/w==", 4);
+	failure->parent_instance.source = g_mime_stream_mem_new_with_buffer ("/w==", 4, NULL);
 	failure->fail_after = G_MAXSIZE;
 	failure->onebyte = TRUE;
 	g_mime_stream_construct (GMIME_STREAM (failure), 0, -1);
@@ -4263,7 +4267,7 @@ test_message_text_errors (void)
 	g_free (text);
 	g_object_unref (failure);
 
-	stream = g_mime_stream_mem_new_with_buffer ("ignored", 7);
+	stream = g_mime_stream_mem_new_with_buffer ("ignored", 7, NULL);
 	custom = g_object_new (test_content_get_type (), NULL);
 	g_mime_content_set_stream (GMIME_CONTENT (custom), stream);
 	g_object_unref (stream);
@@ -4324,7 +4328,7 @@ test_text_encoding_errors (void)
 	for (unset_error = 0; unset_error < 2; unset_error++) {
 		for (mode = 0; mode < 5; mode++) {
 			failure = g_object_new (test_stream_failure_get_type (), NULL);
-			failure->parent_instance.source = g_mime_stream_mem_new_with_buffer (buffer, sizeof (buffer));
+			failure->parent_instance.source = g_mime_stream_mem_new_with_buffer (buffer, sizeof (buffer), NULL);
 			failure->fail_after = mode == 4 ? 0 : G_MAXSIZE;
 			failure->onebyte = mode == 1;
 			failure->zero_read = mode == 2;
@@ -4339,7 +4343,7 @@ test_text_encoding_errors (void)
 			confidence = GMIME_TEXT_ENCODING_CONFIDENCE_IRRELEVANT;
 			g_assert_cmpint (g_mime_text_part_try_detect_encoding (part, &charset, &confidence, &error), ==, mode == 0);
 			if (mode >= 3) {
-				g_assert_error (error, GMIME_ERROR, (unset_error ? GMIME_ERROR_GENERAL : mode == 3 ? ESPIPE : EIO));
+				g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (mode == 3 && !unset_error ? ESPIPE : EIO));
 				g_clear_error (&error);
 			} else {
 				g_assert_no_error (error);
@@ -4372,7 +4376,7 @@ test_text_encoding_errors (void)
 			failure->fail_reset_on = failure->reset_calls + 1;
 			charset = sentinel;
 			g_assert_null (g_mime_text_part_get_text_with_encoding (part, &charset, &error));
-			g_assert_error (error, GMIME_ERROR, (unset_error ? GMIME_ERROR_GENERAL : ESPIPE));
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (unset_error ? EIO : ESPIPE));
 			g_assert_null (charset);
 			g_clear_error (&error);
 			failure->fail_reset_on = 0;
@@ -4413,7 +4417,7 @@ test_html_encoding_errors (void)
 		for (unset_error = 0; unset_error < 2; unset_error++) {
 			for (mode = 0; mode < 5; mode++) {
 				failure = g_object_new (test_stream_failure_get_type (), NULL);
-				failure->parent_instance.source = g_mime_stream_mem_new_with_buffer (buffer, sizeof (buffer));
+				failure->parent_instance.source = g_mime_stream_mem_new_with_buffer (buffer, sizeof (buffer), NULL);
 				failure->fail_after = mode == 1 ? 0 : mode == 3 ? 20 : mode == 4 ? 1025 : G_MAXSIZE;
 				failure->onebyte = TRUE;
 				failure->fail_reset_on = mode == 2 ? 2 : 0;
@@ -4428,7 +4432,7 @@ test_html_encoding_errors (void)
 				g_assert_cmpint (g_mime_text_part_try_detect_encoding (part, &charset, &confidence,
 												     report_error ? &error : NULL), ==, success);
 				if (report_error && !success) {
-					g_assert_error (error, GMIME_ERROR, (unset_error ? GMIME_ERROR_GENERAL : mode == 2 ? ESPIPE : EIO));
+					g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (mode == 2 && !unset_error ? ESPIPE : EIO));
 					g_clear_error (&error);
 				} else {
 					g_assert_no_error (error);
@@ -4462,7 +4466,7 @@ test_html_encoding_errors (void)
 	}
 	check (TRUE, "HTML detection bounds short reads and propagates BOM, reopen and prefix errors, even without an error output");
 
-	stream = g_mime_stream_mem_new_with_buffer ("ignored", 7);
+	stream = g_mime_stream_mem_new_with_buffer ("ignored", 7, NULL);
 	custom = g_object_new (test_content_get_type (), NULL);
 	g_mime_content_set_stream (GMIME_CONTENT (custom), stream);
 	g_object_unref (stream);
@@ -4615,9 +4619,9 @@ test_multipart_text_selection (void)
 	g_mime_multipart_add (signed_part, GMIME_ENTITY (html));
 	check_multipart_text_value (signed_part, GMIME_TEXT_FORMAT_HTML, html, "signed multipart inherits base selection rather than legacy body-guessing rules");
 
-	stream = g_mime_stream_mem_new_with_buffer (wire, sizeof (wire) - 1);
+	stream = g_mime_stream_mem_new_with_buffer (wire, sizeof (wire) - 1, NULL);
 	parser = g_mime_parser_new_with_stream (stream);
-	entity = g_mime_parser_construct_part (parser, NULL, &error);
+	entity = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_true (GMIME_IS_MULTIPART_ALTERNATIVE (entity));
 	header = g_mime_header_list_get_header (g_mime_entity_get_header_list (entity), "Content-Type");
@@ -4803,9 +4807,9 @@ test_multipart_related (void)
 	g_test_assert_expected_messages ();
 	check (g_mime_multipart_get_count (multipart) == 4, "a null root is a programming error and leaves children unchanged");
 
-	stream = g_mime_stream_mem_new_with_buffer (wire, sizeof (wire) - 1);
+	stream = g_mime_stream_mem_new_with_buffer (wire, sizeof (wire) - 1, NULL);
 	parser = g_mime_parser_new_with_stream (stream);
-	parsed = g_mime_parser_construct_part (parser, NULL, &error);
+	parsed = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_true (GMIME_IS_MULTIPART_RELATED (parsed));
 	entity = g_mime_multipart_get_part (GMIME_MULTIPART (parsed), 1);
@@ -4995,7 +4999,7 @@ test_multipart_related_resources (void)
 	g_clear_error (&error);
 	check (!reader && !mime_type && !charset, "unbacked content reports an explicit invalid-operation error");
 	failure = g_object_new (test_stream_failure_get_type (), NULL);
-	failure->parent_instance.source = g_mime_stream_mem_new_with_buffer ("SGVsbG8=", 8);
+	failure->parent_instance.source = g_mime_stream_mem_new_with_buffer ("SGVsbG8=", 8, NULL);
 	failure->fail_after = G_MAXSIZE;
 	failure->fail_reset_on = 1;
 	g_mime_stream_construct (GMIME_STREAM (failure), 0, -1);
@@ -5003,7 +5007,7 @@ test_multipart_related_resources (void)
 	g_mime_part_set_content (part, content);
 	g_object_unref (content);
 	reader = g_mime_multipart_related_open (related, "cid:root@host", &mime_type, &charset, &error);
-	g_assert_error (error, GMIME_ERROR, ESPIPE);
+	g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (ESPIPE));
 	g_clear_error (&error);
 	check (!reader && !mime_type && !charset && failure->read_calls == 0, "rewind errors propagate before reading or returning metadata");
 	reader = g_mime_multipart_related_open (related, "cid:root@host", NULL, NULL, &error);
@@ -5012,7 +5016,7 @@ test_multipart_related_resources (void)
 	check (failure->read_calls == 0, "resource opening remains lazy when metadata outputs are omitted");
 	failure->fail_after = 0;
 	errno = 0;
-	check (g_mime_stream_read (reader, buffer, sizeof (buffer)) == -1 && errno == EIO,
+	check (g_mime_stream_read (reader, buffer, sizeof (buffer), NULL, NULL) == -1 && errno == EIO,
 	       "lazy decoded resource reads propagate backing-stream failures");
 	g_object_unref (reader);
 	g_mime_entity_set_content_id (GMIME_ENTITY (nested), "root@host");
@@ -5033,7 +5037,7 @@ test_multipart_related_resources (void)
 		entity = GMIME_ENTITY (part);
 		g_mime_entity_set_content_id (entity, "root@host");
 		g_mime_entity_set_content_type_parameter (entity, "charset", "utf-8");
-		source = g_mime_stream_mem_new_with_buffer (encodings[i].encoded, encodings[i].encoded_length);
+		source = g_mime_stream_mem_new_with_buffer (encodings[i].encoded, encodings[i].encoded_length, NULL);
 		weak = source;
 		g_object_add_weak_pointer (G_OBJECT (source), (gpointer *) &weak);
 		content = g_mime_content_new_with_stream (source, encodings[i].encoding);
@@ -5041,7 +5045,7 @@ test_multipart_related_resources (void)
 		g_mime_multipart_add (GMIME_MULTIPART (related), entity);
 		header = g_mime_header_list_get_header (g_mime_entity_get_header_list (entity), "Content-Type");
 		raw = g_strdup (testsuite_header_raw_text (header));
-		g_mime_stream_seek (source, 0, GMIME_STREAM_SEEK_END);
+		g_mime_stream_seek (source, 0, GMIME_STREAM_SEEK_END, NULL, NULL);
 		reader = g_mime_multipart_related_open (related, "cid:root@host", &mime_type, &charset, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (reader);
@@ -5055,12 +5059,12 @@ test_multipart_related_resources (void)
 		check (weak != NULL && !strcmp (mime_type, "image/png") && !strcmp (charset, "utf-8"),
 		       "returned reader and metadata outlive the multipart and resource");
 		output = g_mime_stream_mem_new ();
-		check (g_mime_stream_write_to_stream (reader, output) == (ssize_t) encodings[i].decoded_length,
+		check (g_mime_stream_write_to_stream (reader, output, NULL, NULL) == (ssize_t) encodings[i].decoded_length,
 		       "resource opening decodes each content transfer encoding");
 		bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 		check (bytes->len == encodings[i].decoded_length && !memcmp (bytes->data, encodings[i].decoded, bytes->len),
 		       "decoded resources preserve binary bytes including NUL");
-		check (g_mime_stream_close (reader) == 0 && g_mime_stream_reset (weak) == 0, "closing a resource reader does not close its backing stream");
+		check (g_mime_stream_close (reader, NULL, NULL) == 0 && g_mime_stream_reset (weak, NULL, NULL) == 0, "closing a resource reader does not close its backing stream");
 		g_object_unref (reader);
 		check (weak == NULL, "resource reader releases its retained backing stream");
 		g_object_unref (output);
@@ -5263,9 +5267,9 @@ test_entity_content_uris (void)
 	wire = g_strdup ("Content-Type: multipart/related; boundary=x\r\nContent-Base: https://host/base/\r\n"
 			 "Content-Location: index.html\r\n\r\n--x\r\nContent-Type: text/html\r\n"
 			 "Content-Location: ../page.html\r\n\r\nbody\r\n--x--\r\n");
-	stream = g_mime_stream_mem_new_with_buffer (wire, strlen (wire));
+	stream = g_mime_stream_mem_new_with_buffer (wire, strlen (wire), NULL);
 	parser = g_mime_parser_new_with_stream (stream);
-	parsed = g_mime_parser_construct_part (parser, NULL, &error);
+	parsed = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_true (GMIME_IS_MULTIPART_RELATED (parsed));
 	check (!g_strcmp0 (g_mime_entity_get_content_base (parsed), "https://host/base/") &&
@@ -6094,8 +6098,8 @@ test_header_identifiers (void)
 		g_free (upper);
 	}
 	g_string_append (wire, "\r\n");
-	stream = g_mime_stream_mem_new_with_buffer (wire->str, wire->len);
-	loaded = g_mime_header_list_load (NULL, stream, &error);
+	stream = g_mime_stream_mem_new_with_buffer (wire->str, wire->len, NULL);
+	loaded = g_mime_header_list_load (NULL, stream, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (loaded);
 	check (g_mime_header_list_get_count (loaded) == GMIME_HEADER_X_STATUS + 1,
@@ -6142,7 +6146,7 @@ test_header_identifiers (void)
 	g_object_unref (header);
 	check (g_mime_header_get_id (clone) == GMIME_HEADER_SUBJECT, "binary header clones retain their identifier");
 	stream = g_mime_stream_mem_new ();
-	check (g_mime_header_write_to_stream (clone, NULL, stream) >= 0, "serialize a binary header clone");
+	check (g_mime_header_write_to_stream (clone, NULL, stream, NULL, NULL) >= 0, "serialize a binary header clone");
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
 	check (bytes->len == sizeof (binary_header) - 1 &&
 	       !memcmp (bytes->data, binary_header, sizeof (binary_header) - 1),
@@ -6213,7 +6217,7 @@ test_header_parsing (void)
 		g_assert_cmpmem (g_bytes_get_data (raw, NULL), g_bytes_get_size (raw),
 				 cases[i].raw_value, value_length);
 		stream = g_mime_stream_mem_new ();
-		check (g_mime_header_write_to_stream (header, NULL, stream) ==
+		check (g_mime_header_write_to_stream (header, NULL, stream, NULL, NULL) ==
 		       (ssize_t) (strlen (cases[i].raw_name) + 1 + value_length),
 		       "standalone parsed headers serialize their complete raw byte spans");
 		output = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
@@ -6266,7 +6270,7 @@ test_header_parsing (void)
 			if (valid) {
 				g_assert_no_error (error);
 				stream = g_mime_stream_mem_new ();
-				g_assert_cmpint (g_mime_header_write_to_stream (header, NULL, stream), ==, length + 1);
+				g_assert_cmpint (g_mime_header_write_to_stream (header, NULL, stream, NULL, NULL), ==, length + 1);
 				output = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
 				g_assert_cmpmem (output->data, length, span, length);
 				g_assert_cmpint (output->data[length], ==, '\n');
@@ -6599,8 +6603,8 @@ test_checked_header_assignment (void)
 	check (strstr (testsuite_header_raw_text (header), "=?utf-8?") != NULL, "unrepresentable header text uses UTF-8");
 	g_object_unref (header);
 
-	source = g_mime_stream_mem_new_with_buffer (binary, sizeof (binary) - 1);
-	headers = g_mime_header_list_load (NULL, source, &error);
+	source = g_mime_stream_mem_new_with_buffer (binary, sizeof (binary) - 1, NULL);
+	headers = g_mime_header_list_load (NULL, source, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (headers);
 	g_object_unref (source);
@@ -6743,8 +6747,8 @@ test_checked_header_list_values (void)
 
 	for (operation = 0; operation < 4; operation++) {
 		for (index = 0; index <= 5; index++) {
-			stream = g_mime_stream_mem_new_with_buffer (text, sizeof (text) - 1);
-			headers = g_mime_header_list_load (NULL, stream, &error);
+			stream = g_mime_stream_mem_new_with_buffer (text, sizeof (text) - 1, NULL);
+			headers = g_mime_header_list_load (NULL, stream, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (headers);
 			g_object_unref (stream);
@@ -6790,8 +6794,8 @@ test_checked_header_list_values (void)
 				g_object_unref (original[i]);
 		}
 		for (empty = 0; empty < 2; empty++) {
-			stream = g_mime_stream_mem_new_with_buffer (text, empty ? 0 : sizeof (text) - 1);
-			headers = g_mime_header_list_load (NULL, stream, &error);
+			stream = g_mime_stream_mem_new_with_buffer (text, empty ? 0 : sizeof (text) - 1, NULL);
+			headers = g_mime_header_list_load (NULL, stream, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (headers);
 			g_object_unref (stream);
@@ -6949,8 +6953,8 @@ test_named_header_list_values (void)
 	g_assert_no_error (error);
 	g_object_unref (headers);
 
-	stream = g_mime_stream_mem_new_with_buffer (text, sizeof (text) - 1);
-	headers = g_mime_header_list_load (NULL, stream, &error);
+	stream = g_mime_stream_mem_new_with_buffer (text, sizeof (text) - 1, NULL);
+	headers = g_mime_header_list_load (NULL, stream, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (headers);
 	g_object_unref (stream);
@@ -7023,8 +7027,8 @@ test_named_header_list_values (void)
 			source = g_strdup_printf ("%s: %s\r\nX-Keep: untouched\r\n%s: %s\r\n",
 						  missing ? "X-Other" : invalid[i].name, invalid[i].initial,
 						  missing ? "X-Other" : invalid[i].name, invalid[i].initial);
-			stream = g_mime_stream_mem_new_with_buffer (source, strlen (source));
-			headers = g_mime_header_list_load (NULL, stream, &error);
+			stream = g_mime_stream_mem_new_with_buffer (source, strlen (source), NULL);
+			headers = g_mime_header_list_load (NULL, stream, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (headers);
 			g_object_unref (stream);
@@ -7052,8 +7056,8 @@ test_named_header_list_values (void)
 		}
 	}
 
-	stream = g_mime_stream_mem_new_with_buffer (invalid_field, sizeof (invalid_field) - 1);
-	headers = g_mime_header_list_load (NULL, stream, &error);
+	stream = g_mime_stream_mem_new_with_buffer (invalid_field, sizeof (invalid_field) - 1, NULL);
+	headers = g_mime_header_list_load (NULL, stream, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (headers);
 	g_object_unref (stream);
@@ -7168,8 +7172,8 @@ test_header_charset_value (void)
 	for (populated = 0; populated < 2; populated++) {
 		for (i = 0; i < G_N_ELEMENTS (cases); i++) {
 			source = g_strconcat ("sUbJeCt: ", cases[i].raw, NULL);
-			stream = g_mime_stream_mem_new_with_buffer (source, strlen (source));
-			headers = g_mime_header_list_load (options, stream, &error);
+			stream = g_mime_stream_mem_new_with_buffer (source, strlen (source), NULL);
+			headers = g_mime_header_list_load (options, stream, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (headers);
 			g_object_unref (stream);
@@ -7209,8 +7213,8 @@ test_header_charset_value (void)
 			g_object_unref (headers);
 		}
 	}
-	stream = g_mime_stream_mem_new_with_buffer (nul_wire, sizeof (nul_wire) - 1);
-	headers = g_mime_header_list_load (options, stream, &error);
+	stream = g_mime_stream_mem_new_with_buffer (nul_wire, sizeof (nul_wire) - 1, NULL);
+	headers = g_mime_header_list_load (options, stream, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (headers);
 	g_object_unref (stream);
@@ -7315,8 +7319,8 @@ test_header_raw_bytes (void)
 		for (populated = 0; populated < 2; populated++) {
 			for (i = 0; i < G_N_ELEMENTS (cases); i++) {
 				if (parsed) {
-					stream = g_mime_stream_mem_new_with_buffer (source, sizeof (source) - 1);
-					headers = g_mime_header_list_load (options, stream, &error);
+					stream = g_mime_stream_mem_new_with_buffer (source, sizeof (source) - 1, NULL);
+					headers = g_mime_header_list_load (options, stream, NULL, &error);
 					g_assert_no_error (error);
 					g_object_unref (stream);
 				} else {
@@ -7375,7 +7379,7 @@ test_header_raw_bytes (void)
 					g_mime_format_options_set_allow_international (format, international);
 					stream = g_mime_stream_mem_new ();
 					output = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
-					check (g_mime_header_write_to_stream (header, format, stream) ==
+					check (g_mime_header_write_to_stream (header, format, stream, NULL, NULL) ==
 					       (ssize_t) (g_bytes_get_size (name) + 1 + cases[i].length) &&
 					       output->len == g_bytes_get_size (name) + 1 + cases[i].length &&
 					       !memcmp (output->data, g_bytes_get_data (name, NULL), g_bytes_get_size (name)) &&
@@ -7473,9 +7477,9 @@ test_header_cloning (void)
 	check (g_mime_parser_options_set_charset_encoding (options, "windows-1251", NULL),
 	       "set cloned header fallback charset");
 	for (cached = 0; cached < 2; cached++) {
-		stream = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+		stream = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 		parser = g_mime_parser_new_with_stream (stream);
-		message = g_mime_parser_construct_message (parser, options, NULL);
+		message = g_mime_parser_construct_message (parser, options, NULL, NULL);
 		g_object_unref (parser);
 		g_object_unref (stream);
 		g_assert_nonnull (message);
@@ -7766,7 +7770,7 @@ test_international_text_headers (void)
 	header->value[0] = (char) 0xff;
 	stream = g_mime_stream_mem_new ();
 	g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*g_utf8_validate*");
-	check (g_mime_header_write_to_stream (header, copy, stream) == -1 && errno == EINVAL,
+	check (g_mime_header_write_to_stream (header, copy, stream, NULL, NULL) == -1 && errno == EINVAL,
 	       "invalid UTF-8 serialization reports failure");
 	g_test_assert_expected_messages ();
 	check (g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream))->len == 0,
@@ -7782,9 +7786,9 @@ test_international_text_headers (void)
 	{
 		static const char text[] = "Subject: =?iso-8859-1?q?caf=E9?=\r\n\tparsed\r\n\r\n";
 
-		stream = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+		stream = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 		parser = g_mime_parser_new_with_stream (stream);
-		message = g_mime_parser_construct_message (parser, NULL, NULL);
+		message = g_mime_parser_construct_message (parser, NULL, NULL, NULL);
 		g_object_unref (parser);
 		g_object_unref (stream);
 		g_assert_nonnull (message);
@@ -7820,8 +7824,8 @@ check_parsed_international_header (const char *input, const char *expected, GMim
 	g_mime_format_options_set_allow_international (format, TRUE);
 	g_mime_format_options_set_newline_format (format, GMIME_NEWLINE_FORMAT_UNIX);
 	for (cached = 0; cached < 2; cached++) {
-		stream = g_mime_stream_mem_new_with_buffer (input, strlen (input));
-		headers = g_mime_header_list_load (parser_options, stream, NULL);
+		stream = g_mime_stream_mem_new_with_buffer (input, strlen (input), NULL);
+		headers = g_mime_header_list_load (parser_options, stream, NULL, NULL);
 		g_object_unref (stream);
 		g_assert_nonnull (headers);
 		header = g_mime_header_list_get_header_at (headers, 0);
@@ -8248,9 +8252,9 @@ test_signature_headers (void)
 		static const char text[] = "DKIM-Signature: v = 1;\r\n  b = original;\r\n"
 			"ARC-Message-Signature: i = 1;\r\n  b = original;\r\n"
 			"ARC-Seal: i = 1;\r\n  b = original;\r\n\r\n";
-		GMimeStream *stream = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+		GMimeStream *stream = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 		GMimeParser *parser = g_mime_parser_new_with_stream (stream);
-		GMimeMessage *message = g_mime_parser_construct_message (parser, NULL, NULL);
+		GMimeMessage *message = g_mime_parser_construct_message (parser, NULL, NULL, NULL);
 
 		g_assert_nonnull (message);
 		headers = g_mime_entity_get_header_list (GMIME_ENTITY (message));
@@ -8376,10 +8380,10 @@ test_header_list_positions (void)
 	g_object_unref (message);
 	{
 		static const char text[] = "Subject: original\r\nX-Raw: one\r\n\t two\r\n\r\n";
-		GMimeStream *stream = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+		GMimeStream *stream = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 		GMimeParser *parser = g_mime_parser_new_with_stream (stream);
 
-		message = g_mime_parser_construct_message (parser, NULL, NULL);
+		message = g_mime_parser_construct_message (parser, NULL, NULL, NULL);
 		g_assert_nonnull (message);
 		headers = g_mime_entity_get_header_list (GMIME_ENTITY (message));
 		header = g_mime_header_list_get_header (headers, "X-Raw");
@@ -8468,8 +8472,8 @@ test_header_list_identifiers (void)
 		g_object_unref (headers);
 	}
 
-	stream = g_mime_stream_mem_new_with_buffer (binary, sizeof (binary) - 1);
-	headers = g_mime_header_list_load (NULL, stream, &error);
+	stream = g_mime_stream_mem_new_with_buffer (binary, sizeof (binary) - 1, NULL);
+	headers = g_mime_header_list_load (NULL, stream, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (headers);
 	g_object_unref (stream);
@@ -8700,8 +8704,8 @@ test_header_list_id_values (void)
 		wire = g_strdup_printf ("X-Before: before\r\n%s \t: %s\r\nX-Keep: keep\r\n%s: %s\r\nX-After: after\r\n",
 					lower, seed, upper, seed);
 		for (operation = 0; operation < 4; operation++) {
-			stream = g_mime_stream_mem_new_with_buffer (wire, strlen (wire));
-			headers = g_mime_header_list_load (NULL, stream, &error);
+			stream = g_mime_stream_mem_new_with_buffer (wire, strlen (wire), NULL);
+			headers = g_mime_header_list_load (NULL, stream, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (headers);
 			g_object_unref (stream);
@@ -9101,9 +9105,9 @@ test_header_list_instances (void)
 
 	options = g_mime_parser_options_new ();
 	check (g_mime_parser_options_set_charset_encoding (options, "windows-1251", NULL), "set source header fallback charset");
-	stream = g_mime_stream_mem_new_with_buffer (raw_message, strlen (raw_message));
+	stream = g_mime_stream_mem_new_with_buffer (raw_message, strlen (raw_message), NULL);
 	parser = g_mime_parser_new_with_stream (stream);
-	message = g_mime_parser_construct_message (parser, options, NULL);
+	message = g_mime_parser_construct_message (parser, options, NULL, NULL);
 	g_assert_nonnull (message);
 	source = g_mime_entity_get_header_list (GMIME_ENTITY (message));
 	header = g_mime_header_list_get_header (source, "X-Raw");
@@ -9293,9 +9297,9 @@ test_header_list_replace (void)
 
 	options = g_mime_parser_options_new ();
 	check (g_mime_parser_options_set_charset_encoding (options, "windows-1251", NULL), "set replacement source fallback charset");
-	stream = g_mime_stream_mem_new_with_buffer (raw_message, strlen (raw_message));
+	stream = g_mime_stream_mem_new_with_buffer (raw_message, strlen (raw_message), NULL);
 	parser = g_mime_parser_new_with_stream (stream);
-	message = g_mime_parser_construct_message (parser, options, NULL);
+	message = g_mime_parser_construct_message (parser, options, NULL, NULL);
 	g_assert_nonnull (message);
 	shared = g_mime_entity_get_header_list (GMIME_ENTITY (message));
 	replacement = g_mime_header_list_get_header (shared, "X-Raw");
@@ -9456,9 +9460,9 @@ test_header_list_set_header_at (void)
 
 	options = g_mime_parser_options_new ();
 	check (g_mime_parser_options_set_charset_encoding (options, "windows-1251", NULL), "set indexed replacement source fallback charset");
-	stream = g_mime_stream_mem_new_with_buffer (raw_message, strlen (raw_message));
+	stream = g_mime_stream_mem_new_with_buffer (raw_message, strlen (raw_message), NULL);
 	parser = g_mime_parser_new_with_stream (stream);
-	message = g_mime_parser_construct_message (parser, options, NULL);
+	message = g_mime_parser_construct_message (parser, options, NULL, NULL);
 	g_assert_nonnull (message);
 	shared = g_mime_entity_get_header_list (GMIME_ENTITY (message));
 	replacement = g_mime_header_list_get_header (shared, "X-Raw");
@@ -9557,7 +9561,7 @@ test_content (void)
 	GMimeContent *content;
 	GByteArray *bytes;
 
-	input = g_mime_stream_mem_new_with_buffer (encoded, strlen (encoded));
+	input = g_mime_stream_mem_new_with_buffer (encoded, strlen (encoded), NULL);
 	content = g_mime_content_new_with_stream (input, GMIME_CONTENT_ENCODING_BASE64);
 	g_object_unref (input);
 
@@ -9565,14 +9569,14 @@ test_content (void)
 	check (g_mime_content_get_encoding (content) == GMIME_CONTENT_ENCODING_BASE64, "content encoding");
 
 	output = g_mime_stream_mem_new ();
-	check (g_mime_content_write_to_stream (content, output) == strlen (encoded), "content raw encoded length");
+	check (g_mime_content_write_to_stream (content, output, NULL, NULL) == strlen (encoded), "content raw encoded length");
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 	check (bytes->len == strlen (encoded) && !memcmp (bytes->data, encoded, bytes->len),
 	       "content raw copying preserves transfer-encoded bytes");
 	g_object_unref (output);
 
 	output = g_mime_stream_mem_new ();
-	check (g_mime_content_decode_to_stream (content, output) == strlen (decoded), "content decoded length");
+	check (g_mime_content_decode_to_stream (content, output, NULL, NULL) == strlen (decoded), "content decoded length");
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 	check (bytes->len == strlen (decoded) && !memcmp (bytes->data, decoded, bytes->len),
 	       "content retains stream reference and decodes bytes");
@@ -9608,6 +9612,7 @@ test_content_open (void)
 	static const gsize sizes[] = { 1, 7, 4096 };
 	GMimeStream *source, *input, *reader, *output, *replacement;
 	GMimeContent *content;
+	GError *error = NULL;
 	TestStreamFailure *failure;
 	GByteArray *bytes;
 	char buffer[4096], *padded;
@@ -9619,12 +9624,12 @@ test_content_open (void)
 	for (i = 0; i < G_N_ELEMENTS (cases); i++) {
 		for (onebyte = 0; onebyte < 2; onebyte++) {
 			for (j = 0; j < G_N_ELEMENTS (sizes); j++) {
-				source = g_mime_stream_mem_new_with_buffer (cases[i].input, strlen (cases[i].input));
+				source = g_mime_stream_mem_new_with_buffer (cases[i].input, strlen (cases[i].input), NULL);
 				input = onebyte ? test_stream_onebyte_new (source) : g_object_ref (source);
 				content = g_mime_content_new_with_stream (input, cases[i].encoding);
 				output = g_mime_stream_mem_new ();
-				check (g_mime_content_write_to_stream (content, output) == strlen (cases[i].input) &&
-				       g_mime_stream_tell (input) == 0,
+				check (g_mime_content_write_to_stream (content, output, NULL, NULL) == strlen (cases[i].input) &&
+				       g_mime_stream_tell (input, NULL) == 0,
 				       "raw content copies preserve encoded length and rewind on success");
 				bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 				check (bytes->len == strlen (cases[i].input) &&
@@ -9632,36 +9637,36 @@ test_content_open (void)
 				       "raw content copying never decodes or normalizes bytes");
 				g_object_unref (output);
 				output = g_mime_stream_mem_new ();
-				check (g_mime_content_decode_to_stream (content, output) == cases[i].length &&
-				       g_mime_stream_tell (input) == 0,
+				check (g_mime_content_decode_to_stream (content, output, NULL, NULL) == cases[i].length &&
+				       g_mime_stream_tell (input, NULL) == 0,
 				       "decoded copies report decoded length and rewind one-byte and buffered sources");
 				bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 				check (bytes->len == cases[i].length &&
 				       (!bytes->len || !memcmp (bytes->data, cases[i].expected, bytes->len)),
 				       "decoded copies match decoded reads for every supported encoding");
 				g_object_unref (output);
-				g_mime_stream_seek (input, 0, GMIME_STREAM_SEEK_END);
-				reader = g_mime_content_open (content);
-				check (reader && reader != input && g_mime_stream_tell (input) == 0,
+				g_mime_stream_seek (input, 0, GMIME_STREAM_SEEK_END, NULL, NULL);
+				reader = g_mime_content_open (content, NULL);
+				check (reader && reader != input && g_mime_stream_tell (input, NULL) == 0,
 				       "opening decoded content creates a distinct reader and rewinds its source");
 				g_assert_nonnull (reader);
 				g_mime_content_set_encoding (content, GMIME_CONTENT_ENCODING_BINARY);
 				g_object_unref (content);
 				bytes = g_byte_array_new ();
-				while ((nread = g_mime_stream_read (reader, buffer, sizes[j])) > 0)
+				while ((nread = g_mime_stream_read (reader, buffer, sizes[j], NULL, NULL)) > 0)
 					g_byte_array_append (bytes, (const guint8 *) buffer, nread);
 				check (nread == 0 && g_mime_stream_eos (reader) && bytes->len == cases[i].length &&
 				       (!bytes->len || !memcmp (bytes->data, cases[i].expected, bytes->len)),
 				       "decoded readers retain sources and encoding state across one-byte and buffered reads");
-				check (g_mime_stream_read (reader, buffer, 1) == 0,
+				check (g_mime_stream_read (reader, buffer, 1, NULL, NULL) == 0,
 				       "decoded EOF is stable on repeated reads");
-				check (g_mime_stream_reset (reader) == 0 &&
-				       g_mime_stream_read (reader, buffer, 0) == 0 && g_mime_stream_tell (input) == 0,
+				check (g_mime_stream_reset (reader, NULL, NULL) == 0 &&
+				       g_mime_stream_read (reader, buffer, 0, NULL, NULL) == 0 && g_mime_stream_tell (input, NULL) == 0,
 				       "reset rewinds the source and zero-length reads do not consume it");
 				output = g_mime_stream_mem_new ();
-				check (g_mime_stream_write_to_stream (reader, output) == cases[i].length,
+				check (g_mime_stream_write_to_stream (reader, output, NULL, NULL) == cases[i].length,
 				       "resetting a decoded reader resets its decoder and buffered output");
-				check (g_mime_stream_close (reader) == 0 && g_mime_stream_reset (input) == 0,
+				check (g_mime_stream_close (reader, NULL, NULL) == 0 && g_mime_stream_reset (input, NULL, NULL) == 0,
 				       "closing a decoded reader does not close the shared source");
 				g_object_unref (output);
 				g_byte_array_unref (bytes);
@@ -9675,93 +9680,100 @@ test_content_open (void)
 	padded = g_malloc (8202);
 	memset (padded, ' ', 8193);
 	memcpy (padded + 8193, "SGVsbG8=", 9);
-	source = g_mime_stream_mem_new_with_buffer (padded, 8201);
+	source = g_mime_stream_mem_new_with_buffer (padded, 8201, NULL);
 	g_free (padded);
 	content = g_mime_content_new_with_stream (source, GMIME_CONTENT_ENCODING_BASE64);
-	reader = g_mime_content_open (content);
-	check (g_mime_stream_read (reader, buffer, sizeof (buffer)) == 5 && !memcmp (buffer, "Hello", 5),
+	reader = g_mime_content_open (content, NULL);
+	check (g_mime_stream_read (reader, buffer, sizeof (buffer), NULL, NULL) == 5 && !memcmp (buffer, "Hello", 5),
 	       "decoded reads skip multiple complete input chunks with no decoder output");
-	check (g_mime_stream_read (reader, buffer, 1) == 0 && g_mime_stream_eos (reader),
+	check (g_mime_stream_read (reader, buffer, 1, NULL, NULL) == 0 && g_mime_stream_eos (reader),
 	       "decoded readers reach EOF after ignored input and decoded data");
 	g_object_unref (reader);
 	g_object_unref (content);
 	g_object_unref (source);
 
-	source = g_mime_stream_mem_new_with_buffer ("preSGVsbG8=post", 15);
-	input = g_mime_stream_substream (source, 3, 11);
+	source = g_mime_stream_mem_new_with_buffer ("preSGVsbG8=post", 15, NULL);
+	input = g_mime_stream_substream (source, 3, 11, NULL, NULL);
 	content = g_mime_content_new_with_stream (input, GMIME_CONTENT_ENCODING_BASE64);
-	reader = g_mime_content_open (content);
-	check (g_mime_stream_read (reader, buffer, sizeof (buffer)) == 5 && !memcmp (buffer, "Hello", 5) &&
-	       g_mime_stream_read (reader, buffer, 1) == 0,
+	reader = g_mime_content_open (content, NULL);
+	check (g_mime_stream_read (reader, buffer, sizeof (buffer), NULL, NULL) == 5 && !memcmp (buffer, "Hello", 5) &&
+	       g_mime_stream_read (reader, buffer, 1, NULL, NULL) == 0,
 	       "decoded readers respect nonzero source bounds");
-	check (g_mime_stream_tell (input) == 11 && g_mime_stream_close (reader) == 0 &&
-	       g_mime_stream_tell (input) == 11,
+	check (g_mime_stream_tell (input, NULL) == 11 && g_mime_stream_close (reader, NULL, NULL) == 0 &&
+	       g_mime_stream_tell (input, NULL) == 11,
 	       "closing a decoded reader leaves the source at its current position");
 	g_object_unref (reader);
 	g_object_unref (content);
 	g_object_unref (input);
 	g_object_unref (source);
 
-	source = g_mime_stream_mem_new_with_buffer ("SGVsbG8=", 8);
+	source = g_mime_stream_mem_new_with_buffer ("SGVsbG8=", 8, NULL);
 	weak = source;
 	g_object_add_weak_pointer (G_OBJECT (source), &weak);
 	content = g_mime_content_new_with_stream (source, GMIME_CONTENT_ENCODING_BASE64);
-	reader = g_mime_content_open (content);
+	reader = g_mime_content_open (content, NULL);
 	replacement = g_mime_stream_mem_new ();
 	g_mime_content_set_stream (content, replacement);
 	g_object_unref (replacement);
 	g_object_unref (source);
 	g_object_unref (content);
-	check (weak != NULL && g_mime_stream_read (reader, buffer, sizeof (buffer)) == 5,
+	check (weak != NULL && g_mime_stream_read (reader, buffer, sizeof (buffer), NULL, NULL) == 5,
 	       "replacing the content stream does not invalidate an existing decoded reader");
 	g_object_unref (reader);
 	check (weak == NULL, "releasing a decoded reader releases its retained source");
 
 	failure = g_object_new (test_stream_failure_get_type (), NULL);
-	failure->parent_instance.source = g_mime_stream_mem_new_with_buffer ("SGVsbG8=", 8);
+	failure->parent_instance.source = g_mime_stream_mem_new_with_buffer ("SGVsbG8=", 8, NULL);
 	g_mime_stream_construct (GMIME_STREAM (failure), 0, -1);
 	failure->fail_after = G_MAXSIZE;
 	content = g_mime_content_new_with_stream (GMIME_STREAM (failure), GMIME_CONTENT_ENCODING_BASE64);
-	reader = g_mime_content_open (content);
+	reader = g_mime_content_open (content, NULL);
 	check (reader && failure->read_calls == 0 && failure->reset_calls == 1,
 	       "opening decoded content rewinds without eagerly reading or decoding");
 	g_assert_nonnull (reader);
-	g_mime_stream_close (failure->parent_instance.source);
+	g_mime_stream_close (failure->parent_instance.source, NULL, NULL);
 	errno = 0;
-	check (g_mime_stream_read (reader, buffer, sizeof (buffer)) == -1 && errno == EBADF,
+	check (g_mime_stream_read (reader, buffer, sizeof (buffer), NULL, NULL) == -1 && errno == EBADF,
 	       "decoded reads report source errors even when the source also reports EOF");
 	g_object_unref (reader);
-	replacement = g_mime_stream_mem_new_with_buffer ("SGVsbG8=", 8);
+	replacement = g_mime_stream_mem_new_with_buffer ("SGVsbG8=", 8, NULL);
 	g_object_unref (failure->parent_instance.source);
 	failure->parent_instance.source = replacement;
 	failure->fail_after = 4;
 	failure->onebyte = TRUE;
-	reader = g_mime_content_open (content);
-	while ((nread = g_mime_stream_read (reader, buffer, sizeof (buffer))) > 0)
+	reader = g_mime_content_open (content, NULL);
+	while ((nread = g_mime_stream_read (reader, buffer, sizeof (buffer), NULL, NULL)) > 0)
 		;
 	check (nread == -1 && errno == EIO, "decoded read errors after partial output propagate unchanged");
 	g_object_unref (reader);
 
 	failure->fail_reset_on = failure->reset_calls + 1;
-	errno = 0;
-	check (g_mime_content_open (content) == NULL && errno == ESPIPE,
-	       "opening decoded content reports a failed rewind instead of returning a partial reader");
+	g_assert_null (g_mime_content_open (content, &error));
+	g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (ESPIPE));
+	g_clear_error (&error);
+	{
+		GMimeContent *empty = g_mime_content_new ();
+		g_assert_null (g_mime_content_open (empty, &error));
+		g_assert_error (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION);
+		g_clear_error (&error);
+		g_object_unref (empty);
+	}
 	output = g_mime_stream_mem_new ();
 	failure->fail_reset_on = failure->reset_calls + 1;
 	errno = 0;
-	check (g_mime_content_decode_to_stream (content, output) == -1 && errno == ESPIPE,
+	check (g_mime_content_decode_to_stream (content, output, NULL, NULL) == -1 && errno == ESPIPE,
 	       "decoded copying reports an initial rewind failure");
 	failure->fail_after = G_MAXSIZE;
 	failure->fail_reset_on = failure->reset_calls + 2;
 	failure->bytes_read = 0;
 	errno = 0;
-	check (g_mime_content_decode_to_stream (content, output) == -1 && errno == ESPIPE,
+	check (g_mime_content_decode_to_stream (content, output, NULL, NULL) == -1 && errno == ESPIPE,
 	       "decoded copying reports a final rewind failure");
 	failure->fail_after = 0;
 	failure->bytes_read = 0;
 	failure->fail_reset_on = failure->reset_calls + 2;
 	errno = 0;
-	check (g_mime_content_decode_to_stream (content, output) == -1 && errno == EIO &&
+	check (g_mime_content_decode_to_stream (content, output, NULL, NULL) == -1 && errno == EIO &&
 	       failure->reset_calls + 1 == failure->fail_reset_on,
 	       "decoded copying preserves a read error without attempting a cleanup rewind");
 	g_object_unref (output);
@@ -9801,7 +9813,7 @@ test_content_md5_errors (void)
 	       "verification propagates a missing backing stream instead of reporting a mismatch");
 	g_clear_error (&error);
 
-	source->parent_instance.source = g_mime_stream_mem_new_with_buffer ("abc", 3);
+	source->parent_instance.source = g_mime_stream_mem_new_with_buffer ("abc", 3, NULL);
 	g_mime_stream_construct (GMIME_STREAM (source), 0, -1);
 	source->fail_after = G_MAXSIZE;
 	source->onebyte = TRUE;
@@ -9817,49 +9829,51 @@ test_content_md5_errors (void)
 	raw = g_strdup (testsuite_header_raw_text (header));
 	source->fail_reset_on = 1;
 	check (g_mime_part_compute_content_md5 (part, &error) == NULL &&
-	       g_error_matches (error, GMIME_ERROR, ESPIPE) && source->read_calls == 0,
+	       g_error_matches (error, G_IO_ERROR, g_io_error_from_errno (ESPIPE)) && source->read_calls == 0,
 	       "Content-MD5 computation reports a rewind failure before reading");
 	g_clear_error (&error);
 	source->fail_reset_on = source->reset_calls + 1;
 	check (!g_mime_part_verify_content_md5 (part, &error) &&
-	       g_error_matches (error, GMIME_ERROR, ESPIPE),
+	       g_error_matches (error, G_IO_ERROR, g_io_error_from_errno (ESPIPE)),
 	       "Content-MD5 verification propagates rewind failures");
 	g_clear_error (&error);
 	source->fail_after = 1;
+	source->read_timeout = TRUE;
 	check (g_mime_part_compute_content_md5 (part, &error) == NULL &&
-	       g_error_matches (error, GMIME_ERROR, EIO) && source->bytes_read == 1,
+	       g_error_matches (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT) && source->bytes_read == 1,
 	       "a read failure never returns a Content-MD5 of the consumed prefix");
 	g_clear_error (&error);
 	source->bytes_read = 0;
 	check (!g_mime_part_verify_content_md5 (part, &error) &&
-	       g_error_matches (error, GMIME_ERROR, EIO),
+	       g_error_matches (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT),
 	       "verification distinguishes a read failure from an ordinary mismatch");
 	g_clear_error (&error);
 	source->unset_error = TRUE;
+	source->read_timeout = FALSE;
 	source->bytes_read = 0;
 	errno = EACCES;
 	check (g_mime_part_compute_content_md5 (part, &error) == NULL &&
-	       g_error_matches (error, GMIME_ERROR, GMIME_ERROR_GENERAL),
-	       "read failures without errno report an explicit general error, not stale errno");
+	       g_error_matches (error, G_IO_ERROR, G_IO_ERROR_FAILED),
+	       "read failures without errno report a stream error, not stale errno");
 	g_clear_error (&error);
 	source->fail_reset_on = source->reset_calls + 1;
 	errno = EACCES;
 	check (g_mime_part_compute_content_md5 (part, &error) == NULL &&
-	       g_error_matches (error, GMIME_ERROR, GMIME_ERROR_GENERAL),
-	       "rewind failures without errno report an explicit general error");
+	       g_error_matches (error, G_IO_ERROR, G_IO_ERROR_FAILED),
+	       "rewind failures without errno report an explicit stream error");
 	g_clear_error (&error);
 	source->unset_error = FALSE;
 	source->fail_after = G_MAXSIZE;
 	source->bytes_read = 0;
 	source->zero_read = TRUE;
 	check (g_mime_part_compute_content_md5 (part, &error) == NULL &&
-	       g_error_matches (error, GMIME_ERROR, EIO),
+	       g_error_matches (error, G_IO_ERROR, G_IO_ERROR_FAILED),
 	       "a zero-byte read without EOF is an error, not a successful partial hash");
 	g_clear_error (&error);
 
 	digest = g_mime_part_compute_content_md5 (part, &error);
 	check (error == NULL && !g_strcmp0 (digest, "kAFQmDzST7DWlj99KOF/cg==") &&
-	       g_mime_stream_tell (GMIME_STREAM (source)) == 3 &&
+	       g_mime_stream_tell (GMIME_STREAM (source), NULL) == 3 &&
 	       source->close_calls == 0 && source->flush_calls == 0 &&
 	       !g_strcmp0 (raw, testsuite_header_raw_text (header)),
 	       "retry rewinds after failure, leaves the source open at EOF and preserves raw headers");
@@ -9872,8 +9886,8 @@ test_content_md5_errors (void)
 	g_object_unref (content);
 	g_object_unref (source);
 
-	memory = g_mime_stream_mem_new_with_buffer ("preYWJjpost", 11);
-	bounded = g_mime_stream_substream (memory, 3, 7);
+	memory = g_mime_stream_mem_new_with_buffer ("preYWJjpost", 11, NULL);
+	bounded = g_mime_stream_substream (memory, 3, 7, NULL, NULL);
 	custom = g_object_new (test_content_get_type (), NULL);
 	g_mime_content_set_stream (GMIME_CONTENT (custom), bounded);
 	g_mime_content_set_encoding (GMIME_CONTENT (custom), GMIME_CONTENT_ENCODING_BASE64);
@@ -9882,7 +9896,7 @@ test_content_md5_errors (void)
 	digest = g_mime_part_compute_content_md5 (part, &error);
 	check (error == NULL && !g_strcmp0 (digest, "kAFQmDzST7DWlj99KOF/cg==") &&
 	       custom->write_calls == 0 && custom->decode_calls == 0 &&
-	       g_mime_stream_tell (bounded) == 7,
+	       g_mime_stream_tell (bounded, NULL) == 7,
 	       "Content-MD5 hashes bounded decoded readers rather than content write overrides");
 	g_free (digest);
 	g_object_unref (part);
@@ -9913,7 +9927,7 @@ test_part_best_encoding_errors (void)
 	       g_error_matches (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION),
 	       "encoding analysis without a backing stream reports an invalid operation");
 	g_clear_error (&error);
-	source->parent_instance.source = g_mime_stream_mem_new_with_buffer ("abc", 3);
+	source->parent_instance.source = g_mime_stream_mem_new_with_buffer ("abc", 3, NULL);
 	g_mime_stream_construct (GMIME_STREAM (source), 0, -1);
 	source->onebyte = TRUE;
 	g_mime_content_set_stream (content, GMIME_STREAM (source));
@@ -9930,9 +9944,8 @@ test_part_best_encoding_errors (void)
 		encoding = g_mime_part_get_best_content_encoding (part, GMIME_ENCODING_CONSTRAINT_7BIT, &error);
 		position = i % 3 == 0 ? 0 : (i % 3 == 1 ? 1 : 3);
 		check (encoding == GMIME_CONTENT_ENCODING_UNSPECIFIED &&
-		       g_error_matches (error, GMIME_ERROR, i >= 3 ? GMIME_ERROR_GENERAL :
-					(i % 3 == 1 ? EIO : ESPIPE)) &&
-		       g_mime_stream_tell (GMIME_STREAM (source)) == position,
+		       g_error_matches (error, G_IO_ERROR, g_io_error_from_errno (i >= 3 || i % 3 == 1 ? EIO : ESPIPE)) &&
+		       g_mime_stream_tell (GMIME_STREAM (source), NULL) == position,
 		       "initial rewind, partial read and final rewind failures never return a partial encoding");
 		g_clear_error (&error);
 		source->fail_after = G_MAXSIZE;
@@ -9942,7 +9955,7 @@ test_part_best_encoding_errors (void)
 		resets = source->reset_calls;
 		check (g_mime_part_get_best_content_encoding (part, GMIME_ENCODING_CONSTRAINT_7BIT, &error) ==
 		       GMIME_CONTENT_ENCODING_7BIT && error == NULL &&
-		       source->reset_calls == resets + 2 && g_mime_stream_tell (GMIME_STREAM (source)) == 0 &&
+		       source->reset_calls == resets + 2 && g_mime_stream_tell (GMIME_STREAM (source), NULL) == 0 &&
 		       source->close_calls == 0 && source->flush_calls == 0,
 		       "analysis retries rewind before and after reading without closing or flushing the source");
 	}
@@ -9954,7 +9967,7 @@ test_part_best_encoding_errors (void)
 			part, i < 2 ? GMIME_ENCODING_CONSTRAINT_7BIT : (i == 2 ? -1 : 3),
 			i < 2 ? (i == 0 ? 59 : 999) : 78, &error);
 		check (encoding == GMIME_CONTENT_ENCODING_UNSPECIFIED && g_error_matches (error, GMIME_ERROR, EINVAL) &&
-		       source->reset_calls == resets + 2 && g_mime_stream_tell (GMIME_STREAM (source)) == 0,
+		       source->reset_calls == resets + 2 && g_mime_stream_tell (GMIME_STREAM (source), NULL) == 0,
 		       "invalid analysis arguments are reported after a successful decoded copy");
 		g_clear_error (&error);
 	}
@@ -9962,7 +9975,7 @@ test_part_best_encoding_errors (void)
 	source->bytes_read = 0;
 	source->fail_after = 1;
 	check (g_mime_part_get_best_content_encoding_with_max_line_length (part, -1, 59, &error) ==
-	       GMIME_CONTENT_ENCODING_UNSPECIFIED && g_error_matches (error, GMIME_ERROR, EIO),
+	       GMIME_CONTENT_ENCODING_UNSPECIFIED && g_error_matches (error, G_IO_ERROR, G_IO_ERROR_FAILED),
 	       "content I/O failures take precedence over invalid analysis arguments");
 	g_clear_error (&error);
 	resets = source->reset_calls;
@@ -9988,7 +10001,7 @@ test_part_best_encoding_errors (void)
 
 	custom = g_object_new (test_content_get_type (), NULL);
 	source = g_object_new (test_stream_failure_get_type (), NULL);
-	source->parent_instance.source = g_mime_stream_mem_new_with_buffer ("AA==", 4);
+	source->parent_instance.source = g_mime_stream_mem_new_with_buffer ("AA==", 4, NULL);
 	source->fail_after = 0;
 	source->fail_reset_on = 1;
 	g_mime_content_set_stream (GMIME_CONTENT (custom), GMIME_STREAM (source));
@@ -10046,7 +10059,7 @@ test_part_prepare_errors (void)
 	g_assert_error (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION);
 	g_clear_error (&error);
 
-	source->parent_instance.source = g_mime_stream_mem_new_with_buffer ("abc", 3);
+	source->parent_instance.source = g_mime_stream_mem_new_with_buffer ("abc", 3, NULL);
 	source->onebyte = TRUE;
 	source->fail_after = G_MAXSIZE;
 	g_mime_stream_construct (GMIME_STREAM (source), 0, -1);
@@ -10065,7 +10078,7 @@ test_part_prepare_errors (void)
 			(i % 3 == 2 ? source->reset_calls + 2 : 0);
 		source->unset_error = i >= 3;
 		g_assert_false (g_mime_part_prepare_with_max_line_length (part, GMIME_ENCODING_CONSTRAINT_7BIT, 70, &error));
-		g_assert_error (error, GMIME_ERROR, (i >= 3 ? GMIME_ERROR_GENERAL : (i % 3 == 1 ? EIO : ESPIPE)));
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (i >= 3 || i % 3 == 1 ? EIO : ESPIPE));
 		g_clear_error (&error);
 		g_assert_cmpuint (priv->encoder_max_line_length, ==, 60);
 		after = g_mime_entity_get_headers (GMIME_ENTITY (part), NULL);
@@ -10090,7 +10103,7 @@ test_part_prepare_errors (void)
 	g_assert_true (g_mime_part_prepare_with_max_line_length (part, GMIME_ENCODING_CONSTRAINT_7BIT, 70, &error));
 	g_assert_no_error (error);
 	g_assert_cmpuint (priv->encoder_max_line_length, ==, 70);
-	g_assert_cmpint (g_mime_stream_tell (GMIME_STREAM (source)), ==, 0);
+	g_assert_cmpint (g_mime_stream_tell (GMIME_STREAM (source), NULL), ==, 0);
 	resets = source->reset_calls;
 	g_assert_false (g_mime_part_prepare (part, -1, &error));
 	g_assert_error (error, GMIME_ERROR, EINVAL);
@@ -10148,13 +10161,13 @@ test_entity_prepare (void)
 	content_type = g_mime_content_type_new ("text", "plain");
 	g_mime_entity_set_content_type (GMIME_ENTITY (protected), content_type);
 	g_object_unref (content_type);
-	memory = g_mime_stream_mem_new_with_buffer ("From text\n", 10);
+	memory = g_mime_stream_mem_new_with_buffer ("From text\n", 10, NULL);
 	content = g_mime_content_new_with_stream (memory, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	g_mime_part_set_content (first, content);
 	g_mime_part_set_content (body, content);
 	g_object_unref (content);
 	g_object_unref (memory);
-	source->parent_instance.source = g_mime_stream_mem_new_with_buffer ("abc", 3);
+	source->parent_instance.source = g_mime_stream_mem_new_with_buffer ("abc", 3, NULL);
 	g_mime_stream_construct (GMIME_STREAM (source), 0, -1);
 	content = g_mime_content_new_with_stream (GMIME_STREAM (source), GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	g_mime_part_set_content (failing, content);
@@ -10184,7 +10197,7 @@ test_entity_prepare (void)
 	       "invalid tree line limit fails before MIME-Version changes or child analysis");
 	g_clear_error (&error);
 	check (!g_mime_entity_prepare_with_max_line_length (GMIME_ENTITY (message), GMIME_ENCODING_CONSTRAINT_7BIT, 60, &error) &&
-	       g_error_matches (error, GMIME_ERROR, EIO),
+	       g_error_matches (error, G_IO_ERROR, G_IO_ERROR_FAILED),
 	       "recursive preparation reports the first failing child's I/O error");
 	g_clear_error (&error);
 	failing_priv = _g_mime_part_get_private (failing);
@@ -10298,8 +10311,8 @@ test_message_prepare_versions (void)
 				GMimeHeaderList *parsed;
 
 				g_string_append_len (wire, cases[i].raw, cases[i].length);
-				stream = g_mime_stream_mem_new_with_buffer (wire->str, wire->len);
-				parsed = g_mime_header_list_load (NULL, stream, &error);
+				stream = g_mime_stream_mem_new_with_buffer (wire->str, wire->len, NULL);
+				parsed = g_mime_header_list_load (NULL, stream, NULL, &error);
 
 				g_assert_no_error (error);
 				header = g_mime_header_list_get_header (parsed, "MIME-Version");
@@ -10349,18 +10362,18 @@ test_content_copy (void)
 	guint resets;
 	int decode, mode;
 
-	source = g_mime_stream_mem_new_with_buffer ("A\000\377B", 4);
+	source = g_mime_stream_mem_new_with_buffer ("A\000\377B", 4, NULL);
 	content = g_mime_content_new_with_stream (source, GMIME_CONTENT_ENCODING_BINARY);
 	for (decode = 0; decode < 2; decode++) {
-		output = g_mime_stream_mem_new_with_buffer ("before____after", 15);
-		g_mime_stream_seek (output, 6, GMIME_STREAM_SEEK_SET);
-		g_mime_stream_seek (source, 3, GMIME_STREAM_SEEK_SET);
-		written = decode ? g_mime_content_decode_to_stream (content, output) :
-			g_mime_content_write_to_stream (content, output);
+		output = g_mime_stream_mem_new_with_buffer ("before____after", 15, NULL);
+		g_mime_stream_seek (output, 6, GMIME_STREAM_SEEK_SET, NULL, NULL);
+		g_mime_stream_seek (source, 3, GMIME_STREAM_SEEK_SET, NULL, NULL);
+		written = decode ? g_mime_content_decode_to_stream (content, output, NULL, NULL) :
+			g_mime_content_write_to_stream (content, output, NULL, NULL);
 		bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 		check (written == 4 && bytes->len == 15 &&
 		       !memcmp (bytes->data, "beforeA\000\377Bafter", 15) &&
-		       g_mime_stream_tell (output) == 10 && g_mime_stream_tell (source) == 0,
+		       g_mime_stream_tell (output, NULL) == 10 && g_mime_stream_tell (source, NULL) == 0,
 		       "content copying preserves binary NULs, output position, prefix and suffix");
 		g_object_unref (output);
 	}
@@ -10372,7 +10385,7 @@ test_content_copy (void)
 			GMimeStreamMemPrivate *input_priv, *sink_priv;
 
 			input = g_object_new (test_stream_failure_get_type (), NULL);
-			input->parent_instance.source = g_mime_stream_mem_new_with_buffer ("Q2F0", 4);
+			input->parent_instance.source = g_mime_stream_mem_new_with_buffer ("Q2F0", 4, NULL);
 			input->onebyte = TRUE;
 			input->fail_after = mode == 3 ? 2 : G_MAXSIZE;
 			g_mime_stream_construct (GMIME_STREAM (input), 0, -1);
@@ -10384,8 +10397,8 @@ test_content_copy (void)
 			sink->zero_write = mode == 2;
 			g_mime_stream_construct (GMIME_STREAM (sink), 0, -1);
 			errno = 0;
-			written = decode ? g_mime_content_decode_to_stream (content, GMIME_STREAM (sink)) :
-				g_mime_content_write_to_stream (content, GMIME_STREAM (sink));
+			written = decode ? g_mime_content_decode_to_stream (content, GMIME_STREAM (sink), NULL, NULL) :
+				g_mime_content_write_to_stream (content, GMIME_STREAM (sink), NULL, NULL);
 			if (mode == 0) {
 				bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (sink->parent_instance.source));
 				check (written == (decode ? 3 : 4) && bytes->len == written &&
@@ -10393,7 +10406,7 @@ test_content_copy (void)
 				       "raw and decoded copies complete short writes and rewind after success");
 			} else {
 				check (written == -1 && errno == (mode == 1 ? ENOSPC : EIO) && input->reset_calls == 1 &&
-				       g_mime_stream_tell (input->parent_instance.source) > 0,
+				       g_mime_stream_tell (input->parent_instance.source, NULL) > 0,
 				       "failed and zero-progress writes or reads preserve errors and source progress without rewinding");
 			}
 			input_priv = _g_mime_stream_mem_get_private (GMIME_STREAM_MEM (input->parent_instance.source));
@@ -10409,31 +10422,31 @@ test_content_copy (void)
 		}
 
 		input = g_object_new (test_stream_failure_get_type (), NULL);
-		input->parent_instance.source = g_mime_stream_mem_new_with_buffer ("Q2F0", 4);
+		input->parent_instance.source = g_mime_stream_mem_new_with_buffer ("Q2F0", 4, NULL);
 		input->fail_after = G_MAXSIZE;
 		input->fail_reset_on = 1;
 		g_mime_stream_construct (GMIME_STREAM (input), 0, -1);
 		content = g_mime_content_new_with_stream (GMIME_STREAM (input), GMIME_CONTENT_ENCODING_BASE64);
 		output = g_mime_stream_mem_new ();
 		errno = 0;
-		written = decode ? g_mime_content_decode_to_stream (content, output) :
-			g_mime_content_write_to_stream (content, output);
+		written = decode ? g_mime_content_decode_to_stream (content, output, NULL, NULL) :
+			g_mime_content_write_to_stream (content, output, NULL, NULL);
 		check (written == -1 && errno == ESPIPE && input->read_calls == 0 &&
-		       g_mime_stream_tell (output) == 0,
+		       g_mime_stream_tell (output, NULL) == 0,
 		       "copying reports initial rewind failures without reading or producing output");
 		input->fail_reset_on = input->reset_calls + 2;
 		errno = 0;
-		written = decode ? g_mime_content_decode_to_stream (content, output) :
-			g_mime_content_write_to_stream (content, output);
-		check (written == -1 && errno == ESPIPE && g_mime_stream_tell (output) == (decode ? 3 : 4),
+		written = decode ? g_mime_content_decode_to_stream (content, output, NULL, NULL) :
+			g_mime_content_write_to_stream (content, output, NULL, NULL);
+		check (written == -1 && errno == ESPIPE && g_mime_stream_tell (output, NULL) == (decode ? 3 : 4),
 		       "a failed final rewind is reported even when raw or decoded output has been written");
 		resets = input->reset_calls;
 		input->fail_after = 0;
 		input->bytes_read = 0;
 		input->fail_reset_on = resets + 2;
 		errno = 0;
-		written = decode ? g_mime_content_decode_to_stream (content, output) :
-			g_mime_content_write_to_stream (content, output);
+		written = decode ? g_mime_content_decode_to_stream (content, output, NULL, NULL) :
+			g_mime_content_write_to_stream (content, output, NULL, NULL);
 		check (written == -1 && errno == EIO && input->reset_calls == resets + 1,
 		       "copying does not hide an I/O error behind a cleanup rewind failure");
 		g_object_unref (output);
@@ -10441,18 +10454,18 @@ test_content_copy (void)
 		g_object_unref (input);
 	}
 
-	source = g_mime_stream_mem_new_with_buffer ("xxQ2F0tail", 10);
-	reader = g_mime_stream_substream (source, 2, 6);
+	source = g_mime_stream_mem_new_with_buffer ("xxQ2F0tail", 10, NULL);
+	reader = g_mime_stream_substream (source, 2, 6, NULL, NULL);
 	content = g_mime_content_new_with_stream (reader, GMIME_CONTENT_ENCODING_BASE64);
 	for (decode = 0; decode < 2; decode++) {
 		output = g_mime_stream_mem_new ();
-		g_mime_stream_seek (reader, 0, GMIME_STREAM_SEEK_END);
-		written = decode ? g_mime_content_decode_to_stream (content, output) :
-			g_mime_content_write_to_stream (content, output);
+		g_mime_stream_seek (reader, 0, GMIME_STREAM_SEEK_END, NULL, NULL);
+		written = decode ? g_mime_content_decode_to_stream (content, output, NULL, NULL) :
+			g_mime_content_write_to_stream (content, output, NULL, NULL);
 		bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 		check (written == (decode ? 3 : 4) && bytes->len == written &&
 		       !memcmp (bytes->data, decode ? "Cat" : "Q2F0", written) &&
-		       g_mime_stream_tell (reader) == 2,
+		       g_mime_stream_tell (reader, NULL) == 2,
 		       "raw and decoded copying honor nonzero bounded source regions and rewind to their start");
 		g_object_unref (output);
 	}
@@ -10460,23 +10473,23 @@ test_content_copy (void)
 	g_object_unref (reader);
 	g_object_unref (source);
 
-	source = g_mime_stream_mem_new_with_buffer ("RG9n", 4);
+	source = g_mime_stream_mem_new_with_buffer ("RG9n", 4, NULL);
 	custom = g_object_new (test_content_get_type (), NULL);
 	g_mime_content_set_stream (GMIME_CONTENT (custom), source);
 	g_mime_content_set_encoding (GMIME_CONTENT (custom), GMIME_CONTENT_ENCODING_BASE64);
 	output = g_mime_stream_mem_new ();
-	check (g_mime_content_write_to_stream (GMIME_CONTENT (custom), output) == 4 &&
+	check (g_mime_content_write_to_stream (GMIME_CONTENT (custom), output, NULL, NULL) == 4 &&
 	       custom->write_calls == 1 && custom->decode_calls == 0,
 	       "raw content copying dispatches to the raw virtual method");
 	g_object_unref (output);
 	output = g_mime_stream_mem_new ();
-	written = g_mime_content_decode_to_stream (GMIME_CONTENT (custom), output);
+	written = g_mime_content_decode_to_stream (GMIME_CONTENT (custom), output, NULL, NULL);
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 	check (written == 3 && bytes->len == 3 && !memcmp (bytes->data, "Cat", 3) &&
 	       custom->write_calls == 2 && custom->decode_calls == 1,
 	       "decoded content copying dispatches both virtual methods and decodes the raw override");
-	reader = g_mime_content_open (GMIME_CONTENT (custom));
-	check (reader && g_mime_stream_read (reader, buffer, sizeof (buffer)) == 3 &&
+	reader = g_mime_content_open (GMIME_CONTENT (custom), NULL);
+	check (reader && g_mime_stream_read (reader, buffer, sizeof (buffer), NULL, NULL) == 3 &&
 	       !memcmp (buffer, "Dog", 3) && custom->write_calls == 2 && custom->decode_calls == 1,
 	       "opening decoded content reads the backing stream without invoking copy overrides");
 	g_object_unref (reader);
@@ -10493,7 +10506,7 @@ test_pkcs7_part_new (GMimeSecureMimeType type, const void *data, size_t length, 
 	GMimeStream *stream;
 
 	part = g_mime_application_pkcs7_mime_new (type);
-	stream = g_mime_stream_mem_new_with_buffer (data, length);
+	stream = g_mime_stream_mem_new_with_buffer (data, length, NULL);
 	content = g_mime_content_new_with_stream (stream, encoding);
 	g_mime_part_set_content (GMIME_PART (part), content);
 	g_object_unref (content);
@@ -10609,8 +10622,9 @@ test_signed_data_unwrap (void)
 
 	for (i = 0; i < 2; i++) {
 		failure = g_object_new (test_stream_failure_get_type (), NULL);
-		failure->parent_instance.source = g_mime_stream_mem_new_with_buffer ((char *) data, length);
+		failure->parent_instance.source = g_mime_stream_mem_new_with_buffer ((char *) data, length, NULL);
 		failure->unset_error = i;
+		failure->read_timeout = !i;
 		failure->onebyte = TRUE;
 		g_mime_stream_construct (GMIME_STREAM (failure), 0, -1);
 		part = g_mime_application_pkcs7_mime_new (GMIME_SECURE_MIME_TYPE_SIGNED_DATA);
@@ -10623,7 +10637,7 @@ test_signed_data_unwrap (void)
 			failure->fail_after = j;
 			entity = g_mime_application_pkcs7_mime_unwrap (part, &error);
 			check (!entity, "unwrapping propagates read errors, including errors after the full CMS container");
-			g_assert_error (error, GMIME_ERROR, (i ? GMIME_ERROR_GENERAL : EIO));
+			g_assert_error (error, G_IO_ERROR, (i ? G_IO_ERROR_FAILED : G_IO_ERROR_TIMED_OUT));
 			g_clear_error (&error);
 			g_clear_object (&entity);
 		}
@@ -10632,7 +10646,7 @@ test_signed_data_unwrap (void)
 		failure->fail_reset_on = failure->reset_calls + 1;
 		entity = g_mime_application_pkcs7_mime_unwrap (part, &error);
 		check (!entity, "unwrapping propagates content stream rewind failures");
-		g_assert_error (error, GMIME_ERROR, (i ? GMIME_ERROR_GENERAL : ESPIPE));
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (i ? EIO : ESPIPE));
 		g_clear_error (&error);
 		g_clear_object (&entity);
 		entity = g_mime_application_pkcs7_mime_unwrap (part, &error);
@@ -10798,9 +10812,10 @@ test_compressed_data (void)
 	for (i = 0; i < 2; i++) {
 		for (j = 0; j <= length; j++) {
 			failure = g_object_new (test_stream_failure_get_type (), NULL);
-			failure->parent_instance.source = g_mime_stream_mem_new_with_buffer ((char *) data, length);
+			failure->parent_instance.source = g_mime_stream_mem_new_with_buffer ((char *) data, length, NULL);
 			failure->fail_after = j;
 			failure->unset_error = i;
+			failure->read_timeout = !i;
 			failure->onebyte = TRUE;
 			g_mime_stream_construct (GMIME_STREAM (failure), 0, -1);
 			part = g_mime_application_pkcs7_mime_new (GMIME_SECURE_MIME_TYPE_COMPRESSED_DATA);
@@ -10809,14 +10824,14 @@ test_compressed_data (void)
 			g_object_unref (content);
 			entity = g_mime_application_pkcs7_mime_decompress (part, 1024, &error);
 			check (!entity, "CMS read failures never return partial or complete-looking entities");
-			g_assert_error (error, GMIME_ERROR, (i ? GMIME_ERROR_GENERAL : EIO));
+			g_assert_error (error, G_IO_ERROR, (i ? G_IO_ERROR_FAILED : G_IO_ERROR_TIMED_OUT));
 			g_clear_error (&error);
 			g_clear_object (&entity);
 			failure->bytes_read = 0;
 			failure->fail_after = G_MAXSIZE;
 			failure->fail_reset_on = failure->reset_calls + 1;
 			entity = g_mime_application_pkcs7_mime_decompress (part, 1024, &error);
-			g_assert_error (error, GMIME_ERROR, (i ? GMIME_ERROR_GENERAL : ESPIPE));
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (i ? EIO : ESPIPE));
 			g_clear_error (&error);
 			g_clear_object (&entity);
 			entity = g_mime_application_pkcs7_mime_decompress (part, 1024, &error);
@@ -10875,9 +10890,9 @@ test_compressed_data (void)
 		g_clear_object (&entity);
 		g_clear_error (&error);
 		stream = g_mime_stream_mem_new ();
-		g_mime_entity_write_to_stream (GMIME_ENTITY (compressed), NULL, stream);
-		g_mime_stream_reset (stream);
-		entity = g_mime_entity_load (NULL, stream, &error);
+		g_mime_entity_write_to_stream (GMIME_ENTITY (compressed), NULL, stream, NULL, NULL);
+		g_mime_stream_reset (stream, NULL, NULL);
+		entity = g_mime_entity_load (NULL, stream, NULL, &error);
 		g_assert_no_error (error);
 		check (GMIME_IS_APPLICATION_PKCS7_MIME (entity), "serialized compressed attachments retain their MIME type");
 		if (GMIME_IS_APPLICATION_PKCS7_MIME (entity)) {
@@ -10918,7 +10933,7 @@ test_compressed_data (void)
 		payload[i] = random;
 	}
 	binary = g_mime_part_new_with_type ("application", "octet-stream");
-	stream = g_mime_stream_mem_new_with_buffer ((char *) payload, 60000);
+	stream = g_mime_stream_mem_new_with_buffer ((char *) payload, 60000, NULL);
 	content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_BINARY);
 	g_mime_part_set_content (binary, content);
 	g_mime_part_set_content_encoding (binary, GMIME_CONTENT_ENCODING_BASE64);
@@ -10927,7 +10942,7 @@ test_compressed_data (void)
 	options = g_mime_format_options_clone (NULL);
 	g_mime_format_options_set_newline_format (options, GMIME_NEWLINE_FORMAT_DOS);
 	stream = g_mime_stream_mem_new ();
-	g_mime_entity_write_to_stream (GMIME_ENTITY (binary), options, stream);
+	g_mime_entity_write_to_stream (GMIME_ENTITY (binary), options, stream, NULL, NULL);
 	g_mime_format_options_unref (options);
 	original = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
 	compressed = g_mime_application_pkcs7_mime_compress (GMIME_ENTITY (binary), &error);
@@ -10938,7 +10953,7 @@ test_compressed_data (void)
 		check (GMIME_IS_PART (entity) && !error, "long-form DER lengths and multi-buffer zlib output round-trip");
 		if (GMIME_IS_PART (entity)) {
 			decoded = g_mime_stream_mem_new ();
-			g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (entity)), decoded);
+			g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (entity)), decoded, NULL, NULL);
 			bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (decoded));
 			check (bytes->len == 60000 && !memcmp (bytes->data, payload, 60000),
 			       "compression preserves arbitrary binary MIME content exactly");
@@ -10958,7 +10973,7 @@ test_compressed_data (void)
 
 	for (i = 0; i < 2; i++) {
 		failure = g_object_new (test_stream_failure_get_type (), NULL);
-		failure->parent_instance.source = g_mime_stream_mem_new_with_buffer ("content", 7);
+		failure->parent_instance.source = g_mime_stream_mem_new_with_buffer ("content", 7, NULL);
 		failure->fail_after = 3;
 		failure->unset_error = i;
 		g_mime_stream_construct (GMIME_STREAM (failure), 0, -1);
@@ -10968,7 +10983,7 @@ test_compressed_data (void)
 		g_object_unref (content);
 		compressed = g_mime_application_pkcs7_mime_compress (GMIME_ENTITY (binary), &error);
 		check (!compressed, "compression propagates MIME serialization read failures");
-		g_assert_error (error, GMIME_ERROR, (i ? GMIME_ERROR_GENERAL : EIO));
+		g_assert_error (error, G_IO_ERROR, G_IO_ERROR_FAILED);
 		g_clear_error (&error);
 		g_clear_object (&compressed);
 		g_object_unref (binary);
@@ -10998,10 +11013,10 @@ test_authenveloped_data (void)
 	       "AuthEnvelopedData construction uses its own MIME type and normal S/MIME attachment conventions");
 	g_object_unref (part);
 
-	stream = g_mime_stream_mem_new_with_buffer (message, sizeof (message) - 1);
+	stream = g_mime_stream_mem_new_with_buffer (message, sizeof (message) - 1, NULL);
 	parser = g_mime_parser_new ();
 	g_mime_parser_init_with_stream (parser, stream);
-	parsed = g_mime_parser_construct_part (parser, NULL, &error);
+	parsed = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 	g_object_unref (parser);
 	g_object_unref (stream);
 	check (GMIME_IS_APPLICATION_PKCS7_MIME (parsed) && !error,
@@ -11305,9 +11320,9 @@ test_charset_encoding (void)
 		g_free (text);
 		if (*cases[i].input) {
 			text = g_strdup_printf ("Subject: %s\n\nbody\n", cases[i].input);
-			stream = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+			stream = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 			parser = g_mime_parser_new_with_stream (stream);
-			message = g_mime_parser_construct_message (parser, options, &error);
+			message = g_mime_parser_construct_message (parser, options, NULL, &error);
 			check (message && !error && g_strcmp0 (g_mime_message_get_subject (message), cases[i].expected) == 0,
 			       "message subject honors charset encoding");
 			g_clear_object (&message);
@@ -11394,7 +11409,7 @@ check_message_body (GMimeMessage *message, const char *expected)
 
 	check (g_mime_content_decode_to_stream (
 		g_mime_part_get_content (GMIME_PART (g_mime_message_get_mime_part (message))),
-		output) >= 0, "Content-Length body can be read");
+		output, NULL, NULL) >= 0, "Content-Length body can be read");
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 	check (bytes->len == strlen (expected) &&
 	       !memcmp (bytes->data, expected, bytes->len), "Content-Length preserves exact body bytes");
@@ -11422,14 +11437,14 @@ check_content_length (const char *headers, GMimeParserOptions *options, GMimeFor
 		expected = g_strndup (mbox_length_body, strlen (mbox_length_body) - 1);
 	else
 		expected = g_strdup (body);
-	stream = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+	stream = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 	input = onebyte ? test_stream_onebyte_new (stream) : g_object_ref (stream);
 	parser = g_mime_parser_new_with_stream_and_storage (input, format,
-		persist ? GMIME_CONTENT_STORAGE_SOURCE : GMIME_CONTENT_STORAGE_MEMORY, &error);
+		persist ? GMIME_CONTENT_STORAGE_SOURCE : GMIME_CONTENT_STORAGE_MEMORY, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (parser);
 	while (count < 4) {
-		message = g_mime_parser_construct_message (parser, options, &error);
+		message = g_mime_parser_construct_message (parser, options, NULL, &error);
 		check (error == NULL, "Content-Length parsing succeeds");
 		if (!message)
 			break;
@@ -11539,13 +11554,13 @@ test_content_length_per_message (void)
 		(guint) strlen (mbox_length_body), mbox_length_body,
 		(guint) strlen (mbox_length_body), mbox_length_body);
 	body = g_strndup (mbox_length_body, strlen (mbox_length_body) - 1);
-	stream = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+	stream = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 	input = test_stream_onebyte_new (stream);
 	parser = g_mime_parser_new_with_stream (input);
 	g_mime_parser_set_format (parser, GMIME_FORMAT_MBOX);
 	for (i = 0; i < G_N_ELEMENTS (subjects); i++) {
 		g_mime_parser_options_set_respect_content_length (options, i == 0);
-		message = g_mime_parser_construct_message (parser, i == 2 ? NULL : options, &error);
+		message = g_mime_parser_construct_message (parser, i == 2 ? NULL : options, NULL, &error);
 		check (message && error == NULL, "Content-Length options can change between messages");
 		if (!message)
 			break;
@@ -11575,16 +11590,16 @@ test_content_length_offset_overflow (void)
 	GMimeMessage *message;
 	GError *error = NULL;
 
-	input->parent_instance.source = g_mime_stream_mem_new_with_buffer (text, sizeof (text) - 1);
+	input->parent_instance.source = g_mime_stream_mem_new_with_buffer (text, sizeof (text) - 1, NULL);
 	input->fail_after = G_MAXSIZE;
 	input->position_offset = G_MAXINT64 - 1024;
 	g_mime_stream_construct (GMIME_STREAM (input), input->position_offset, -1);
 	parser = g_mime_parser_new_with_stream_and_storage (GMIME_STREAM (input), GMIME_FORMAT_MBOX,
-		GMIME_CONTENT_STORAGE_MEMORY, &error);
+		GMIME_CONTENT_STORAGE_MEMORY, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (parser);
 	g_mime_parser_options_set_respect_content_length (options, TRUE);
-	message = g_mime_parser_construct_message (parser, options, &error);
+	message = g_mime_parser_construct_message (parser, options, NULL, &error);
 	check (message == NULL && error && error->domain == GMIME_ERROR &&
 	       error->code == GMIME_ERROR_PARSE_ERROR, "Content-Length stream offset overflow is an explicit error");
 	g_clear_object (&message);
@@ -11695,7 +11710,7 @@ test_mime_depth (gboolean multipart, gboolean onebyte)
 		g_mime_parser_options_set_max_mime_depth (options, limit);
 		warnings = 0;
 		g_mime_parser_options_set_warning_callback (options, count_warning, &warnings, NULL);
-		input = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+		input = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 		if (onebyte) {
 			stream = test_stream_onebyte_new (input);
 			g_object_unref (input);
@@ -11703,7 +11718,7 @@ test_mime_depth (gboolean multipart, gboolean onebyte)
 		}
 		parser = g_mime_parser_new_with_stream (input);
 		g_object_unref (input);
-		entity = g_mime_parser_construct_part (parser, options, NULL);
+		entity = g_mime_parser_construct_part (parser, options, NULL, NULL);
 		check (entity != NULL, "depth-limited entity parsed");
 		current = entity;
 		depth = 0;
@@ -11733,7 +11748,7 @@ test_mime_depth (gboolean multipart, gboolean onebyte)
 			check (content != NULL, "leaf retains content");
 			if (content != NULL) {
 				stream = g_mime_stream_mem_new ();
-				check (g_mime_content_decode_to_stream (content, stream) > 0, "leaf content is readable");
+				check (g_mime_content_decode_to_stream (content, stream, NULL, NULL) > 0, "leaf content is readable");
 				bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
 				if (limit == 0) {
 					const char *body = strstr (text, "\n\n") + 2;
@@ -11781,20 +11796,20 @@ test_depth_siblings (gboolean multipart, gboolean onebyte, gboolean persist)
 
 	g_mime_parser_options_set_max_mime_depth (options, 1);
 	g_mime_parser_options_set_warning_callback (options, count_warning, &warnings, NULL);
-	input = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+	input = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 	if (onebyte) {
 		stream = test_stream_onebyte_new (input);
 		g_object_unref (input);
 		input = stream;
 	}
 	parser = g_mime_parser_new_with_stream_and_storage (input, GMIME_FORMAT_MESSAGE,
-		persist ? GMIME_CONTENT_STORAGE_SOURCE : GMIME_CONTENT_STORAGE_MEMORY, NULL);
+		persist ? GMIME_CONTENT_STORAGE_SOURCE : GMIME_CONTENT_STORAGE_MEMORY, NULL, NULL);
 	g_assert_nonnull (parser);
 	g_object_unref (input);
 
 	/* A cutoff must not select a container via the fallback type registry. */
 	g_mime_entity_register_type ("application", "octet-stream", GMIME_TYPE_MESSAGE_PART);
-	parsed = g_mime_parser_construct_message (parser, options, NULL);
+	parsed = g_mime_parser_construct_message (parser, options, NULL, NULL);
 	g_mime_entity_register_type ("application", "octet-stream", GMIME_TYPE_PART);
 	entity = parsed ? g_mime_message_get_mime_part (parsed) : NULL;
 	check (warnings == 1, "child cutoff emits exactly one nesting warning");
@@ -11820,7 +11835,7 @@ test_depth_siblings (gboolean multipart, gboolean onebyte, gboolean persist)
 			if (content == NULL)
 				continue;
 			stream = g_mime_stream_mem_new ();
-			check (g_mime_content_decode_to_stream (content, stream) == strlen (expected[i]),
+			check (g_mime_content_decode_to_stream (content, stream, NULL, NULL) == strlen (expected[i]),
 			       "child content length excludes parent boundary");
 			bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
 			check (bytes->len == strlen (expected[i]) &&
@@ -11894,10 +11909,10 @@ test_address_commas (void)
 			g_object_unref (list);
 
 			text = g_strconcat ("To: ", cases[i].text, "\n\nBody", NULL);
-			stream = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+			stream = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 			parser = g_mime_parser_new_with_stream (stream);
 			g_object_unref (stream);
-			message = g_mime_parser_construct_message (parser, options, &error);
+			message = g_mime_parser_construct_message (parser, options, NULL, &error);
 			check (message != NULL && error == NULL, "address options preserve recoverable message parsing");
 			if (message != NULL) {
 				list = g_mime_message_get_to (message);
@@ -11927,22 +11942,22 @@ check_header_length (const char *text, int limit, gboolean message, gboolean one
 		options = g_mime_parser_options_new ();
 		g_mime_parser_options_set_max_header_length (options, limit);
 	}
-	input = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+	input = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 	if (onebyte) {
 		stream = test_stream_onebyte_new (input);
 		g_object_unref (input);
 		input = stream;
 	}
 	parser = g_mime_parser_new_with_stream_and_storage (input, GMIME_FORMAT_MESSAGE,
-		message != onebyte ? GMIME_CONTENT_STORAGE_SOURCE : GMIME_CONTENT_STORAGE_MEMORY, &error);
+		message != onebyte ? GMIME_CONTENT_STORAGE_SOURCE : GMIME_CONTENT_STORAGE_MEMORY, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (parser);
 	g_object_unref (input);
 
 	if (message)
-		entity = (GMimeEntity *) g_mime_parser_construct_message (parser, options, &error);
+		entity = (GMimeEntity *) g_mime_parser_construct_message (parser, options, NULL, &error);
 	else
-		entity = g_mime_parser_construct_part (parser, options, &error);
+		entity = g_mime_parser_construct_part (parser, options, NULL, &error);
 	check ((entity == NULL) == overflow, "header threshold returns complete object or NULL");
 	if (overflow) {
 		check (g_error_matches (error, GMIME_ERROR, GMIME_ERROR_HEADER_TOO_LONG),
@@ -11953,9 +11968,9 @@ check_header_length (const char *text, int limit, gboolean message, gboolean one
 		check (error == NULL, "accepted header has no error");
 		g_clear_object (&entity);
 		if (message)
-			entity = (GMimeEntity *) g_mime_parser_construct_message (parser, options, &error);
+			entity = (GMimeEntity *) g_mime_parser_construct_message (parser, options, NULL, &error);
 		else
-			entity = g_mime_parser_construct_part (parser, options, &error);
+			entity = g_mime_parser_construct_part (parser, options, NULL, &error);
 		check (entity == NULL && error == NULL, "clean EOF is repeatable without an error");
 	}
 
@@ -12082,7 +12097,7 @@ test_parser_read_errors (void)
 		for (onebyte = 0; onebyte < 2; onebyte++) {
 			for (i = 0; i < G_N_ELEMENTS (texts); i++) {
 				for (offset = 0; offset < strlen (texts[i]); offset++) {
-					input = g_mime_stream_mem_new_with_buffer (texts[i], strlen (texts[i]));
+					input = g_mime_stream_mem_new_with_buffer (texts[i], strlen (texts[i]), NULL);
 					failure = g_object_new (test_stream_failure_get_type (), NULL);
 					failure->parent_instance.source = input;
 					failure->fail_after = offset;
@@ -12092,30 +12107,30 @@ test_parser_read_errors (void)
 					g_mime_stream_construct (stream, 0, -1);
 					parser = g_mime_parser_new_with_stream_and_storage (stream, GMIME_FORMAT_MESSAGE,
 						message && !onebyte ? GMIME_CONTENT_STORAGE_SOURCE :
-						GMIME_CONTENT_STORAGE_MEMORY, &error);
+						GMIME_CONTENT_STORAGE_MEMORY, NULL, &error);
 					g_assert_no_error (error);
 					g_assert_nonnull (parser);
 					if (message)
-						entity = (GMimeEntity *) g_mime_parser_construct_message (parser, NULL, &error);
+						entity = (GMimeEntity *) g_mime_parser_construct_message (parser, NULL, NULL, &error);
 					else
-						entity = g_mime_parser_construct_part (parser, NULL, &error);
+						entity = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 					check (entity == NULL, "read error discards entire partial parse");
-					check (g_error_matches (error, GMIME_ERROR, EIO), "read error preserves errno");
+					check (g_error_matches (error, G_IO_ERROR, g_io_error_from_errno (EIO)), "read error preserves the stream error");
 					g_clear_object (&entity);
 					g_clear_error (&error);
 					calls = failure->read_calls;
-					entity = g_mime_parser_construct_part (parser, NULL, &error);
-					check (entity == NULL && g_error_matches (error, GMIME_ERROR, EIO),
+					entity = g_mime_parser_construct_part (parser, NULL, NULL, &error);
+					check (entity == NULL && g_error_matches (error, G_IO_ERROR, g_io_error_from_errno (EIO)),
 					       "parser failure remains explicit on subsequent calls");
 					check (calls == failure->read_calls, "failed parser does not retry input");
 					g_clear_object (&entity);
 					g_clear_error (&error);
 					g_object_unref (stream);
 
-					input = g_mime_stream_mem_new_with_buffer (valid, strlen (valid));
+					input = g_mime_stream_mem_new_with_buffer (valid, strlen (valid), NULL);
 					g_mime_parser_init_with_stream (parser, input);
 					g_object_unref (input);
-					entity = g_mime_parser_construct_part (parser, NULL, &error);
+					entity = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 					check (entity != NULL && error == NULL, "reinitializing parser clears fatal error");
 					g_clear_object (&entity);
 					g_clear_error (&error);
@@ -12162,15 +12177,15 @@ test_parser_errors (void)
 	for (part = 0; part < 2; part++) {
 		for (onebyte = 0; onebyte < 2; onebyte++) {
 			for (i = 0; i < G_N_ELEMENTS (cases); i++) {
-				input = g_mime_stream_mem_new_with_buffer (cases[i].text, strlen (cases[i].text));
+				input = g_mime_stream_mem_new_with_buffer (cases[i].text, strlen (cases[i].text), NULL);
 				stream = onebyte ? test_stream_onebyte_new (input) : g_object_ref (input);
 				parser = g_mime_parser_new_with_stream (stream);
 				g_object_unref (stream);
 				g_object_unref (input);
 				if (part)
-					entity = g_mime_parser_construct_part (parser, NULL, &error);
+					entity = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 				else
-					entity = (GMimeEntity *) g_mime_parser_construct_message (parser, NULL, &error);
+					entity = (GMimeEntity *) g_mime_parser_construct_message (parser, NULL, NULL, &error);
 				check ((entity != NULL) == cases[i].valid, cases[i].text);
 				check (cases[i].code ? g_error_matches (error, GMIME_ERROR, cases[i].code) : error == NULL,
 				       "fatal syntax errors are distinct from EOF and recoverable defects");
@@ -12188,12 +12203,12 @@ test_parser_errors (void)
 
 			if (!part) {
 				text = g_strconcat (marker, "Subject: Leading marker\n\nBody\n", NULL);
-				input = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+				input = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 				stream = onebyte ? test_stream_onebyte_new (input) : g_object_ref (input);
 				parser = g_mime_parser_new_with_stream (stream);
 				g_object_unref (stream);
 				g_object_unref (input);
-				message = g_mime_parser_construct_message (parser, NULL, &error);
+				message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 				check (message != NULL && error == NULL, "single-message parser recovers leading From-line");
 				if (message != NULL) {
 					check (!g_strcmp0 (g_mime_message_get_subject (message), "Leading marker"),
@@ -12208,27 +12223,27 @@ test_parser_errors (void)
 			value = g_strnfill (128, 'a');
 			text = g_strconcat (marker, "Subject: One\n\nBody\n", marker, "X: ", value, "\n\nBody\n", NULL);
 			g_free (value);
-			input = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+			input = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 			stream = onebyte ? test_stream_onebyte_new (input) : g_object_ref (input);
 			parser = g_mime_parser_new_with_stream (stream);
 			g_object_unref (stream);
 			g_object_unref (input);
 			g_mime_parser_set_format (parser, GMIME_FORMAT_MBOX);
 			g_mime_parser_options_set_max_header_length (options, 64);
-			message = g_mime_parser_construct_message (parser, options, &error);
+			message = g_mime_parser_construct_message (parser, options, NULL, &error);
 			check (message != NULL && error == NULL, "mbox message before oversized header is preserved");
 			g_clear_object (&message);
-			message = g_mime_parser_construct_message (parser, options, &error);
+			message = g_mime_parser_construct_message (parser, options, NULL, &error);
 			check (message == NULL && g_error_matches (error, GMIME_ERROR, GMIME_ERROR_HEADER_TOO_LONG),
 			       "next mbox message reports oversized header");
 			check (g_mime_parser_get_headers_begin (parser) == strstr (text, "X: ") - text,
 			       "header failure retains absolute mbox header offset");
 			g_clear_object (&message);
 			g_clear_error (&error);
-			entity = g_mime_parser_construct_part (parser, options, NULL);
+			entity = g_mime_parser_construct_part (parser, options, NULL, NULL);
 			check (entity == NULL, "error reporting is optional without losing sticky failure");
 			g_clear_object (&entity);
-			message = g_mime_parser_construct_message (parser, options, &error);
+			message = g_mime_parser_construct_message (parser, options, NULL, &error);
 			check (message == NULL && g_error_matches (error, GMIME_ERROR, GMIME_ERROR_HEADER_TOO_LONG),
 			       "header limit failure persists across parse calls");
 			g_clear_object (&message);
@@ -12269,22 +12284,22 @@ test_bounded_streams (void)
 			} else {
 				input = g_mime_stream_mem_new ();
 			}
-			g_mime_stream_write_string (input, prefix);
-			g_mime_stream_write_string (input, text);
-			g_mime_stream_write_string (input, suffix);
+			g_mime_stream_write_string (input, prefix, NULL, NULL);
+			g_mime_stream_write_string (input, text, NULL, NULL);
+			g_mime_stream_write_string (input, suffix, NULL, NULL);
 			g_mime_stream_set_bounds (input, start, end);
-			g_mime_stream_reset (input);
+			g_mime_stream_reset (input, NULL, NULL);
 			stream = onebyte ? test_stream_onebyte_new (input) : g_object_ref (input);
 			parser = g_mime_parser_new_with_stream (stream);
 			g_object_unref (stream);
 			g_object_unref (input);
-			message = g_mime_parser_construct_message (parser, NULL, &error);
+			message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 			check (message != NULL && error == NULL, "exact stream boundary is EOF, not an I/O error");
 			check (g_mime_parser_get_headers_begin (parser) == start, "bounded input retains header offset");
 			if (message != NULL) {
 				output = g_mime_stream_mem_new ();
 				g_mime_content_decode_to_stream (g_mime_part_get_content (
-					GMIME_PART (g_mime_message_get_mime_part (message))), output);
+					GMIME_PART (g_mime_message_get_mime_part (message))), output, NULL, NULL);
 				bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 				check (bytes->len == 6 && !memcmp (bytes->data, "Body\r\n", 6),
 				       "bounded parse neither truncates content nor consumes suffix");
@@ -12350,7 +12365,7 @@ static GMimeEntity *
 parse_core_entity (const char *text, int limit, gboolean onebyte, guint *warnings)
 {
 	GMimeParserOptions *options = g_mime_parser_options_new ();
-	GMimeStream *input = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+	GMimeStream *input = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 	GMimeParser *parser;
 	GMimeEntity *entity;
 	GError *error = NULL;
@@ -12364,10 +12379,10 @@ parse_core_entity (const char *text, int limit, gboolean onebyte, guint *warning
 	if (warnings)
 		g_mime_parser_options_set_warning_callback (options, count_warning, warnings, NULL);
 	parser = g_mime_parser_new_with_stream_and_storage (input, GMIME_FORMAT_MESSAGE,
-		onebyte ? GMIME_CONTENT_STORAGE_MEMORY : GMIME_CONTENT_STORAGE_SOURCE, &error);
+		onebyte ? GMIME_CONTENT_STORAGE_MEMORY : GMIME_CONTENT_STORAGE_SOURCE, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (parser);
-	entity = g_mime_parser_construct_part (parser, options, &error);
+	entity = g_mime_parser_construct_part (parser, options, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (entity);
 	g_object_unref (parser);
@@ -12476,7 +12491,7 @@ test_text_rfc822_headers (void)
 			       "RFC822 headers' text-leaf fallback does not synthesize duplicate Content-Type headers");
 			if (encoded) {
 				output = g_mime_stream_mem_new ();
-				check (g_mime_content_write_to_stream (g_mime_part_get_content (GMIME_PART (entity)), output) == 20,
+				check (g_mime_content_write_to_stream (g_mime_part_get_content (GMIME_PART (entity)), output, NULL, NULL) == 20,
 				       "encoded RFC822 headers preserve the raw body length");
 				bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 				check (bytes->len == 20 && !memcmp (bytes->data, "Subject: Inner\n\nBody", 20),
@@ -12687,7 +12702,7 @@ test_multipart_report (void)
 				       g_mime_content_type_is_type (g_mime_entity_get_content_type (entity), "multipart", "report"),
 				       "depth-limited reports retain the declared type as opaque MIME parts");
 				output = g_mime_stream_mem_new ();
-				g_mime_content_write_to_stream (g_mime_part_get_content (GMIME_PART (entity)), output);
+				g_mime_content_write_to_stream (g_mime_part_get_content (GMIME_PART (entity)), output, NULL, NULL);
 				bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 				check (bytes->len > 0 && bytes->len == strlen (strstr (dsn, "\n\n") + 2) &&
 				       !memcmp (bytes->data, strstr (dsn, "\n\n") + 2, bytes->len), "depth-limited reports preserve the complete raw body");
@@ -12761,13 +12776,13 @@ test_disposition_notification (void)
 	       "first field access creates empty content and caches the same field list");
 	g_assert_no_error (error);
 	output = g_mime_stream_mem_new ();
-	check (g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (notification)), output) == 0 &&
+	check (g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (notification)), output, NULL, NULL) == 0 &&
 	       g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output))->len == 0,
 	       "lazy empty content has no header/body separator until a field-list mutation");
 	g_object_unref (output);
 	g_mime_header_list_append (fields, "Disposition", "displayed", NULL);
 	output = g_mime_stream_mem_new ();
-	g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (notification)), output);
+	g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (notification)), output, NULL, NULL);
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 	text = g_strdup_printf ("Disposition: displayed%s%s", g_mime_format_options_get_newline (NULL), g_mime_format_options_get_newline (NULL));
 	check (bytes->len == strlen (text) && !memcmp (bytes->data, text, bytes->len), "field edits serialize content including the header/body separator");
@@ -12778,7 +12793,7 @@ test_disposition_notification (void)
 	g_mime_header_set_value (header, NULL, "deleted", NULL);
 	check (g_mime_part_get_content (GMIME_PART (notification)) != original, "contained-header edits replace content immediately");
 	g_object_unref (original);
-	stream = g_mime_stream_mem_new_with_buffer ("X-Replacement: other\n", 21);
+	stream = g_mime_stream_mem_new_with_buffer ("X-Replacement: other\n", 21, NULL);
 	content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	g_object_unref (stream);
 	g_mime_part_set_content (GMIME_PART (notification), content);
@@ -12832,7 +12847,7 @@ test_disposition_notification (void)
 					       !strcmp (raw, testsuite_header_raw_text (header)),
 					       "lazy notification parsing decodes fields without rewriting content or transfer encoding, even at the depth limit");
 					output = g_mime_stream_mem_new ();
-					g_mime_content_write_to_stream (original, output);
+					g_mime_content_write_to_stream (original, output, NULL, NULL);
 					bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 					check (bytes->len == strlen (body) && !memcmp (bytes->data, body, bytes->len), "field reads preserve the original raw content bytes");
 					g_object_unref (output);
@@ -12870,14 +12885,14 @@ test_disposition_notification (void)
 		check (g_mime_header_list_get_count (fields) == (i < 2 ? 0 : i == 5 ? 2 : 1),
 		       "notification fields retain invalid wire headers in the first block");
 		output = g_mime_stream_mem_new ();
-		g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (entity)), output);
+		g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (entity)), output, NULL, NULL);
 		bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 		check (bytes->len == strlen (blocks[i]) && (!bytes->len || !memcmp (bytes->data, blocks[i], bytes->len)), "loading fields preserves separators and ignored trailing content");
 		g_object_unref (output);
 		if (i == 2) {
 			g_mime_header_set_value (g_mime_header_list_get_header_at (fields, 0), NULL, "changed", NULL);
 			output = g_mime_stream_mem_new ();
-			g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (entity)), output);
+			g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (entity)), output, NULL, NULL);
 			bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 			text = g_strconcat ("X-Test: changed", g_mime_format_options_get_newline (NULL), NULL);
 			check (bytes->len == strlen (text) && !memcmp (bytes->data, text, bytes->len), "contained-header edits preserve a missing field-block separator");
@@ -12916,10 +12931,10 @@ test_disposition_notification (void)
 		char *value = g_strnfill (100, 'x');
 
 		text = g_strdup_printf ("Content-Type: message/disposition-notification\n\nX-Test: %s\n", value);
-		stream = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+		stream = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 		parser = g_mime_parser_new_with_stream (stream);
 		g_mime_parser_options_set_max_header_length (options, 64);
-		entity = g_mime_parser_construct_part (parser, options, &error);
+		entity = g_mime_parser_construct_part (parser, options, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_true (GMIME_IS_MESSAGE_DISPOSITION_NOTIFICATION (entity));
 		fields = g_mime_message_disposition_notification_get_fields (GMIME_MESSAGE_DISPOSITION_NOTIFICATION (entity), &error);
@@ -12936,14 +12951,14 @@ test_disposition_notification (void)
 
 	notification = g_mime_message_disposition_notification_new ();
 	text = ": malformed\n";
-	stream = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+	stream = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 	content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	g_mime_part_set_content (GMIME_PART (notification), content);
 	check (!g_mime_message_disposition_notification_get_fields (notification, &error), "notification fields preserve native rejection of empty field names");
 	g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
 	g_clear_error (&error);
 	g_object_unref (stream);
-	stream = g_mime_stream_mem_new_with_buffer (payload, strlen (payload));
+	stream = g_mime_stream_mem_new_with_buffer (payload, strlen (payload), NULL);
 	g_mime_content_set_stream (content, stream);
 	g_object_unref (stream);
 	fields = g_mime_message_disposition_notification_get_fields (notification, &error);
@@ -12958,7 +12973,7 @@ test_disposition_notification (void)
 	check (!g_mime_message_disposition_notification_get_fields (notification, &error), "content without a backing stream fails explicitly");
 	g_assert_error (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION);
 	g_clear_error (&error);
-	stream = g_mime_stream_mem_new_with_buffer (payload, strlen (payload));
+	stream = g_mime_stream_mem_new_with_buffer (payload, strlen (payload), NULL);
 	g_mime_content_set_stream (content, stream);
 	g_object_unref (stream);
 	check (g_mime_message_disposition_notification_get_fields (notification, &error) != NULL, "a failed lazy load can be repaired and retried");
@@ -12968,7 +12983,7 @@ test_disposition_notification (void)
 	for (offset = 0; offset < strlen (payload); offset++) {
 		notification = g_mime_message_disposition_notification_new ();
 		failure = g_object_new (test_stream_failure_get_type (), NULL);
-		failure->parent_instance.source = g_mime_stream_mem_new_with_buffer (payload, strlen (payload));
+		failure->parent_instance.source = g_mime_stream_mem_new_with_buffer (payload, strlen (payload), NULL);
 		failure->fail_after = offset;
 		failure->onebyte = TRUE;
 		g_mime_stream_construct (GMIME_STREAM (failure), 0, -1);
@@ -12976,13 +12991,13 @@ test_disposition_notification (void)
 		g_mime_part_set_content (GMIME_PART (notification), content);
 		g_object_unref (content);
 		check (!g_mime_message_disposition_notification_get_fields (notification, &error), "lazy field loads do not return partial lists after input errors");
-		g_assert_error (error, GMIME_ERROR, EIO);
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 		g_clear_error (&error);
 		failure->bytes_read = 0;
 		failure->fail_after = G_MAXSIZE;
 		failure->fail_reset_on = failure->reset_calls + 1;
 		check (!g_mime_message_disposition_notification_get_fields (notification, &error), "lazy field loads propagate rewind errors");
-		g_assert_error (error, GMIME_ERROR, ESPIPE);
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (ESPIPE));
 		g_clear_error (&error);
 		fields = g_mime_message_disposition_notification_get_fields (notification, &error);
 		g_assert_no_error (error);
@@ -13003,8 +13018,8 @@ encode_delivery_status (const char *text, GMimeContentEncoding encoding)
 
 	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
-	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), text, strlen (text)), ==, strlen (text));
-	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered)), ==, 0);
+	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), text, strlen (text), NULL, NULL), ==, strlen (text));
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 	result = g_strndup ((const char *) bytes->data, bytes->len);
 	if (encoding == GMIME_CONTENT_ENCODING_UUENCODE) {
@@ -13061,14 +13076,14 @@ test_delivery_status (void)
 	       "first status access creates and caches an empty collection");
 	g_assert_no_error (error);
 	output = g_mime_stream_mem_new ();
-	check (g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (status)), output) == 0,
+	check (g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (status)), output, NULL, NULL) == 0,
 	       "first status access creates truly empty content");
 	g_object_unref (output);
 	group = g_mime_header_list_new (NULL);
 	g_mime_header_list_append (group, "Reporting-MTA", "dns; example.org", NULL);
 	g_mime_header_list_collection_add (groups, group);
 	output = g_mime_stream_mem_new ();
-	g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (status)), output);
+	g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (status)), output, NULL, NULL);
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 	text = g_strdup_printf ("Reporting-MTA: dns; example.org%s%s",
 			       g_mime_format_options_get_newline (NULL), g_mime_format_options_get_newline (NULL));
@@ -13096,7 +13111,7 @@ test_delivery_status (void)
 	g_mime_header_list_collection_add (groups, group);
 	g_mime_header_list_append (group, "X-Duplicate", "updated", NULL);
 	output = g_mime_stream_mem_new ();
-	g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (status)), output);
+	g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (status)), output, NULL, NULL);
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 	text = g_strndup ((const char *) bytes->data, bytes->len);
 	check (strstr (text, "X-Duplicate: updated") &&
@@ -13105,7 +13120,7 @@ test_delivery_status (void)
 	g_free (text);
 	g_object_unref (output);
 	g_mime_header_list_collection_remove (groups, group);
-	stream = g_mime_stream_mem_new_with_buffer ("X-Replacement: content\n", 23);
+	stream = g_mime_stream_mem_new_with_buffer ("X-Replacement: content\n", 23, NULL);
 	content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	g_object_unref (stream);
 	g_mime_part_set_content (GMIME_PART (status), content);
@@ -13127,7 +13142,7 @@ test_delivery_status (void)
 	g_object_unref (content);
 	g_mime_header_list_collection_clear (groups);
 	output = g_mime_stream_mem_new ();
-	check (g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (status)), output) == 0,
+	check (g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (status)), output, NULL, NULL) == 0,
 	       "clearing status groups replaces the content with an empty stream");
 	g_object_unref (output);
 	g_mime_header_list_collection_add (groups, group);
@@ -13168,7 +13183,7 @@ test_delivery_status (void)
 					       !strcmp (g_mime_header_get_value (g_mime_header_list_get_header (group, "Action")), "failed"),
 					       "recipient fields are parsed in the correct group");
 					output = g_mime_stream_mem_new ();
-					g_mime_content_write_to_stream (original, output);
+					g_mime_content_write_to_stream (original, output, NULL, NULL);
 					bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 					check (bytes->len == strlen (encoded) && !memcmp (bytes->data, encoded, bytes->len), "group reads preserve raw status bytes");
 					g_object_unref (output);
@@ -13218,7 +13233,7 @@ test_delivery_status (void)
 			for (onebyte = 0; onebyte < 2; onebyte++) {
 				status = g_mime_message_delivery_status_new ();
 				failure = g_object_new (test_stream_failure_get_type (), NULL);
-				failure->parent_instance.source = g_mime_stream_mem_new_with_buffer (body, strlen (body));
+				failure->parent_instance.source = g_mime_stream_mem_new_with_buffer (body, strlen (body), NULL);
 				failure->fail_after = G_MAXSIZE;
 				failure->nonseekable = TRUE;
 				failure->onebyte = onebyte;
@@ -13288,7 +13303,7 @@ test_delivery_status (void)
 	for (onebyte = 0; onebyte < 2; onebyte++) {
 		status = g_mime_message_delivery_status_new ();
 		failure = g_object_new (test_stream_failure_get_type (), NULL);
-		failure->parent_instance.source = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+		failure->parent_instance.source = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 		failure->fail_after = G_MAXSIZE;
 		failure->onebyte = onebyte;
 		g_mime_stream_construct (GMIME_STREAM (failure), 0, -1);
@@ -13313,7 +13328,7 @@ test_delivery_status (void)
 	check (!g_mime_message_delivery_status_get_status_groups (status, &error), "status content without a backing stream fails explicitly");
 	g_assert_error (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION);
 	g_clear_error (&error);
-	stream = g_mime_stream_mem_new_with_buffer (payload, strlen (payload));
+	stream = g_mime_stream_mem_new_with_buffer (payload, strlen (payload), NULL);
 	g_mime_content_set_stream (content, stream);
 	g_object_unref (stream);
 	groups = g_mime_message_delivery_status_get_status_groups (status, &error);
@@ -13329,10 +13344,10 @@ test_delivery_status (void)
 		char *value = g_strnfill (100, 'x');
 
 		text = g_strdup_printf ("Content-Type: message/delivery-status\n\nX-Test: %s\n\nX-Other: value\n", value);
-		stream = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+		stream = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 		parser = g_mime_parser_new_with_stream (stream);
 		g_mime_parser_options_set_max_header_length (options, 64);
-		entity = g_mime_parser_construct_part (parser, options, &error);
+		entity = g_mime_parser_construct_part (parser, options, NULL, &error);
 		g_assert_no_error (error);
 		groups = g_mime_message_delivery_status_get_status_groups (GMIME_MESSAGE_DELIVERY_STATUS (entity), &error);
 		g_assert_no_error (error);
@@ -13348,7 +13363,7 @@ test_delivery_status (void)
 		value = g_strnfill (limit, 'x');
 		text = g_strdup_printf ("X-Complete: value\n\nX-Too-Long: %s\n\nX-Ignored: value\n", value);
 		g_free (value);
-		stream = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+		stream = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 		content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 		status = g_mime_message_delivery_status_new ();
 		g_mime_part_set_content (GMIME_PART (status), content);
@@ -13372,7 +13387,7 @@ test_delivery_status (void)
 		for (offset = 0; offset < strlen (input); offset++) {
 			status = g_mime_message_delivery_status_new ();
 			failure = g_object_new (test_stream_failure_get_type (), NULL);
-			failure->parent_instance.source = g_mime_stream_mem_new_with_buffer (input, strlen (input));
+			failure->parent_instance.source = g_mime_stream_mem_new_with_buffer (input, strlen (input), NULL);
 			failure->fail_after = offset;
 			failure->onebyte = TRUE;
 			g_mime_stream_construct (GMIME_STREAM (failure), 0, -1);
@@ -13381,13 +13396,13 @@ test_delivery_status (void)
 			g_object_unref (content);
 			check (!g_mime_message_delivery_status_get_status_groups (status, &error),
 			       "status loading propagates errors at every offset, including while draining encoded read-ahead");
-			g_assert_error (error, GMIME_ERROR, EIO);
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 			g_clear_error (&error);
 			failure->bytes_read = 0;
 			failure->fail_after = G_MAXSIZE;
 			failure->fail_reset_on = failure->reset_calls + 1;
 			check (!g_mime_message_delivery_status_get_status_groups (status, &error), "status loading propagates rewind errors");
-			g_assert_error (error, GMIME_ERROR, ESPIPE);
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (ESPIPE));
 			g_clear_error (&error);
 			groups = g_mime_message_delivery_status_get_status_groups (status, &error);
 			g_assert_no_error (error);
@@ -13435,12 +13450,12 @@ test_feedback_report (void)
 	       "feedback reports cache an initially empty field list");
 	g_assert_no_error (error);
 	output = g_mime_stream_mem_new ();
-	check (g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (report)), output) == 0,
+	check (g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (report)), output, NULL, NULL) == 0,
 	       "lazy empty feedback content has no separator until fields change");
 	g_object_unref (output);
 	g_mime_header_list_append (fields, "Feedback-Type", "abuse", NULL);
 	output = g_mime_stream_mem_new ();
-	g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (report)), output);
+	g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (report)), output, NULL, NULL);
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 	text = g_strdup_printf ("Feedback-Type: abuse%s%s", g_mime_format_options_get_newline (NULL),
 				g_mime_format_options_get_newline (NULL));
@@ -13454,7 +13469,7 @@ test_feedback_report (void)
 	check (g_mime_part_get_content (GMIME_PART (report)) != original,
 	       "contained feedback header edits immediately regenerate content");
 	g_object_unref (original);
-	stream = g_mime_stream_mem_new_with_buffer ("X-Replacement: other\n", 21);
+	stream = g_mime_stream_mem_new_with_buffer ("X-Replacement: other\n", 21, NULL);
 	content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	g_object_unref (stream);
 	g_mime_part_set_content (GMIME_PART (report), content);
@@ -13509,7 +13524,7 @@ test_feedback_report (void)
 				       g_mime_part_get_content (GMIME_PART (report)) == original,
 				       "feedback fields decode lazily without rewriting content, including at the MIME depth limit");
 				output = g_mime_stream_mem_new ();
-				g_mime_content_write_to_stream (original, output);
+				g_mime_content_write_to_stream (original, output, NULL, NULL);
 				bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 				check (bytes->len == strlen (encoded) && !memcmp (bytes->data, encoded, bytes->len),
 				       "feedback field reads preserve the original encoded bytes");
@@ -13569,13 +13584,13 @@ test_feedback_report (void)
 	check (!g_mime_message_feedback_report_get_fields (report, &error), "feedback content without a stream fails explicitly");
 	g_assert_error (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION);
 	g_clear_error (&error);
-	stream = g_mime_stream_mem_new_with_buffer (": malformed\n", 12);
+	stream = g_mime_stream_mem_new_with_buffer (": malformed\n", 12, NULL);
 	g_mime_content_set_stream (content, stream);
 	g_object_unref (stream);
 	check (!g_mime_message_feedback_report_get_fields (report, &error), "feedback fields retain native malformed-header rejection");
 	g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
 	g_clear_error (&error);
-	stream = g_mime_stream_mem_new_with_buffer (payload, strlen (payload));
+	stream = g_mime_stream_mem_new_with_buffer (payload, strlen (payload), NULL);
 	g_mime_content_set_stream (content, stream);
 	g_object_unref (stream);
 	fields = g_mime_message_feedback_report_get_fields (report, &error);
@@ -13586,7 +13601,7 @@ test_feedback_report (void)
 	for (offset = 0; offset < strlen (payload); offset++) {
 		report = g_mime_message_feedback_report_new ();
 		failure = g_object_new (test_stream_failure_get_type (), NULL);
-		failure->parent_instance.source = g_mime_stream_mem_new_with_buffer (payload, strlen (payload));
+		failure->parent_instance.source = g_mime_stream_mem_new_with_buffer (payload, strlen (payload), NULL);
 		failure->fail_after = offset;
 		failure->onebyte = TRUE;
 		g_mime_stream_construct (GMIME_STREAM (failure), 0, -1);
@@ -13594,13 +13609,13 @@ test_feedback_report (void)
 		g_mime_part_set_content (GMIME_PART (report), content);
 		g_object_unref (content);
 		check (!g_mime_message_feedback_report_get_fields (report, &error), "feedback input errors do not return partial fields");
-		g_assert_error (error, GMIME_ERROR, EIO);
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 		g_clear_error (&error);
 		failure->bytes_read = 0;
 		failure->fail_after = G_MAXSIZE;
 		failure->fail_reset_on = failure->reset_calls + 1;
 		check (!g_mime_message_feedback_report_get_fields (report, &error), "feedback field loading propagates rewind errors");
-		g_assert_error (error, GMIME_ERROR, ESPIPE);
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (ESPIPE));
 		g_clear_error (&error);
 		fields = g_mime_message_feedback_report_get_fields (report, &error);
 		g_assert_no_error (error);
@@ -13858,7 +13873,7 @@ test_filtered_stream_collection (void)
 	g_assert_true (g_mime_stream_filter_contains (filtered, GMIME_FILTER (third)));
 	g_assert_false (g_mime_stream_filter_contains (filtered, GMIME_FILTER (other)));
 	g_assert_false (g_mime_stream_filter_remove (filtered, GMIME_FILTER (other)));
-	g_assert_cmpint (g_mime_stream_flush (stream), ==, 0);
+	g_assert_cmpint (g_mime_stream_flush (stream, NULL, NULL), ==, 0);
 	g_assert_cmpmem (bytes->data, bytes->len, "ABAC", 4);
 
 	g_assert_true (g_mime_stream_filter_remove (filtered, GMIME_FILTER (first)));
@@ -13866,27 +13881,27 @@ test_filtered_stream_collection (void)
 	g_assert_cmpint (g_mime_stream_filter_index_of (filtered, GMIME_FILTER (first)), ==, 1);
 	g_assert_cmpuint (first->complete_calls, ==, 2);
 	g_assert_cmpuint (first->reset_calls, ==, 0);
-	g_assert_cmpint (g_mime_stream_write (stream, "x", 1), ==, 1);
-	g_assert_cmpint (g_mime_stream_flush (stream), ==, 0);
+	g_assert_cmpint (g_mime_stream_write (stream, "x", 1, NULL, NULL), ==, 1);
+	g_assert_cmpint (g_mime_stream_flush (stream, NULL, NULL), ==, 0);
 	g_assert_cmpmem (bytes->data, bytes->len, "ABACxBAC", 8);
 
 	g_assert_true (g_mime_stream_filter_remove (filtered, GMIME_FILTER (first)));
 	g_assert_false (g_mime_stream_filter_contains (filtered, GMIME_FILTER (first)));
 	g_assert_false (g_mime_stream_filter_remove (filtered, GMIME_FILTER (first)));
-	g_assert_cmpint (g_mime_stream_write (stream, "x", 1), ==, 1);
-	g_assert_cmpint (g_mime_stream_flush (stream), ==, 0);
+	g_assert_cmpint (g_mime_stream_write (stream, "x", 1, NULL, NULL), ==, 1);
+	g_assert_cmpint (g_mime_stream_flush (stream, NULL, NULL), ==, 0);
 	g_assert_cmpmem (bytes->data, bytes->len, "ABACxBACxBC", 11);
 
 	g_assert_true (g_mime_stream_filter_remove (filtered, GMIME_FILTER (third)));
 	g_assert_true (g_mime_stream_filter_remove (filtered, GMIME_FILTER (second)));
-	g_assert_cmpint (g_mime_stream_write (stream, "x", 1), ==, 1);
-	g_assert_cmpint (g_mime_stream_flush (stream), ==, 0);
+	g_assert_cmpint (g_mime_stream_write (stream, "x", 1, NULL, NULL), ==, 1);
+	g_assert_cmpint (g_mime_stream_flush (stream, NULL, NULL), ==, 0);
 	g_assert_cmpmem (bytes->data, bytes->len, "ABACxBACxBCx", 12);
 
 	g_mime_stream_filter_add (filtered, GMIME_FILTER (first));
 	g_assert_true (g_mime_stream_filter_contains (filtered, GMIME_FILTER (first)));
-	g_assert_cmpint (g_mime_stream_write (stream, "x", 1), ==, 1);
-	g_assert_cmpint (g_mime_stream_flush (stream), ==, 0);
+	g_assert_cmpint (g_mime_stream_write (stream, "x", 1, NULL, NULL), ==, 1);
+	g_assert_cmpint (g_mime_stream_flush (stream, NULL, NULL), ==, 0);
 	g_assert_cmpmem (bytes->data, bytes->len, "ABACxBACxBCxxA", 14);
 	g_assert_cmpuint (first->complete_calls, ==, 4);
 	g_assert_cmpuint (second->complete_calls, ==, 3);
@@ -13941,7 +13956,7 @@ test_filtered_stream_collection_ownership (void)
 	memory = g_object_ref (g_mime_stream_filter_get_source (filtered));
 	g_object_unref (filtered);
 	g_assert_true (weak_source == memory);
-	g_assert_cmpint (g_mime_stream_write (memory, "x", 1), ==, 1);
+	g_assert_cmpint (g_mime_stream_write (memory, "x", 1, NULL, NULL), ==, 1);
 	g_object_unref (memory);
 	g_assert_null (weak_source);
 	check (TRUE, "callers can retain the borrowed source independently without closing it with the filter stream");
@@ -14071,32 +14086,32 @@ test_filtered_stream_completion (void)
 					second->marker = 'B';
 					g_mime_stream_filter_add (stream, GMIME_FILTER (first));
 					g_mime_stream_filter_add (stream, GMIME_FILTER (second));
-					g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "abc", 3), ==, 3);
+					g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "abc", 3, NULL, NULL), ==, 3);
 					errno = 0;
-					g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, -1);
+					g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream), NULL, NULL), ==, -1);
 					g_assert_cmpint (errno, ==, zero ? EIO : ENOSPC);
 					g_assert_cmpmem (bytes->data, bytes->len, "abcA", 3 + partial);
 					g_assert_cmpuint (first->complete_calls, ==, 1);
 					g_assert_cmpuint (second->complete_calls, ==, 1);
 					errno = 0;
-					g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (stream)), ==, -1);
+					g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (stream), NULL, NULL), ==, -1);
 					g_assert_cmpint (errno, ==, zero ? EIO : ENOSPC);
 					g_assert_cmpuint (source->close_calls, ==, 0);
 					g_assert_cmpuint (first->complete_calls, ==, 1);
 					/* A failed retry must not accept the next input or
 					 * overwrite completion bytes still in a filter. */
-					g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "z", 1), ==, -1);
+					g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "z", 1, NULL, NULL), ==, -1);
 					g_assert_cmpmem (bytes->data, bytes->len, "abcA", 3 + partial);
 					source->fail_after = G_MAXSIZE;
 					if (retry == 2) {
-						g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "z", 1), ==, 1);
+						g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "z", 1, NULL, NULL), ==, 1);
 						g_assert_cmpmem (bytes->data, bytes->len, "abcABz", 6);
 					}
 					if (retry != 1) {
-						g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, 0);
-						g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, 0);
+						g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream), NULL, NULL), ==, 0);
+						g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream), NULL, NULL), ==, 0);
 					}
-					g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (stream)), ==, 0);
+					g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (stream), NULL, NULL), ==, 0);
 					g_assert_cmpmem (bytes->data, bytes->len, retry == 2 ? "abcABzAB" : "abcAB", retry == 2 ? 8 : 5);
 					g_assert_cmpuint (first->complete_calls, ==, retry == 2 ? 2 : 1);
 					g_assert_cmpuint (second->complete_calls, ==, first->complete_calls);
@@ -14130,14 +14145,14 @@ test_filtered_stream_lifecycle (void)
 	stream = g_mime_stream_filter_new (GMIME_STREAM (source));
 	filter = g_object_new (test_completion_filter_get_type (), NULL);
 	g_mime_stream_filter_add (stream, GMIME_FILTER (filter));
-	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, 0);
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream), NULL, NULL), ==, 0);
 	g_assert_cmpuint (filter->complete_calls, ==, 1);
-	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, 0);
-	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "", 0), ==, 0);
-	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, 0);
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream), NULL, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "", 0, NULL, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream), NULL, NULL), ==, 0);
 	g_assert_cmpuint (filter->complete_calls, ==, 1);
-	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "\000\377", 2), ==, 2);
-	g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (stream)), ==, 0);
+	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "\000\377", 2, NULL, NULL), ==, 2);
+	g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (stream), NULL, NULL), ==, 0);
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (source->parent_instance.source));
 	g_assert_cmpmem (bytes->data, bytes->len, "!\000\377!", 4);
 	g_assert_cmpuint (filter->complete_calls, ==, 2);
@@ -14152,11 +14167,11 @@ test_filtered_stream_lifecycle (void)
 	g_mime_stream_filter_set_owner (stream, TRUE);
 	source->fail_close = TRUE;
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (stream)), ==, -1);
+	g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (stream), NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EBADF);
 	g_assert_cmpuint (filter->complete_calls, ==, 3);
 	source->fail_close = FALSE;
-	g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (stream)), ==, 0);
+	g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (stream), NULL, NULL), ==, 0);
 	g_assert_cmpuint (filter->complete_calls, ==, 3);
 	g_assert_cmpuint (source->close_calls, ==, 2);
 	g_object_unref (stream);
@@ -14170,7 +14185,7 @@ test_filtered_stream_lifecycle (void)
 	g_mime_stream_construct (GMIME_STREAM (source), 0, -1);
 	stream = g_mime_stream_filter_new (GMIME_STREAM (source));
 	errno = 0;
-	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "abc", 3), ==, -1);
+	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "abc", 3, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, ENOSPC);
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (source->parent_instance.source));
 	g_assert_cmpmem (bytes->data, bytes->len, "a", 1);
@@ -14185,20 +14200,20 @@ test_filtered_stream_lifecycle (void)
 	stream = g_mime_stream_filter_new (GMIME_STREAM (source));
 	filter = g_object_new (test_completion_filter_get_type (), NULL);
 	g_mime_stream_filter_add (stream, GMIME_FILTER (filter));
-	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, -1);
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream), NULL, NULL), ==, -1);
 	source->fail_reset_on = 1;
-	g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (stream)), ==, -1);
-	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, -1);
+	g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (stream), NULL, NULL), ==, -1);
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream), NULL, NULL), ==, -1);
 	g_assert_cmpuint (filter->complete_calls, ==, 1);
 	g_assert_cmpuint (filter->reset_calls, ==, 0);
 	source->fail_after = G_MAXSIZE;
-	g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (stream)), ==, 0);
+	g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (stream), NULL, NULL), ==, 0);
 	g_assert_cmpuint (filter->reset_calls, ==, 1);
-	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, 0);
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream), NULL, NULL), ==, 0);
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (source->parent_instance.source));
 	g_assert_cmpmem (bytes->data, bytes->len, "!", 1);
 	g_assert_cmpuint (filter->complete_calls, ==, 2);
-	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "x", 1), ==, 1);
+	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), "x", 1, NULL, NULL), ==, 1);
 	g_mime_stream_filter_set_owner (stream, TRUE);
 	g_object_unref (stream);
 	g_assert_cmpuint (filter->complete_calls, ==, 2);
@@ -14217,7 +14232,7 @@ test_filtered_stream_lifecycle (void)
 		filter = g_object_new (test_completion_filter_get_type (), NULL);
 		g_mime_stream_filter_add (stream, GMIME_FILTER (filter));
 		if (pending)
-			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, -1);
+			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream), NULL, NULL), ==, -1);
 		writes = source->write_calls;
 		g_object_unref (stream);
 		g_assert_cmpuint (filter->complete_calls, ==, pending);
@@ -14242,7 +14257,7 @@ test_filtered_stream_reads (void)
 
 	for (mode = 0; mode < 4; mode++) {
 		source = g_object_new (test_stream_failure_get_type (), NULL);
-		source->parent_instance.source = g_mime_stream_mem_new_with_buffer ("ab\r", 3);
+		source->parent_instance.source = g_mime_stream_mem_new_with_buffer ("ab\r", 3, NULL);
 		source->onebyte = mode != 0;
 		source->fail_after = mode == 2 ? 1 : G_MAXSIZE;
 		source->zero_read = mode == 3;
@@ -14253,48 +14268,48 @@ test_filtered_stream_reads (void)
 		g_mime_stream_filter_add (stream, dos);
 		g_mime_stream_filter_add (stream, GMIME_FILTER (tail));
 		g_object_unref (dos);
-		g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer, 0), ==, 0);
+		g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer, 0, NULL, NULL), ==, 0);
 		g_assert_cmpuint (source->read_calls, ==, 0);
 		if (mode == 3) {
-			g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer, 1), ==, 0);
+			g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer, 1, NULL, NULL), ==, 0);
 			g_assert_false (g_mime_stream_eos (GMIME_STREAM (stream)));
 			g_assert_cmpuint (tail->complete_calls, ==, 0);
 		}
 		for (i = 0; i < 4; i++) {
 			if (mode == 2 && i == 1) {
 				errno = 0;
-				g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer + i, 1), ==, -1);
+				g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer + i, 1, NULL, NULL), ==, -1);
 				g_assert_cmpint (errno, ==, EIO);
 				g_assert_cmpuint (tail->complete_calls, ==, 0);
 				g_assert_false (g_mime_stream_eos (GMIME_STREAM (stream)));
 				source->fail_after = G_MAXSIZE;
 			}
-			g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer + i, 1), ==, 1);
+			g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer + i, 1, NULL, NULL), ==, 1);
 			g_assert_cmpint (g_mime_stream_eos (GMIME_STREAM (stream)), ==, i == 3);
 		}
 		g_assert_cmpmem (buffer, 4, expected, 4);
 		g_assert_cmpuint (tail->complete_calls, ==, 1);
 		calls = source->read_calls;
 		source->fail_after = source->bytes_read;
-		g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer, sizeof (buffer)), ==, 0);
-		g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer, sizeof (buffer)), ==, 0);
+		g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer, sizeof (buffer), NULL, NULL), ==, 0);
+		g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer, sizeof (buffer), NULL, NULL), ==, 0);
 		g_assert_cmpuint (source->read_calls, ==, calls);
-		g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, 0);
+		g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream), NULL, NULL), ==, 0);
 		g_assert_cmpuint (tail->complete_calls, ==, 1);
 
 		source->fail_reset_on = 1;
 		errno = 0;
-		g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (stream)), ==, -1);
+		g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (stream), NULL, NULL), ==, -1);
 		g_assert_cmpint (errno, ==, ESPIPE);
 		g_assert_cmpuint (tail->reset_calls, ==, 0);
-		g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer, 1), ==, 0);
+		g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer, 1, NULL, NULL), ==, 0);
 		g_assert_cmpuint (source->read_calls, ==, calls);
 		source->fail_after = G_MAXSIZE;
-		g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (stream)), ==, 0);
+		g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (stream), NULL, NULL), ==, 0);
 		g_assert_false (g_mime_stream_eos (GMIME_STREAM (stream)));
 		g_assert_cmpuint (tail->reset_calls, ==, 1);
 		for (i = 0; i < 4; i++)
-			g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer + i, 1), ==, 1);
+			g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), buffer + i, 1, NULL, NULL), ==, 1);
 		g_assert_cmpmem (buffer, 4, expected, 4);
 		g_assert_cmpuint (tail->complete_calls, ==, 2);
 		g_object_unref (stream);
@@ -14411,13 +14426,13 @@ static GMimeParserOptions *
 parse_option_snapshot (GMimeReader *reader)
 {
 	static const char wire[] = "X-Snapshot: value\r\n\r\n";
-	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (wire, sizeof (wire) - 1);
+	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (wire, sizeof (wire) - 1, NULL);
 	GMimeParserOptions *options;
 	GMimeHeaderList *headers;
 	GError *error = NULL;
 
 	g_mime_reader_set_stream (reader, stream);
-	headers = _g_mime_parser_reader_construct_headers (reader, FALSE, &error);
+	headers = _g_mime_parser_reader_construct_headers (reader, FALSE, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (headers);
 	options = g_mime_parser_options_ref (g_mime_header_list_get_header_at (headers, 0)->options);

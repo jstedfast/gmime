@@ -51,42 +51,71 @@
  *
  * Successful verification means the operation completed, not that signatures
  * are valid or trusted. Inspect each signature's status and validity. Discard
- * partial stream output when an operation fails.
+ * partial stream output when an operation fails. Stream errors encountered
+ * by a failed operation are propagated unchanged; other native failures use
+ * %GMIME_GPGME_ERROR.
  */
 
-static gpgme_ssize_t
-stream_read (void *stream, void *buffer, size_t size)
+typedef struct {
+	GMimeStream *stream;
+	GError **io_error;
+} StreamHandle;
+
+/* GPGME's callbacks can only return errno. During a synchronous GMime
+ * operation retain the original stream error as well. */
+static int
+stream_failure (StreamHandle *handle, GError *error)
 {
+	int errsv = errno ? errno : EIO;
+
+	if (handle->io_error && !*handle->io_error)
+		*handle->io_error = error;
+	else
+		g_clear_error (&error);
+
+	errno = errsv;
+	return -1;
+}
+
+static gpgme_ssize_t
+stream_read (void *data, void *buffer, size_t size)
+{
+	StreamHandle *handle = data;
+	GError *error = NULL;
 	ssize_t nread;
 
 	errno = 0;
-	nread = g_mime_stream_read (stream, buffer, size);
-	if ((nread < 0 && !errno) || (nread == 0 && size && !g_mime_stream_eos (stream))) {
-		errno = EIO;
-		return -1;
+	nread = g_mime_stream_read (handle->stream, buffer, size, NULL, &error);
+	if (nread == 0 && size && !g_mime_stream_eos (handle->stream)) {
+		_g_mime_io_error (&error, EIO);
+		nread = -1;
 	}
 
-	return nread;
+	return nread < 0 ? stream_failure (handle, error) : nread;
 }
 
 static gpgme_ssize_t
-stream_write (void *stream, const void *buffer, size_t size)
+stream_write (void *data, const void *buffer, size_t size)
 {
+	StreamHandle *handle = data;
+	GError *error = NULL;
 	ssize_t nwritten;
 
 	errno = 0;
-	nwritten = g_mime_stream_write (stream, buffer, size);
-	if ((nwritten < 0 && !errno) || (nwritten == 0 && size)) {
-		errno = EIO;
-		return -1;
+	nwritten = g_mime_stream_write (handle->stream, buffer, size, NULL, &error);
+	if (nwritten == 0 && size) {
+		_g_mime_io_error (&error, EIO);
+		nwritten = -1;
 	}
 
-	return nwritten;
+	return nwritten < 0 ? stream_failure (handle, error) : nwritten;
 }
 
 static gpgme_off_t
-stream_seek (void *stream, gpgme_off_t offset, int whence)
+stream_seek (void *data, gpgme_off_t offset, int whence)
 {
+	StreamHandle *handle = data;
+	GError *error = NULL;
 	GMimeSeekWhence mode;
 	gint64 position;
 
@@ -100,15 +129,22 @@ stream_seek (void *stream, gpgme_off_t offset, int whence)
 	}
 
 	errno = 0;
-	position = g_mime_stream_seek (stream, offset, mode);
-	if (position < 0 && !errno)
-		errno = EIO;
+	position = g_mime_stream_seek (handle->stream, offset, mode, NULL, &error);
 
-	return position;
+	return position < 0 ? stream_failure (handle, error) : position;
+}
+
+static void
+stream_release (void *data)
+{
+	StreamHandle *handle = data;
+
+	g_object_unref (handle->stream);
+	g_free (handle);
 }
 
 static struct gpgme_data_cbs stream_callbacks = {
-	stream_read, stream_write, stream_seek, g_object_unref
+	stream_read, stream_write, stream_seek, stream_release
 };
 
 static gboolean
@@ -122,6 +158,40 @@ check_error (gpgme_error_t status, GError **error)
 	return FALSE;
 }
 
+static gboolean
+check_operation (gpgme_error_t status, GError *io_error, GError **error)
+{
+	/* A successful operation may have probed a non-seekable stream. */
+	if (io_error && status) {
+		g_propagate_error (error, io_error);
+		return FALSE;
+	}
+
+	g_clear_error (&io_error);
+	return check_error (status, error);
+}
+
+static gboolean
+data_new (GMimeStream *stream, gpgme_data_t *data, GError **io_error, GError **error)
+{
+	StreamHandle *handle;
+	gpgme_error_t status;
+
+	g_return_val_if_fail (data != NULL, FALSE);
+
+	*data = NULL;
+
+	g_return_val_if_fail (GMIME_IS_STREAM (stream), FALSE);
+
+	handle = g_new (StreamHandle, 1);
+	handle->stream = g_object_ref (stream);
+	handle->io_error = io_error;
+	if ((status = gpgme_data_new_from_cbs (data, &stream_callbacks, handle)))
+		stream_release (handle);
+
+	return check_error (status, error);
+}
+
 /**
  * g_mime_gpgme_data_new: (skip)
  * @stream: a stream at the desired starting position
@@ -132,26 +202,15 @@ check_error (gpgme_error_t status, GError **error)
  * The handle owns a reference to @stream, released by gpgme_data_release().
  * Reading, writing, and seeking use the stream's capabilities and absolute
  * stream offsets. The stream is neither flushed nor explicitly closed.
+ * Subsequent native data operations report failures through errno, using
+ * EIO when the stream did not supply errno.
  *
  * Returns: TRUE on success.
  **/
 gboolean
 g_mime_gpgme_data_new (GMimeStream *stream, gpgme_data_t *data, GError **error)
 {
-	gpgme_error_t status;
-
-	g_return_val_if_fail (data != NULL, FALSE);
-
-	*data = NULL;
-
-	g_return_val_if_fail (GMIME_IS_STREAM (stream), FALSE);
-
-	g_object_ref (stream);
-
-	if ((status = gpgme_data_new_from_cbs (data, &stream_callbacks, stream)))
-		g_object_unref (stream);
-
-	return check_error (status, error);
+	return data_new (stream, data, NULL, error);
 }
 
 gboolean
@@ -239,6 +298,7 @@ g_mime_gpgme_sign (gpgme_ctx_t ctx, gpgme_sig_mode_t mode, GMimeStream *input, G
 {
 	gpgme_data_t in, out;
 	gpgme_error_t status;
+	GError *io_error = NULL;
 
 	if (result)
 		*result = NULL;
@@ -246,10 +306,10 @@ g_mime_gpgme_sign (gpgme_ctx_t ctx, gpgme_sig_mode_t mode, GMimeStream *input, G
 	if (!_g_mime_gpgme_signature_protocol (ctx, error))
 		return FALSE;
 
-	if (!g_mime_gpgme_data_new (input, &in, error))
+	if (!data_new (input, &in, &io_error, error))
 		return FALSE;
 
-	if (!g_mime_gpgme_data_new (output, &out, error)) {
+	if (!data_new (output, &out, &io_error, error)) {
 		gpgme_data_release (in);
 		return FALSE;
 	}
@@ -262,7 +322,7 @@ g_mime_gpgme_sign (gpgme_ctx_t ctx, gpgme_sig_mode_t mode, GMimeStream *input, G
 	gpgme_data_release (out);
 	gpgme_data_release (in);
 
-	return check_error (status, error);
+	return check_operation (status, io_error, error);
 }
 
 /**
@@ -285,6 +345,7 @@ g_mime_gpgme_verify (gpgme_ctx_t ctx, GMimeStream *input, GMimeStream *signature
 {
 	gpgme_data_t in, other;
 	gpgme_error_t status;
+	GError *io_error = NULL;
 
 	if (result)
 		*result = NULL;
@@ -298,10 +359,10 @@ g_mime_gpgme_verify (gpgme_ctx_t ctx, GMimeStream *input, GMimeStream *signature
 		return FALSE;
 	}
 
-	if (!g_mime_gpgme_data_new (input, &in, error))
+	if (!data_new (input, &in, &io_error, error))
 		return FALSE;
 
-	if (!g_mime_gpgme_data_new (signature ? signature : output, &other, error)) {
+	if (!data_new (signature ? signature : output, &other, &io_error, error)) {
 		gpgme_data_release (in);
 		return FALSE;
 	}
@@ -313,7 +374,7 @@ g_mime_gpgme_verify (gpgme_ctx_t ctx, GMimeStream *input, GMimeStream *signature
 	gpgme_data_release (other);
 	gpgme_data_release (in);
 
-	return check_error (status, error);
+	return check_operation (status, io_error, error);
 }
 
 static char *
@@ -414,6 +475,7 @@ g_mime_gpgme_encrypt (gpgme_ctx_t ctx, gboolean sign, gpgme_encrypt_flags_t flag
 	gpgme_data_t in, out;
 	gpgme_error_t status;
 	char *recpstring = NULL;
+	GError *io_error = NULL;
 
 	if (encrypt_result)
 		*encrypt_result = NULL;
@@ -438,12 +500,12 @@ g_mime_gpgme_encrypt (gpgme_ctx_t ctx, gboolean sign, gpgme_encrypt_flags_t flag
 			return FALSE;
 	}
 
-	if (!g_mime_gpgme_data_new (input, &in, error)) {
+	if (!data_new (input, &in, &io_error, error)) {
 		g_free (recpstring);
 		return FALSE;
 	}
 
-	if (!g_mime_gpgme_data_new (output, &out, error)) {
+	if (!data_new (output, &out, &io_error, error)) {
 		gpgme_data_release (in);
 		g_free (recpstring);
 		return FALSE;
@@ -468,7 +530,7 @@ g_mime_gpgme_encrypt (gpgme_ctx_t ctx, gboolean sign, gpgme_encrypt_flags_t flag
 	gpgme_data_release (out);
 	gpgme_data_release (in);
 
-	return check_error (status, error);
+	return check_operation (status, io_error, error);
 }
 
 /**
@@ -494,6 +556,7 @@ g_mime_gpgme_decrypt (gpgme_ctx_t ctx, gboolean verify, GMimeStream *input, GMim
 {
 	gpgme_data_t in, out;
 	gpgme_error_t status;
+	GError *io_error = NULL;
 
 	if (decrypt_result)
 		*decrypt_result = NULL;
@@ -504,10 +567,10 @@ g_mime_gpgme_decrypt (gpgme_ctx_t ctx, gboolean verify, GMimeStream *input, GMim
 	if (!_g_mime_gpgme_signature_protocol (ctx, error))
 		return FALSE;
 
-	if (!g_mime_gpgme_data_new (input, &in, error))
+	if (!data_new (input, &in, &io_error, error))
 		return FALSE;
 
-	if (!g_mime_gpgme_data_new (output, &out, error)) {
+	if (!data_new (output, &out, &io_error, error)) {
 		gpgme_data_release (in);
 		return FALSE;
 	}
@@ -523,7 +586,7 @@ g_mime_gpgme_decrypt (gpgme_ctx_t ctx, gboolean verify, GMimeStream *input, GMim
 	gpgme_data_release (out);
 	gpgme_data_release (in);
 
-	return check_error (status, error);
+	return check_operation (status, io_error, error);
 }
 
 char *
@@ -574,18 +637,6 @@ invalid:
 	return NULL;
 }
 
-gboolean
-_g_mime_gpgme_io_error (GError **error)
-{
-	int saved_errno = errno;
-
-	g_set_error (error, GMIME_ERROR, saved_errno ? saved_errno : GMIME_ERROR_GENERAL,
-		     _("Cannot read or write MIME crypto content: %s"),
-		     saved_errno ? g_strerror (saved_errno) : _("Unknown error"));
-
-	return FALSE;
-}
-
 GMimeStream *
 _g_mime_gpgme_decode (GMimePart *part, GError **error)
 {
@@ -599,9 +650,7 @@ _g_mime_gpgme_decode (GMimePart *part, GError **error)
 	}
 
 	stream = g_mime_stream_mem_new ();
-	errno = 0;
-	if (g_mime_content_decode_to_stream (content, stream) < 0 || g_mime_stream_reset (stream) < 0) {
-		_g_mime_gpgme_io_error (error);
+	if (g_mime_content_decode_to_stream (content, stream, NULL, error) < 0 || g_mime_stream_reset (stream, NULL, error) < 0) {
 		g_object_unref (stream);
 		return NULL;
 	}
@@ -618,13 +667,11 @@ _g_mime_gpgme_serialize (GMimeEntity *entity, GError **error)
 
 	g_mime_format_options_set_newline_format (options, GMIME_NEWLINE_FORMAT_DOS);
 
-	errno = 0;
-	written = g_mime_entity_write_to_stream (entity, options, stream);
+	written = g_mime_entity_write_to_stream (entity, options, stream, NULL, error);
 
 	g_mime_format_options_unref (options);
 
-	if (written < 0 || g_mime_stream_reset (stream) < 0) {
-		_g_mime_gpgme_io_error (error);
+	if (written < 0 || g_mime_stream_reset (stream, NULL, error) < 0) {
 		g_object_unref (stream);
 		return NULL;
 	}
@@ -644,13 +691,11 @@ _g_mime_gpgme_parse (GMimeStream *stream, GMimeParserOptions *options, GError **
 	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
-	errno = 0;
-	if (g_mime_stream_reset (stream) < 0 ||
-	    g_mime_stream_write_to_stream (stream, (GMimeStream *) filtered) < 0 ||
-	    g_mime_stream_flush ((GMimeStream *) filtered) < 0 || g_mime_stream_reset (normalized) < 0) {
-		_g_mime_gpgme_io_error (error);
-	} else {
-		entity = g_mime_entity_load (options, normalized, error);
+	if (g_mime_stream_reset (stream, NULL, error) >= 0 &&
+	    g_mime_stream_write_to_stream (stream, (GMimeStream *) filtered, NULL, error) >= 0 &&
+	    g_mime_stream_flush ((GMimeStream *) filtered, NULL, error) >= 0 &&
+	    g_mime_stream_reset (normalized, NULL, error) >= 0) {
+		entity = g_mime_entity_load (options, normalized, NULL, error);
 
 		if (!entity && (!error || !*error))
 			g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR,

@@ -48,6 +48,7 @@ typedef struct {
 	TestStreamOneByte parent_instance;
 	gsize chunk, bytes_read, fail_after;
 	gboolean nonseekable, fail_seek, fail_substream, unset_errno, zero_read;
+	GCancellable *fail_with_token;
 	gint64 origin;
 	guint reads, seeks, views, resets, fail_reset_after;
 } ModelInput;
@@ -57,7 +58,7 @@ typedef TestStreamOneByteClass ModelInputClass;
 G_DEFINE_TYPE (ModelInput, model_input, TEST_TYPE_STREAM_ONEBYTE)
 
 static ssize_t
-model_input_read (GMimeStream *stream, char *buffer, size_t length)
+model_input_read (GMimeStream *stream, char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	ModelInput *input = (ModelInput *) stream;
 	ssize_t nread;
@@ -70,7 +71,7 @@ model_input_read (GMimeStream *stream, char *buffer, size_t length)
 		return -1;
 	}
 	length = MIN (length, MIN (input->chunk, input->fail_after - input->bytes_read));
-	nread = g_mime_stream_read (input->parent_instance.source, buffer, length);
+	nread = g_mime_stream_read (input->parent_instance.source, buffer, length, cancellable, error);
 	if (nread > 0)
 		input->bytes_read += nread;
 
@@ -78,7 +79,7 @@ model_input_read (GMimeStream *stream, char *buffer, size_t length)
 }
 
 static gint64
-model_input_tell (GMimeStream *stream)
+model_input_tell (GMimeStream *stream, GError **error)
 {
 	ModelInput *input = (ModelInput *) stream;
 
@@ -87,11 +88,11 @@ model_input_tell (GMimeStream *stream)
 		return -1;
 	}
 
-	return input->origin + g_mime_stream_tell (input->parent_instance.source);
+	return input->origin + g_mime_stream_tell (input->parent_instance.source, error);
 }
 
 static int
-model_input_reset (GMimeStream *stream)
+model_input_reset (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	ModelInput *input = (ModelInput *) stream;
 
@@ -99,11 +100,11 @@ model_input_reset (GMimeStream *stream)
 		errno = input->unset_errno ? 0 : EIO;
 		return -1;
 	}
-	return GMIME_STREAM_CLASS (model_input_parent_class)->reset (stream);
+	return GMIME_STREAM_CLASS (model_input_parent_class)->reset (stream, cancellable, error);
 }
 
 static gint64
-model_input_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
+model_input_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error)
 {
 	ModelInput *input = (ModelInput *) stream;
 	gint64 position;
@@ -115,24 +116,30 @@ model_input_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 	}
 	if (whence == GMIME_STREAM_SEEK_SET)
 		offset -= input->origin;
-	position = g_mime_stream_seek (input->parent_instance.source, offset, whence);
+	position = g_mime_stream_seek (input->parent_instance.source, offset, whence, cancellable, error);
 
 	return position < 0 ? position : position + input->origin;
 }
 
 static GMimeStream *
-model_input_substream (GMimeStream *stream, gint64 begin, gint64 end)
+model_input_substream (GMimeStream *stream, gint64 begin, gint64 end, GCancellable *cancellable, GError **error)
 {
 	ModelInput *input = (ModelInput *) stream;
 
 	input->views++;
+	if (input->fail_with_token) {
+		g_assert_true (cancellable == input->fail_with_token);
+		g_cancellable_cancel (cancellable);
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT, "Source view timed out.");
+		return NULL;
+	}
 	if (input->fail_substream) {
 		errno = input->unset_errno ? 0 : EIO;
 		return NULL;
 	}
 
 	return GMIME_STREAM_GET_CLASS (input->parent_instance.source)->substream (
-		input->parent_instance.source, begin - input->origin, end < 0 ? end : end - input->origin);
+		input->parent_instance.source, begin - input->origin, end < 0 ? end : end - input->origin, cancellable, error);
 }
 
 static void
@@ -160,7 +167,7 @@ new_input (const char *data, gsize length, gsize chunk)
 {
 	ModelInput *input = g_object_new (model_input_get_type (), NULL);
 
-	input->parent_instance.source = g_mime_stream_mem_new_with_buffer (data, length);
+	input->parent_instance.source = g_mime_stream_mem_new_with_buffer (data, length, NULL);
 	g_mime_stream_construct ((GMimeStream *) input, 0, -1);
 	input->chunk = chunk;
 	return input;
@@ -179,7 +186,7 @@ serialize_headers (GMimeHeaderList *headers, gboolean international)
 		g_mime_format_options_set_newline_format (options, GMIME_NEWLINE_FORMAT_DOS);
 	for (i = 0; i < g_mime_header_list_get_count (headers); i++)
 		g_assert_cmpint (g_mime_header_write_to_stream (g_mime_header_list_get_header_at (headers, i),
-							      options, stream), >=, 0);
+							      options, stream, NULL, NULL), >=, 0);
 	bytes = g_mime_stream_block_to_byte_array (GMIME_STREAM_BLOCK (stream), NULL);
 	g_mime_format_options_unref (options);
 	g_object_unref (stream);
@@ -193,6 +200,7 @@ typedef struct {
 	gsize short_start, short_end;
 	guint flushes, closes;
 	gboolean zero_write, unset_errno, fail_flush;
+	gboolean cancel_on_write, reject_write;
 } ModelOutput;
 
 typedef GMimeStreamClass ModelOutputClass;
@@ -200,16 +208,25 @@ typedef GMimeStreamClass ModelOutputClass;
 G_DEFINE_TYPE (ModelOutput, model_output, GMIME_TYPE_STREAM)
 
 static ssize_t
-model_output_write (GMimeStream *stream, const char *buffer, size_t length)
+model_output_write (GMimeStream *stream, const char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	ModelOutput *output = (ModelOutput *) stream;
 
+	if (output->reject_write) {
+		g_set_error_literal (error, G_FILE_ERROR, G_FILE_ERROR_NOSPC, "Writer test destination full");
+		return -1;
+	}
+	if (output->cancel_on_write) {
+		g_assert_nonnull (cancellable);
+		g_cancellable_cancel (cancellable);
+	}
 	if (output->written >= output->short_start && output->written < output->short_end)
 		length = MIN (length, output->chunk);
 	if (length > output->limit - output->written) {
 		if (output->zero_write)
 			return 0;
 		errno = output->unset_errno ? 0 : EIO;
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "Output write limit reached");
 		return -1;
 	}
 	output->written += length;
@@ -217,20 +234,21 @@ model_output_write (GMimeStream *stream, const char *buffer, size_t length)
 }
 
 static int
-model_output_flush (GMimeStream *stream)
+model_output_flush (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	ModelOutput *output = (ModelOutput *) stream;
 
 	output->flushes++;
 	if (output->fail_flush) {
 		errno = output->unset_errno ? 0 : ENOSPC;
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NO_SPACE, "Output flush failed");
 		return -1;
 	}
 	return 0;
 }
 
 static int
-model_output_close (GMimeStream *stream)
+model_output_close (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	((ModelOutput *) stream)->closes++;
 	return 0;
@@ -288,7 +306,7 @@ test_parsed_header_names (void)
 			g_string_append (wire, "X-Last: done\r\n\r\n");
 			input = new_input (wire->str, wire->len, mode ? 4096 : 1);
 			reader = _g_mime_parser_reader_new (NULL, (GMimeStream *) input, FALSE);
-			headers = _g_mime_parser_reader_construct_headers (reader, FALSE, &error);
+			headers = _g_mime_parser_reader_construct_headers (reader, FALSE, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (headers);
 			g_assert_cmpint (g_mime_header_list_get_count (headers), ==, 3);
@@ -362,7 +380,7 @@ test_header_staging (void)
 		guint i;
 
 		_g_mime_parser_reader_set_header_callback (reader, capture_parsed_header, &capture);
-		headers = _g_mime_parser_reader_construct_headers (reader, FALSE, &error);
+		headers = _g_mime_parser_reader_construct_headers (reader, FALSE, NULL, &error);
 		if (capture.fail_at) {
 			g_assert_null (headers);
 			g_assert_error (error, GMIME_ERROR, EIO);
@@ -382,7 +400,7 @@ test_header_staging (void)
 		input = new_input ("\r\n", 2, 1);
 		_g_mime_parser_reader_set_header_callback (reader, NULL, NULL);
 		_g_mime_parser_reader_set_stream (reader, (GMimeStream *) input, GMIME_FORMAT_MESSAGE);
-		headers = _g_mime_parser_reader_construct_headers (reader, FALSE, &error);
+		headers = _g_mime_parser_reader_construct_headers (reader, FALSE, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (headers);
 		g_assert_cmpint (g_mime_header_list_get_count (headers), ==, 0);
@@ -446,7 +464,7 @@ test_parsed_option_snapshots (void)
 	testsuite_check ("Parsed snapshots survive callback option changes and legacy warning installation");
 	capture.reader = _g_mime_parser_reader_new (NULL, (GMimeStream *) input, FALSE);
 	_g_mime_parser_reader_set_header_callback (capture.reader, snapshot_header, &capture);
-	headers = _g_mime_parser_reader_construct_headers (capture.reader, FALSE, &error);
+	headers = _g_mime_parser_reader_construct_headers (capture.reader, FALSE, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (headers);
 	g_assert_cmpuint (capture.headers->len, ==, 4);
@@ -599,7 +617,7 @@ test_parsed_header_import (void)
 		import_mode = mode;
 		g_mime_parser_options_set_warning_callback (options, import_warning, NULL, NULL);
 		reader = _g_mime_parser_reader_new (options, (GMimeStream *) input, FALSE);
-		part = (ImportPart *) _g_mime_parser_reader_construct_part (reader, &error);
+		part = (ImportPart *) _g_mime_parser_reader_construct_part (reader, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (part);
 		g_assert_cmpuint (part->added, ==, mode == 5 ? 6 : 5);
@@ -658,7 +676,7 @@ test_parsed_entity_options (void)
 					"X-Legacy: \xe9\r\n\r\nYm9keQ==\r\n", cases[i].type, cases[i].subtype);
 		input = new_input (wire, strlen (wire), 1);
 		reader = _g_mime_parser_reader_new (options, (GMimeStream *) input, FALSE);
-		entity = _g_mime_parser_reader_construct_part (reader, &error);
+		entity = _g_mime_parser_reader_construct_part (reader, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (entity);
 		g_assert_true (GMIME_IS_PART (entity));
@@ -719,7 +737,7 @@ test_parsed_content_type_lifetime (void)
 				g_mime_parser_options_set_warning_callback (g_mime_reader_get_options (reader),
 									    parsed_multipart_warning, &warnings,
 									    NULL);
-				message = _g_mime_parser_reader_construct_message (reader, &error);
+				message = _g_mime_parser_reader_construct_message (reader, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (message);
 				g_assert_cmpint (g_mime_reader_tell (reader), ==, strlen (cases[i]));
@@ -760,7 +778,7 @@ test_parsed_content_type_lifetime (void)
 static void
 test_content_handoffs (void)
 {
-	GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("body", 4);
+	GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("body", 4, NULL);
 	GMimeContent *content, *replacement;
 	GMimePart *part = g_mime_part_new ();
 	gpointer weak_stream = stream, weak_content, weak_replacement;
@@ -842,7 +860,7 @@ test_custom_content_handoffs (void)
 			GMimeContent *content;
 			GError *error = NULL;
 
-			entity = g_mime_entity_load_with_storage (NULL, (GMimeStream *) input, persistent, &error);
+			entity = g_mime_entity_load_with_storage (NULL, (GMimeStream *) input, persistent, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (entity);
 			g_assert_cmpuint (((ContentOwnerPart *) entity)->assignments, ==, 1);
@@ -890,7 +908,7 @@ test_content_header_partition (void)
 		GMimeEntity *body;
 		GError *error = NULL;
 
-		message = _g_mime_parser_reader_construct_message (reader, &error);
+		message = _g_mime_parser_reader_construct_message (reader, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (message);
 		headers = _g_mime_entity_get_private ((GMimeEntity *) message)->headers;
@@ -939,7 +957,7 @@ test_header_models (void)
 
 		input->origin = ((gint64) 1 << 34);
 		reader = _g_mime_parser_reader_new (NULL, (GMimeStream *) input, FALSE);
-		headers = _g_mime_parser_reader_construct_headers (reader, FALSE, &error);
+		headers = _g_mime_parser_reader_construct_headers (reader, FALSE, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (headers);
 		g_assert_cmpint (g_mime_header_list_get_count (headers), ==, 4);
@@ -1016,9 +1034,9 @@ read_content (GMimeContent *content, gboolean decode)
 	GByteArray *bytes;
 
 	if (decode)
-		g_assert_cmpint (g_mime_content_decode_to_stream (content, stream), >=, 0);
+		g_assert_cmpint (g_mime_content_decode_to_stream (content, stream, NULL, NULL), >=, 0);
 	else
-		g_assert_cmpint (g_mime_content_write_to_stream (content, stream), >=, 0);
+		g_assert_cmpint (g_mime_content_write_to_stream (content, stream, NULL, NULL), >=, 0);
 	bytes = g_mime_stream_block_to_byte_array (GMIME_STREAM_BLOCK (stream), NULL);
 	g_object_unref (stream);
 
@@ -1085,7 +1103,7 @@ test_leaf_models (void)
 
 			input->nonseekable = (mode & 2) != 0;
 			reader = _g_mime_parser_reader_new (NULL, (GMimeStream *) input, (mode & 4) != 0);
-			entity = _g_mime_parser_reader_construct_part (reader, &error);
+			entity = _g_mime_parser_reader_construct_part (reader, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (entity);
 			g_assert_cmpstr (G_OBJECT_TYPE_NAME (entity), ==, cases[i].type);
@@ -1164,7 +1182,7 @@ test_binary_encoding_headers (void)
 			g_string_append (wire, "\nYWJj\n");
 			input = new_input (wire->str, wire->len, mode & 1 ? 1 : 4096);
 			reader = _g_mime_parser_reader_new (NULL, (GMimeStream *) input, (mode & 2) != 0);
-			entity = _g_mime_parser_reader_construct_part (reader, &error);
+			entity = _g_mime_parser_reader_construct_part (reader, NULL, &error);
 
 			g_assert_no_error (error);
 			g_assert_nonnull (entity);
@@ -1221,7 +1239,7 @@ test_model_metadata (void)
 	testsuite_check ("Reader-backed model caches use first headers and preserve binary content");
 	g_mime_parser_options_set_max_header_length (options, 1);
 	g_mime_parser_options_unref (options);
-	entity = _g_mime_parser_reader_construct_part (reader, &error);
+	entity = _g_mime_parser_reader_construct_part (reader, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_true (GMIME_IS_TEXT_PART (entity));
 	priv = _g_mime_entity_get_private (entity);
@@ -1271,12 +1289,12 @@ test_persistent_resume (void)
 		g_string_append_c (wire, 'a' + i % 26);
 	input = new_input (wire->str, wire->len, 83);
 	reader = _g_mime_parser_reader_new (NULL, (GMimeStream *) input, TRUE);
-	headers = _g_mime_parser_reader_construct_headers (reader, FALSE, &error);
+	headers = _g_mime_parser_reader_construct_headers (reader, FALSE, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_cmpint (g_mime_reader_tell (reader), ==, 10);
-	g_assert_cmpint (g_mime_stream_tell ((GMimeStream *) input), >, 10);
-	g_assert_cmpint (g_mime_stream_seek ((GMimeStream *) input, 0, GMIME_STREAM_SEEK_SET), ==, 0);
-	entity = _g_mime_parser_reader_construct_part (reader, &error);
+	g_assert_cmpint (g_mime_stream_tell ((GMimeStream *) input, NULL), >, 10);
+	g_assert_cmpint (g_mime_stream_seek ((GMimeStream *) input, 0, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 0);
+	entity = _g_mime_parser_reader_construct_part (reader, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (entity);
 	g_assert_cmpint (input->seeks, ==, 2);
@@ -1303,7 +1321,7 @@ test_model_stream_replacement (void)
 	guint i;
 
 	testsuite_check ("Model stream replacement references the new source and rechecks persistence");
-	headers = _g_mime_parser_reader_construct_headers (reader, FALSE, &error);
+	headers = _g_mime_parser_reader_construct_headers (reader, FALSE, NULL, &error);
 	g_assert_no_error (error);
 	g_object_unref (headers);
 	g_object_unref (first);
@@ -1314,7 +1332,7 @@ test_model_stream_replacement (void)
 
 		input->nonseekable = i == 1;
 		g_mime_reader_set_stream (reader, (GMimeStream *) input);
-		entity = _g_mime_parser_reader_construct_part (reader, &error);
+		entity = _g_mime_parser_reader_construct_part (reader, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (entity);
 		g_assert_cmpuint (input->views, ==, i == 1 ? 0 : 1);
@@ -1342,7 +1360,7 @@ test_model_type_registration (void)
 
 	testsuite_check ("Registered leaf types are retained and unsupported custom containers are not coerced");
 	g_mime_entity_register_type ("application", "x-reader-leaf", GMIME_TYPE_TEXT_PART);
-	entity = _g_mime_parser_reader_construct_part (reader, &error);
+	entity = _g_mime_parser_reader_construct_part (reader, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_true (GMIME_IS_TEXT_PART (entity));
 	priv = _g_mime_entity_get_private (entity);
@@ -1354,13 +1372,13 @@ test_model_type_registration (void)
 	g_mime_entity_register_type ("application", "x-reader-container", GMIME_TYPE_MESSAGE_PART);
 	input = new_input (container, sizeof (container) - 1, 3);
 	g_mime_reader_set_stream (reader, (GMimeStream *) input);
-	g_assert_null (_g_mime_parser_reader_construct_part (reader, &error));
+	g_assert_null (_g_mime_parser_reader_construct_part (reader, NULL, &error));
 	g_assert_error (error, GMIME_ERROR, GMIME_ERROR_NOT_SUPPORTED);
 	g_clear_error (&error);
 
-	g_assert_cmpint (g_mime_stream_seek ((GMimeStream *) input, 0, GMIME_STREAM_SEEK_SET), ==, 0);
+	g_assert_cmpint (g_mime_stream_seek ((GMimeStream *) input, 0, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 0);
 	g_mime_reader_set_stream (reader, (GMimeStream *) input);
-	headers = _g_mime_parser_reader_construct_headers (reader, FALSE, &error);
+	headers = _g_mime_parser_reader_construct_headers (reader, FALSE, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (headers);
 	g_assert_cmpstr (g_mime_header_get_value (g_mime_header_list_get_header (headers, "Content-Type")), ==,
@@ -1406,12 +1424,12 @@ test_message_models (void)
 			input->nonseekable = (mode & 2) != 0;
 			reader = _g_mime_parser_reader_new (NULL, (GMimeStream *) input, (mode & 4) != 0);
 			if (i == G_N_ELEMENTS (types)) {
-				message = _g_mime_parser_reader_construct_message (reader, &error);
+				message = _g_mime_parser_reader_construct_message (reader, NULL, &error);
 				entity = (GMimeEntity *) message;
 			} else {
 				GMimeEntityPrivate *entity_priv;
 
-				entity = _g_mime_parser_reader_construct_part (reader, &error);
+				entity = _g_mime_parser_reader_construct_part (reader, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_true (GMIME_IS_MESSAGE_PART (entity));
 				message = g_mime_message_part_get_message (GMIME_MESSAGE_PART (entity));
@@ -1492,10 +1510,10 @@ test_lazy_subject (void)
 			input = new_input (wire->str, wire->len, mode & 1 ? 1 : 4096);
 			parser = g_mime_parser_new_with_stream_and_storage ((GMimeStream *) input,
 				GMIME_FORMAT_MESSAGE, mode & 2 ? GMIME_CONTENT_STORAGE_SOURCE :
-				GMIME_CONTENT_STORAGE_MEMORY, &error);
+				GMIME_CONTENT_STORAGE_MEMORY, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (parser);
-			message = g_mime_parser_construct_message (parser, NULL, &error);
+			message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (message);
 			g_object_unref (parser);
@@ -1593,9 +1611,9 @@ test_lazy_message_metadata (void)
 		input = new_input (wire->str, wire->len, mode & 1 ? 1 : 4096);
 		parser = g_mime_parser_new_with_stream_and_storage ((GMimeStream *) input,
 			GMIME_FORMAT_MESSAGE, mode & 2 ? GMIME_CONTENT_STORAGE_SOURCE :
-			GMIME_CONTENT_STORAGE_MEMORY, &error);
+			GMIME_CONTENT_STORAGE_MEMORY, NULL, &error);
 		g_assert_no_error (error);
-		message = g_mime_parser_construct_message (parser, options, &error);
+		message = g_mime_parser_construct_message (parser, options, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (message);
 		g_object_unref (parser);
@@ -1696,7 +1714,7 @@ test_message_depth (void)
 		g_mime_parser_options_set_max_mime_depth (options, limit);
 		reader = _g_mime_parser_reader_new (options, (GMimeStream *) input, FALSE);
 		g_mime_parser_options_unref (options);
-		entity = _g_mime_parser_reader_construct_part (reader, &error);
+		entity = _g_mime_parser_reader_construct_part (reader, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (entity);
 		part = entity;
@@ -1733,7 +1751,6 @@ test_message_model_errors (void)
 	for (mode = 0; mode < 32; mode++) {
 		const char *input_wire = mode & 16 ? multipart_wire : wire;
 		gsize length = mode & 16 ? sizeof (multipart_wire) - 1 : sizeof (wire) - 1;
-		int code = mode & 1 ? GMIME_ERROR_GENERAL : EIO;
 
 		for (i = 0; i <= length; i++) {
 			ModelInput *input = new_input (input_wire, length, 1);
@@ -1749,14 +1766,14 @@ test_message_model_errors (void)
 			input->unset_errno = (mode & 1) != 0;
 			input->nonseekable = (mode & 8) != 0;
 			reader = _g_mime_parser_reader_new (NULL, (GMimeStream *) input, (mode & 2) != 0);
-			entity = mode & 4 ? (GMimeEntity *) _g_mime_parser_reader_construct_message (reader, &error) :
-				_g_mime_parser_reader_construct_part (reader, &error);
+			entity = mode & 4 ? (GMimeEntity *) _g_mime_parser_reader_construct_message (reader, NULL, &error) :
+				_g_mime_parser_reader_construct_part (reader, NULL, &error);
 			g_assert_null (entity);
-			g_assert_error (error, GMIME_ERROR, code);
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 			g_clear_error (&error);
 			reads = input->reads;
-			g_assert_null (_g_mime_parser_reader_construct_message (reader, &error));
-			g_assert_error (error, GMIME_ERROR, code);
+			g_assert_null (_g_mime_parser_reader_construct_message (reader, NULL, &error));
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 			g_assert_cmpuint (input->reads, ==, reads);
 			g_clear_error (&error);
 			g_object_unref (input);
@@ -1764,7 +1781,7 @@ test_message_model_errors (void)
 			replacement = new_input (recovered, sizeof (recovered) - 1, 3);
 			replacement->nonseekable = (mode & 8) != 0;
 			g_mime_reader_set_stream (reader, (GMimeStream *) replacement);
-			message = _g_mime_parser_reader_construct_message (reader, &error);
+			message = _g_mime_parser_reader_construct_message (reader, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (message);
 			g_assert_cmpstr (g_mime_message_get_subject (message), ==, "recovered");
@@ -1855,7 +1872,7 @@ test_mailbox_models (void)
 								     format ? GMIME_FORMAT_MMDF : GMIME_FORMAT_MBOX);
 				g_assert_null (_g_mime_parser_reader_get_mbox_marker (reader));
 				g_assert_cmpint (_g_mime_parser_reader_get_mbox_marker_offset (reader), ==, -1);
-				message = _g_mime_parser_reader_construct_message (reader, &error);
+				message = _g_mime_parser_reader_construct_message (reader, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (message);
 				g_assert_false (g_mime_reader_eos (reader));
@@ -1879,7 +1896,7 @@ test_mailbox_models (void)
 
 				/* Reading persistent content may move the source behind
 				 * buffered mailbox data. The next parse restores it. */
-				next = _g_mime_parser_reader_construct_message (reader, &error);
+				next = _g_mime_parser_reader_construct_message (reader, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (next);
 				g_assert_cmpstr (g_mime_message_get_subject (next), ==, "second");
@@ -1889,7 +1906,7 @@ test_mailbox_models (void)
 
 				g_assert_null (next_priv->raw_marker);
 				g_assert_true (g_mime_reader_eos (reader));
-				g_assert_null (_g_mime_parser_reader_construct_message (reader, &error));
+				g_assert_null (_g_mime_parser_reader_construct_message (reader, NULL, &error));
 				g_assert_no_error (error);
 				g_assert_null (_g_mime_parser_reader_get_mbox_marker (reader));
 				g_assert_cmpint (_g_mime_parser_reader_get_mbox_marker_offset (reader), ==, -1);
@@ -1931,7 +1948,7 @@ test_mailbox_models (void)
 
 				g_mime_reader_set_stream_with_format (reader, (GMimeStream *) input,
 								     format ? GMIME_FORMAT_MMDF : GMIME_FORMAT_MBOX);
-				message = _g_mime_parser_reader_construct_message (reader, &error);
+				message = _g_mime_parser_reader_construct_message (reader, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (message);
 				priv = _g_mime_message_get_private (message);
@@ -1941,7 +1958,7 @@ test_mailbox_models (void)
 
 				g_assert_null (g_mime_message_part_get_message (GMIME_MESSAGE_PART (message_priv5->mime_part)));
 				g_object_unref (message);
-				message = _g_mime_parser_reader_construct_message (reader, &error);
+				message = _g_mime_parser_reader_construct_message (reader, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (message);
 				g_assert_cmpstr (g_mime_message_get_subject (message), ==, "second");
@@ -1972,7 +1989,7 @@ test_mailbox_models (void)
 		input->fail_after = sizeof (prefix) - 1 + 128;
 		reader = _g_mime_parser_reader_new (NULL, (GMimeStream *) input, FALSE);
 		g_mime_reader_set_stream_with_format (reader, (GMimeStream *) input, GMIME_FORMAT_MBOX);
-		message = _g_mime_parser_reader_construct_message (reader, &error);
+		message = _g_mime_parser_reader_construct_message (reader, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (message);
 		message_priv3 = _g_mime_message_get_private (message);
@@ -2008,7 +2025,7 @@ test_mailbox_models (void)
 			g_mime_parser_options_unref (options);
 			g_mime_reader_set_stream_with_format (reader, (GMimeStream *) input, GMIME_FORMAT_MBOX);
 			while (!g_mime_reader_eos (reader)) {
-				GMimeMessage *message = _g_mime_parser_reader_construct_message (reader, &error);
+				GMimeMessage *message = _g_mime_parser_reader_construct_message (reader, NULL, &error);
 
 				g_assert_no_error (error);
 				g_assert_nonnull (message);
@@ -2053,7 +2070,6 @@ test_mailbox_model_errors (void)
 				GMimeReader *reader;
 				GMimeMessage *message;
 				GError *error = NULL;
-				int code = mode & 4 ? GMIME_ERROR_GENERAL : EIO;
 				guint count = 0, reads;
 
 				input->fail_after = offset;
@@ -2062,23 +2078,23 @@ test_mailbox_model_errors (void)
 				reader = _g_mime_parser_reader_new (NULL, (GMimeStream *) input, (mode & 2) != 0);
 				g_mime_reader_set_stream_with_format (reader, (GMimeStream *) input,
 								     format ? GMIME_FORMAT_MMDF : GMIME_FORMAT_MBOX);
-				while ((message = _g_mime_parser_reader_construct_message (reader, &error))) {
+				while ((message = _g_mime_parser_reader_construct_message (reader, NULL, &error))) {
 					g_object_unref (message);
 					g_assert_cmpuint (++count, <=, 2);
 				}
-				g_assert_error (error, GMIME_ERROR, code);
+				g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 				g_clear_error (&error);
 				g_assert_null (_g_mime_parser_reader_get_mbox_marker (reader));
 				g_assert_cmpint (_g_mime_parser_reader_get_mbox_marker_offset (reader), ==, -1);
 				reads = input->reads;
-				g_assert_null (_g_mime_parser_reader_construct_message (reader, &error));
-				g_assert_error (error, GMIME_ERROR, code);
+				g_assert_null (_g_mime_parser_reader_construct_message (reader, NULL, &error));
+				g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 				g_assert_cmpuint (input->reads, ==, reads);
 				g_clear_error (&error);
 				replacement = new_input (recovered, sizeof (recovered) - 1, 3);
 				replacement->nonseekable = (mode & 1) != 0;
 				g_mime_reader_set_stream (reader, (GMimeStream *) replacement);
-				message = _g_mime_parser_reader_construct_message (reader, &error);
+				message = _g_mime_parser_reader_construct_message (reader, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (message);
 				g_assert_cmpstr (g_mime_message_get_subject (message), ==, "recovered");
@@ -2100,7 +2116,7 @@ parse_multipart (const char *wire)
 	ModelInput *input = new_input (wire, strlen (wire), 1);
 	GMimeReader *reader = _g_mime_parser_reader_new (NULL, (GMimeStream *) input, FALSE);
 	GError *error = NULL;
-	GMimeEntity *entity = _g_mime_parser_reader_construct_part (reader, &error);
+	GMimeEntity *entity = _g_mime_parser_reader_construct_part (reader, NULL, &error);
 
 	g_assert_no_error (error);
 	g_assert_true (GMIME_IS_MULTIPART (entity));
@@ -2201,7 +2217,7 @@ test_ambiguous_boundary_positions (void)
 				GError *error = NULL;
 
 				g_mime_reader_set_compliance_logger (reader, collect_ambiguous_boundary, issues, NULL);
-				g_assert_true (g_mime_reader_read_entity (reader, &error));
+				g_assert_true (g_mime_reader_read_entity (reader, NULL, &error));
 				g_assert_no_error (error);
 				for (k = 0; cases[i].lines[k]; k++) {
 					const GMimeComplianceIssue *issue;
@@ -2244,7 +2260,7 @@ test_boundary_transport_padding (void)
 		ModelInput *input = new_input (wire, sizeof (wire) - 1, chunks[i]);
 		GMimeReader *reader = _g_mime_parser_reader_new (NULL, GMIME_STREAM (input), FALSE);
 		GError *error = NULL;
-		GMimeEntity *root = _g_mime_parser_reader_construct_part (reader, &error);
+		GMimeEntity *root = _g_mime_parser_reader_construct_part (reader, NULL, &error);
 		GMimeMultipart *multipart;
 
 		g_assert_no_error (error);
@@ -2307,7 +2323,7 @@ test_ancestor_boundary_precedence (void)
 					guint missing = 0;
 
 					g_mime_reader_set_compliance_logger (reader, count_missing_boundary, &missing, NULL);
-					root = _g_mime_parser_reader_construct_part (reader, &error);
+					root = _g_mime_parser_reader_construct_part (reader, NULL, &error);
 					g_assert_no_error (error);
 					g_assert_cmpuint (missing, ==, 1);
 					outer = unwrap_boundary_fixture (root, wrappers);
@@ -2353,7 +2369,7 @@ test_boundary_index_transitions (void)
 		ModelInput *input = new_input (wire->str, wire->len, chunks[chunk]);
 		GMimeReader *reader = _g_mime_parser_reader_new (NULL, (GMimeStream *) input, FALSE);
 		GError *error = NULL;
-		GMimeEntity *root = _g_mime_parser_reader_construct_part (reader, &error);
+		GMimeEntity *root = _g_mime_parser_reader_construct_part (reader, NULL, &error);
 		GMimeMultipart *outer;
 
 		g_assert_no_error (error);
@@ -2421,7 +2437,7 @@ test_boundary_index_matches (void)
 		g_string_append_printf (wire, "\nfirst\n--%s\n\nsecond\n", marker);
 		input = new_input (wire->str, wire->len, iteration % 2 ? 4096 : 1);
 		reader = _g_mime_parser_reader_new (NULL, (GMimeStream *) input, FALSE);
-		root = _g_mime_parser_reader_construct_part (reader, &error);
+		root = _g_mime_parser_reader_construct_part (reader, NULL, &error);
 		g_assert_no_error (error);
 		entity = root;
 		for (i = 0; i < depth; i++) {
@@ -2471,7 +2487,7 @@ test_boundary_index_restoration (void)
 		ModelInput *input = new_input (wire->str, wire->len, chunk);
 		GMimeReader *reader = _g_mime_parser_reader_new (NULL, (GMimeStream *) input, FALSE);
 		GError *error = NULL;
-		GMimeEntity *root = _g_mime_parser_reader_construct_part (reader, &error);
+		GMimeEntity *root = _g_mime_parser_reader_construct_part (reader, NULL, &error);
 		GMimeMultipart *duplicate, *inner;
 
 		g_assert_no_error (error);
@@ -2522,7 +2538,7 @@ test_boundary_index_mailboxes (void)
 
 			g_mime_reader_set_stream_with_format (reader, (GMimeStream *) input, format);
 			for (message = 0; message < 2; message++) {
-				GMimeMessage *root = _g_mime_parser_reader_construct_message (reader, &error);
+				GMimeMessage *root = _g_mime_parser_reader_construct_message (reader, NULL, &error);
 				GMimeMultipart *inner;
 
 				g_assert_no_error (error);
@@ -2572,8 +2588,8 @@ test_multipart_models (void)
 
 			input->nonseekable = (mode & 1) != 0;
 			reader = _g_mime_parser_reader_new (NULL, (GMimeStream *) input, (mode & 2) != 0);
-			root = mode & 4 ? (GMimeEntity *) _g_mime_parser_reader_construct_message (reader, &error) :
-				_g_mime_parser_reader_construct_part (reader, &error);
+			root = mode & 4 ? (GMimeEntity *) _g_mime_parser_reader_construct_message (reader, NULL, &error) :
+				_g_mime_parser_reader_construct_part (reader, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (root);
 			if (mode & 4) {
@@ -2601,7 +2617,7 @@ test_multipart_models (void)
 			g_mime_multipart_set_preamble (multipart, multipart_priv->preamble);
 			g_mime_multipart_set_epilogue (multipart, multipart_priv->epilogue);
 			output = g_mime_stream_block_new ();
-			written = g_mime_entity_write_to_stream (root, NULL, output);
+			written = g_mime_entity_write_to_stream (root, NULL, output, NULL, NULL);
 			bytes = g_mime_stream_block_to_byte_array ((GMimeStreamBlock *) output, NULL);
 			g_assert_cmpint (written, ==, bytes->len);
 			g_assert_cmpmem (bytes->data, bytes->len, expected, sizeof (expected) - 1);
@@ -2626,7 +2642,7 @@ test_multipart_models (void)
 				ModelInput *input = new_input (text, strlen (text), chunks[chunk]);
 				GMimeReader *reader = _g_mime_parser_reader_new (NULL, (GMimeStream *) input, FALSE);
 				GError *error = NULL;
-				GMimeEntity *entity = _g_mime_parser_reader_construct_part (reader, &error);
+				GMimeEntity *entity = _g_mime_parser_reader_construct_part (reader, NULL, &error);
 				GMimeMultipart *multipart = (GMimeMultipart *) entity;
 				GMimeStream *output = g_mime_stream_block_new ();
 				GByteArray *bytes;
@@ -2638,7 +2654,7 @@ test_multipart_models (void)
 				g_assert_cmpuint (multipart_priv2->children->len, ==, counts[body]);
 				g_assert_cmpint (multipart_priv2->raw_trailing_boundary != NULL, ==, body == 0);
 				g_assert_cmpuint (g_bytes_get_size (multipart_priv2->raw_end_boundary), ==, 0);
-				g_assert_cmpint (g_mime_entity_write_to_stream (entity, NULL, output), ==, strlen (text));
+				g_assert_cmpint (g_mime_entity_write_to_stream (entity, NULL, output, NULL, NULL), ==, strlen (text));
 				bytes = g_mime_stream_block_to_byte_array ((GMimeStreamBlock *) output, NULL);
 				g_assert_cmpmem (bytes->data, bytes->len, text, strlen (text));
 				g_byte_array_unref (bytes);
@@ -2746,7 +2762,7 @@ test_multipart_models (void)
 			g_assert_null (multipart_priv11->raw_end_boundary);
 		}
 		output = g_mime_stream_block_new ();
-		g_assert_cmpint (g_mime_entity_write_to_stream ((GMimeEntity *) multipart, NULL, output), >, 0);
+		g_assert_cmpint (g_mime_entity_write_to_stream ((GMimeEntity *) multipart, NULL, output, NULL, NULL), >, 0);
 		bytes = g_mime_stream_block_to_byte_array ((GMimeStreamBlock *) output, NULL);
 		g_assert_cmpuint (bytes->len, >, 0);
 		g_byte_array_unref (bytes);
@@ -3158,12 +3174,12 @@ test_multipart_text_views (void)
 			g_string_append_len (wire, cases[i].preamble, cases[i].prelength);
 			g_string_append (wire, "--b\n\nbody\n--b--");
 			g_string_append_len (wire, cases[i].epilogue, cases[i].epilength);
-			input = g_mime_stream_mem_new_with_buffer (wire->str, wire->len);
+			input = g_mime_stream_mem_new_with_buffer (wire->str, wire->len, NULL);
 			if (cases[i].charset) {
 				g_assert_true (g_mime_parser_options_set_charset_encoding (options, cases[i].charset, &error));
 				g_assert_no_error (error);
 			}
-			entity = g_mime_entity_load_with_storage (options, input, persistent, &error);
+			entity = g_mime_entity_load_with_storage (options, input, persistent, NULL, &error);
 			g_mime_parser_options_unref (options);
 			g_assert_no_error (error);
 			g_assert_true (GMIME_IS_MULTIPART (entity));
@@ -3176,7 +3192,7 @@ test_multipart_text_views (void)
 			epilogue = g_bytes_ref (priv->raw_epilogue);
 			assert_raw_bytes (preamble, cases[i].preamble, cases[i].prelength);
 			assert_raw_bytes (epilogue, cases[i].epilogue, cases[i].epilength);
-			written = g_mime_entity_write_to_stream (entity, NULL, before);
+			written = g_mime_entity_write_to_stream (entity, NULL, before, NULL, NULL);
 			g_assert_cmpint (written, >, 0);
 			g_assert_cmpstr (g_mime_multipart_get_preamble (multipart), ==, cases[i].pretext);
 			g_assert_cmpstr (g_mime_multipart_get_epilogue (multipart), ==, cases[i].epitext);
@@ -3186,7 +3202,7 @@ test_multipart_text_views (void)
 			g_mime_multipart_set_epilogue (multipart, g_mime_multipart_get_epilogue (multipart));
 			g_assert_true (priv->raw_preamble == preamble);
 			g_assert_true (priv->raw_epilogue == epilogue);
-			g_assert_cmpint (g_mime_entity_write_to_stream (entity, NULL, after), ==, written);
+			g_assert_cmpint (g_mime_entity_write_to_stream (entity, NULL, after, NULL, NULL), ==, written);
 			original = g_mime_stream_mem_get_byte_array ((GMimeStreamMem *) before);
 			unchanged = g_mime_stream_mem_get_byte_array ((GMimeStreamMem *) after);
 			g_assert_cmpmem (original->data, original->len, unchanged->data, unchanged->len);
@@ -3239,7 +3255,7 @@ test_large_multipart_text (void)
 
 				if (fail)
 					input->fail_after = (fail == 1 ? preamble : epilogue) + 6000;
-				entity = g_mime_entity_load_with_storage (NULL, (GMimeStream *) input, persistent, &error);
+				entity = g_mime_entity_load_with_storage (NULL, (GMimeStream *) input, persistent, NULL, &error);
 				if (fail) {
 					g_assert_null (entity);
 					g_assert_nonnull (error);
@@ -3496,7 +3512,7 @@ test_multipart_output (void)
 			gsize offset;
 
 			g_mime_format_options_set_newline_format (options, newline);
-			g_assert_cmpint (g_mime_entity_write_to_stream ((GMimeEntity *) multipart, options, stream), >, 0);
+			g_assert_cmpint (g_mime_entity_write_to_stream ((GMimeEntity *) multipart, options, stream, NULL, NULL), >, 0);
 			bytes = g_mime_stream_block_to_byte_array ((GMimeStreamBlock *) stream, NULL);
 			for (offset = 0; offset <= bytes->len; offset++) {
 				ModelOutput *output = g_object_new (model_output_get_type (), NULL);
@@ -3504,7 +3520,7 @@ test_multipart_output (void)
 
 				output->limit = offset;
 				errno = 0;
-				result = g_mime_entity_write_to_stream ((GMimeEntity *) multipart, options, (GMimeStream *) output);
+				result = g_mime_entity_write_to_stream ((GMimeEntity *) multipart, options, (GMimeStream *) output, NULL, NULL);
 				if (offset < bytes->len) {
 					g_assert_cmpint (result, ==, -1);
 					g_assert_cmpint (errno, ==, EIO);
@@ -3568,11 +3584,11 @@ test_model_errors (void)
 		GError *error = NULL;
 		guint reads;
 
-		g_assert_null (_g_mime_parser_reader_construct_part (reader, &error));
+		g_assert_null (_g_mime_parser_reader_construct_part (reader, NULL, &error));
 		g_assert_error (error, GMIME_ERROR, GMIME_ERROR_NOT_SUPPORTED);
 		g_clear_error (&error);
 		reads = input->reads;
-		g_assert_null (_g_mime_parser_reader_construct_headers (reader, FALSE, &error));
+		g_assert_null (_g_mime_parser_reader_construct_headers (reader, FALSE, NULL, &error));
 		g_assert_error (error, GMIME_ERROR, GMIME_ERROR_NOT_SUPPORTED);
 		g_assert_cmpuint (input->reads, ==, reads);
 		g_clear_error (&error);
@@ -3581,7 +3597,6 @@ test_model_errors (void)
 	}
 
 	for (unset = 0; unset < 2; unset++) {
-		int code = unset ? GMIME_ERROR_GENERAL : EIO;
 
 		for (i = 0; i < sizeof (wire) - 1; i++) {
 			ModelInput *input = new_input (wire, sizeof (wire) - 1, 1);
@@ -3590,8 +3605,8 @@ test_model_errors (void)
 
 			input->fail_after = i;
 			input->unset_errno = unset;
-			g_assert_null (_g_mime_parser_reader_construct_part (reader, &error));
-			g_assert_error (error, GMIME_ERROR, code);
+			g_assert_null (_g_mime_parser_reader_construct_part (reader, NULL, &error));
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 			g_clear_error (&error);
 			g_object_unref (reader);
 			g_object_unref (input);
@@ -3604,18 +3619,18 @@ test_model_errors (void)
 			input->unset_errno = unset;
 			input->fail_substream = i == 0;
 			if (i == 1) {
-				GMimeHeaderList *headers = _g_mime_parser_reader_construct_headers (reader, FALSE, &error);
+				GMimeHeaderList *headers = _g_mime_parser_reader_construct_headers (reader, FALSE, NULL, &error);
 
 				g_assert_no_error (error);
 				g_object_unref (headers);
-				g_assert_cmpint (g_mime_stream_seek ((GMimeStream *) input, 0, GMIME_STREAM_SEEK_SET), ==, 0);
+				g_assert_cmpint (g_mime_stream_seek ((GMimeStream *) input, 0, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 0);
 				input->fail_seek = TRUE;
 			}
-			g_assert_null (_g_mime_parser_reader_construct_part (reader, &error));
-			g_assert_error (error, GMIME_ERROR, code);
+			g_assert_null (_g_mime_parser_reader_construct_part (reader, NULL, &error));
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 			g_clear_error (&error);
-			g_assert_false (_g_mime_reader_restore_stream_position (reader, &error));
-			g_assert_error (error, GMIME_ERROR, code);
+			g_assert_false (_g_mime_reader_restore_stream_position (reader, NULL, &error));
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 			g_clear_error (&error);
 			g_object_unref (reader);
 			g_object_unref (input);
@@ -3635,13 +3650,13 @@ test_empty_headers (void)
 		ModelInput *input = new_input (cases[i], strlen (cases[i]), 1);
 		GMimeReader *reader = _g_mime_parser_reader_new (NULL, (GMimeStream *) input, FALSE);
 		GError *error = NULL;
-		GMimeHeaderList *headers = _g_mime_parser_reader_construct_headers (reader, FALSE, &error);
+		GMimeHeaderList *headers = _g_mime_parser_reader_construct_headers (reader, FALSE, NULL, &error);
 
 		g_assert_no_error (error);
 		g_assert_nonnull (headers);
 		g_assert_cmpint (headers->has_body_separator, ==, i == 1 || i == 2 || i == 5);
 		g_object_unref (headers);
-		headers = _g_mime_parser_reader_construct_headers (reader, FALSE, &error);
+		headers = _g_mime_parser_reader_construct_headers (reader, FALSE, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_false (headers->has_body_separator);
 		g_object_unref (headers);
@@ -3676,10 +3691,10 @@ test_public_parser_models (void)
 			input->nonseekable = (mode & 1) != 0;
 			parser = g_mime_parser_new_with_stream_and_storage ((GMimeStream *) input,
 				GMIME_FORMAT_MESSAGE, (mode & 2) && !(mode & 1) ?
-				GMIME_CONTENT_STORAGE_SOURCE : GMIME_CONTENT_STORAGE_MEMORY, &error);
+				GMIME_CONTENT_STORAGE_SOURCE : GMIME_CONTENT_STORAGE_MEMORY, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (parser);
-			headers = g_mime_parser_construct_headers (parser, NULL, &error);
+			headers = g_mime_parser_construct_headers (parser, NULL, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_cmpint (g_mime_header_list_get_count (headers), ==, 1);
 			g_assert_cmpint (g_mime_parser_get_headers_begin (parser), ==, 0);
@@ -3687,7 +3702,7 @@ test_public_parser_models (void)
 			g_assert_cmpint (g_mime_parser_tell (parser), ==, 15);
 			g_object_unref (headers);
 			g_mime_parser_set_format (parser, GMIME_FORMAT_MBOX);
-			first = g_mime_parser_construct_message (parser, NULL, &error);
+			first = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (first);
 			g_assert_cmpstr (g_mime_message_get_subject (first), ==, "first");
@@ -3702,13 +3717,13 @@ test_public_parser_models (void)
 			g_assert_cmpmem (bytes->data, bytes->len, "one\0tail", 8);
 			g_byte_array_unref (bytes);
 			if ((mode & 2) && !(mode & 1))
-				g_assert_cmpint (g_mime_stream_seek ((GMimeStream *) input, 0, GMIME_STREAM_SEEK_SET), ==, 0);
-			second = g_mime_parser_construct_message (parser, NULL, &error);
+				g_assert_cmpint (g_mime_stream_seek ((GMimeStream *) input, 0, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 0);
+			second = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (second);
 			g_assert_cmpstr (g_mime_message_get_subject (second), ==, "second");
 			g_assert_cmpint (g_mime_parser_get_mbox_marker_offset (parser), ==, 84);
-			g_assert_null (g_mime_parser_construct_message (parser, NULL, &error));
+			g_assert_null (g_mime_parser_construct_message (parser, NULL, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_true (g_mime_parser_eos (parser));
 			g_assert_cmpint (g_mime_parser_get_mbox_marker_offset (parser), ==, -1);
@@ -3737,7 +3752,7 @@ test_public_parser_models (void)
 		gconstpointer bytes;
 		gsize length;
 
-		entity = g_mime_parser_construct_part (parser, NULL, &error);
+		entity = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_true (GMIME_IS_MESSAGE_PART (entity));
 		outer = g_mime_message_part_get_message (GMIME_MESSAGE_PART (entity));
@@ -3775,7 +3790,7 @@ test_public_parser_models (void)
 		gconstpointer data;
 		gsize length;
 
-		message = g_mime_parser_construct_message (parser, NULL, &error);
+		message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (message);
 		headers = g_mime_entity_get_header_list (GMIME_ENTITY (message));
@@ -3829,7 +3844,7 @@ test_public_long_header_names (void)
 				ModelInput *input = new_input (wire, strlen (wire), chunks[j]);
 				GMimeParser *parser = g_mime_parser_new_with_stream ((GMimeStream *) input);
 				GError *error = NULL;
-				GMimeHeaderList *headers = g_mime_parser_construct_headers (parser, NULL, &error);
+				GMimeHeaderList *headers = g_mime_parser_construct_headers (parser, NULL, NULL, &error);
 				GMimeHeader *header;
 
 				if (error)
@@ -3885,9 +3900,9 @@ test_partial_message_warning (void)
 
 				g_mime_parser_options_set_warning_callback (options, count_public_warning, counts, NULL);
 				if (message)
-					result = G_OBJECT (g_mime_parser_construct_message (parser, options, &error));
+					result = G_OBJECT (g_mime_parser_construct_message (parser, options, NULL, &error));
 				else
-					result = G_OBJECT (g_mime_parser_construct_part (parser, options, &error));
+					result = G_OBJECT (g_mime_parser_construct_part (parser, options, NULL, &error));
 				if (cases[i].fails) {
 					g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
 					g_assert_null (result);
@@ -3944,7 +3959,7 @@ test_public_parser_warnings (void)
 			GError *error = NULL;
 
 			g_mime_parser_options_set_warning_callback (options, count_public_warning, counts, NULL);
-			message = g_mime_parser_construct_message (parser, options, &error);
+			message = g_mime_parser_construct_message (parser, options, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (message);
 			g_assert_cmpuint (counts[cases[i].warning], ==, 1);
@@ -3973,7 +3988,7 @@ test_public_parser_warnings (void)
 			GMimeMessage *message;
 
 			g_mime_parser_options_set_warning_callback (options, count_public_warning, counts, NULL);
-			message = g_mime_parser_construct_message (parser, options, &error);
+			message = g_mime_parser_construct_message (parser, options, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (message);
 			g_assert_cmpuint (counts[GMIME_WARN_DUPLICATED_HEADER], ==, !i);
@@ -4029,11 +4044,11 @@ parser_log_issue (const GMimeComplianceIssue *issue, gpointer user_data)
 			logger->next, logger->next ? parser_logger_destroyed : NULL);
 		g_assert_cmpuint (logger->destroyed, ==, 0);
 		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*!parser->reading*");
-		g_assert_null (g_mime_parser_construct_message (logger->parser, NULL, NULL));
+		g_assert_null (g_mime_parser_construct_message (logger->parser, NULL, NULL, NULL));
 		g_test_assert_expected_messages ();
 		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*!parser->reading*");
 		g_assert_false (g_mime_parser_init_with_stream_and_storage (logger->parser, (GMimeStream *) replacement,
-			GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_SOURCE, NULL));
+			GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_SOURCE, NULL, NULL));
 		g_test_assert_expected_messages ();
 		g_assert_cmpuint (replacement->seeks, ==, 0);
 		g_assert_cmpuint (replacement->reads, ==, 0);
@@ -4060,9 +4075,9 @@ static GObject *
 construct_compliance_model (GMimeParser *parser, GMimeParserOptions *options, guint operation, GError **error)
 {
 	switch (operation) {
-	case 0: return (GObject *) g_mime_parser_construct_headers (parser, options, error);
-	case 1: return (GObject *) g_mime_parser_construct_part (parser, options, error);
-	default: return (GObject *) g_mime_parser_construct_message (parser, options, error);
+	case 0: return (GObject *) g_mime_parser_construct_headers (parser, options, NULL, error);
+	case 1: return (GObject *) g_mime_parser_construct_part (parser, options, NULL, error);
+	default: return (GObject *) g_mime_parser_construct_message (parser, options, NULL, error);
 	}
 }
 
@@ -4109,12 +4124,12 @@ test_parser_compliance_options (void)
 	g_mime_compliance_options_set_max_issues_per_violation (borrowed, 3);
 	g_mime_parser_set_compliance_logger (parser, parser_log_issue, &logger, parser_logger_destroyed);
 	g_assert_true (g_mime_parser_init_with_stream_and_storage (parser, input,
-		GMIME_FORMAT_MBOX, GMIME_CONTENT_STORAGE_MEMORY, NULL));
+		GMIME_FORMAT_MBOX, GMIME_CONTENT_STORAGE_MEMORY, NULL, NULL));
 	g_assert_cmpint (g_mime_parser_get_format (parser), ==, GMIME_FORMAT_MBOX);
 	g_assert_cmpint (g_mime_parser_tell (parser), ==, 0);
 	g_assert_true (borrowed == g_mime_parser_get_compliance_options (parser));
 	g_assert_true (g_mime_parser_init_with_stream_and_storage (parser, input,
-		GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_SOURCE, NULL));
+		GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_SOURCE, NULL, NULL));
 	g_assert_true (borrowed == g_mime_parser_get_compliance_options (parser));
 	g_assert_cmpuint (g_mime_compliance_options_get_max_issues_per_violation (borrowed), ==, 3);
 	g_assert_cmpuint (logger.destroyed, ==, 0);
@@ -4156,11 +4171,11 @@ test_parser_compliance_models (void)
 				g_mime_reader_set_compliance_options (reader, compliance);
 				g_mime_reader_set_compliance_logger (reader, collect_parser_issue, expected, NULL);
 				if (operation == 0)
-					g_assert_true (_g_mime_reader_read_headers_to_separator (reader, &error));
+					g_assert_true (_g_mime_reader_read_headers_to_separator (reader, NULL, &error));
 				else if (operation == 1)
-					g_assert_true (g_mime_reader_read_entity (reader, &error));
+					g_assert_true (g_mime_reader_read_entity (reader, NULL, &error));
 				else
-					g_assert_true (g_mime_reader_read_message (reader, &error));
+					g_assert_true (g_mime_reader_read_message (reader, NULL, &error));
 				g_assert_no_error (error);
 				g_assert_cmpuint (expected->len, >, 0);
 				g_object_unref (reader);
@@ -4176,7 +4191,7 @@ test_parser_compliance_models (void)
 					input = new_input (wire, sizeof (wire) - 1, chunks[chunk]);
 					input->nonseekable = mode == 2;
 					parser = g_mime_parser_new_with_stream_and_storage ((GMimeStream *) input, GMIME_FORMAT_MESSAGE,
-						mode == 1 ? GMIME_CONTENT_STORAGE_SOURCE : GMIME_CONTENT_STORAGE_MEMORY, &error);
+						mode == 1 ? GMIME_CONTENT_STORAGE_SOURCE : GMIME_CONTENT_STORAGE_MEMORY, NULL, &error);
 					g_assert_no_error (error);
 					g_mime_parser_options_set_warning_callback (options, count_public_warning, warnings, NULL);
 					g_mime_parser_set_compliance_options (parser, compliance);
@@ -4247,7 +4262,7 @@ check_content_type_syntax (const char *value, gboolean invalid, const char *mime
 					g_mime_reader_set_compliance_options (reader, compliance);
 					if (logging)
 						g_mime_reader_set_compliance_logger (reader, collect_parser_issue, issues, NULL);
-					g_assert_true (g_mime_reader_read_message (reader, &error));
+					g_assert_true (g_mime_reader_read_message (reader, NULL, &error));
 					g_assert_no_error (error);
 					g_object_unref (reader);
 				} else {
@@ -4265,7 +4280,7 @@ check_content_type_syntax (const char *value, gboolean invalid, const char *mime
 						GMimeStream *stream = g_mime_stream_mem_new ();
 
 						g_assert_cmpint (g_mime_header_list_write_to_stream (
-							GMIME_HEADER_LIST (model), format, stream), >=, 0);
+							GMIME_HEADER_LIST (model), format, stream, NULL, NULL), >=, 0);
 						bytes = g_byte_array_ref (g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream)));
 						g_object_unref (stream);
 						g_assert_cmpmem (bytes->data, bytes->len, wire, strlen (wire) - 6);
@@ -4383,7 +4398,7 @@ test_parser_compliance_lifetime (void)
 	testsuite_check ("Parser logger replacements snapshot settings, reset mailbox budgets and retain data through callbacks");
 	g_mime_parser_set_format (parser, GMIME_FORMAT_MBOX);
 	g_mime_parser_set_compliance_logger (parser, parser_log_issue, &logger, parser_logger_destroyed);
-	message = g_mime_parser_construct_message (parser, NULL, &error);
+	message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (message);
 	g_object_unref (message);
@@ -4395,7 +4410,7 @@ test_parser_compliance_lifetime (void)
 
 	for (i = 0, count = 0; i < 2; i++) {
 		g_array_set_size (second, 0);
-		message = g_mime_parser_construct_message (parser, NULL, &error);
+		message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (message);
 		g_object_unref (message);
@@ -4414,7 +4429,7 @@ test_parser_compliance_lifetime (void)
 	g_object_unref (input);
 	input = new_input (encoded, sizeof (encoded) - 1, 1);
 	g_assert_true (g_mime_parser_init_with_stream_and_storage (parser, (GMimeStream *) input,
-		GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_MEMORY, &error));
+		GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_MEMORY, NULL, &error));
 	g_assert_no_error (error);
 	g_assert_true (borrowed == g_mime_parser_get_compliance_options (parser));
 	g_assert_cmpint (g_mime_parser_get_headers_begin (parser), ==, -1);
@@ -4423,7 +4438,7 @@ test_parser_compliance_lifetime (void)
 	g_assert_cmpint (g_mime_parser_get_mbox_marker_offset (parser), ==, -1);
 	g_assert_cmpuint (next.destroyed, ==, 0);
 	g_array_set_size (second, 0);
-	message = g_mime_parser_construct_message (parser, NULL, &error);
+	message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (message);
 	g_object_unref (message);
@@ -4434,7 +4449,7 @@ test_parser_compliance_lifetime (void)
 	input = new_input (encoded, sizeof (encoded) - 1, 1);
 	g_mime_parser_init_with_stream (parser, (GMimeStream *) input);
 	g_array_set_size (second, 0);
-	message = g_mime_parser_construct_message (parser, NULL, &error);
+	message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (message);
 	g_object_unref (message);
@@ -4495,18 +4510,18 @@ test_parser_compliance_errors (void)
 			input->fail_after = offset;
 			g_mime_parser_set_compliance_logger (parser, parser_log_issue, &logger, parser_logger_destroyed);
 			g_assert_null (construct_compliance_model (parser, NULL, operation, &error));
-			g_assert_error (error, GMIME_ERROR, EIO);
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 			g_clear_error (&error);
 			count = issues->len;
 			reads = input->reads;
 			replacement->fail_seek = TRUE;
 			g_assert_false (g_mime_parser_init_with_stream_and_storage (parser, (GMimeStream *) replacement,
-				GMIME_FORMAT_MBOX, GMIME_CONTENT_STORAGE_SOURCE, &error));
-			g_assert_error (error, GMIME_ERROR, EIO);
+				GMIME_FORMAT_MBOX, GMIME_CONTENT_STORAGE_SOURCE, NULL, &error));
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 			g_clear_error (&error);
 			g_assert_cmpint (g_mime_parser_get_format (parser), ==, GMIME_FORMAT_MESSAGE);
 			g_assert_null (construct_compliance_model (parser, NULL, operation, &error));
-			g_assert_error (error, GMIME_ERROR, EIO);
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 			g_clear_error (&error);
 			g_assert_cmpuint (issues->len, ==, count);
 			g_assert_cmpuint (input->reads, ==, reads);
@@ -4527,7 +4542,7 @@ test_parser_compliance_errors (void)
 		for (offset = 0; offset < 2; offset++) {
 			const char *invalid = offset ? wire : "invalid";
 			int code = offset ? GMIME_ERROR_HEADER_TOO_LONG : GMIME_ERROR_PARSE_ERROR;
-			GMimeStream *input = g_mime_stream_mem_new_with_buffer (invalid, strlen (invalid));
+			GMimeStream *input = g_mime_stream_mem_new_with_buffer (invalid, strlen (invalid), NULL);
 			GMimeParser *parser = g_mime_parser_new_with_stream (input);
 			GMimeParserOptions *options = g_mime_parser_options_new ();
 			ParserLogger logger = { .parser = parser, .issues = issues };
@@ -4617,6 +4632,24 @@ test_gpgme_adapter_errors (void)
 		g_assert_no_error (error);
 	}
 	testsuite_check_passed ();
+
+	testsuite_check ("GPGME operations retain the stream's original write error");
+	{
+		gpgme_ctx_t ctx = test_crypto_context (GPGME_PROTOCOL_OpenPGP);
+		ModelOutput *output = g_object_new (model_output_get_type (), NULL);
+		ModelInput *input = new_input ("data", 4, 1);
+		GError *error = NULL;
+
+		output->reject_write = TRUE;
+		g_assert_false (g_mime_gpgme_verify (ctx, GMIME_STREAM (input), NULL, GMIME_STREAM (output), NULL, &error));
+		g_assert_error (error, G_FILE_ERROR, G_FILE_ERROR_NOSPC);
+		g_assert_cmpstr (error->message, ==, "Writer test destination full");
+		g_clear_error (&error);
+		g_object_unref (input);
+		g_object_unref (output);
+		gpgme_release (ctx);
+	}
+	testsuite_check_passed ();
 }
 
 static GByteArray *verify_content_bytes, *verify_signature_bytes;
@@ -4643,6 +4676,10 @@ gmime_test_op_verify (gpgme_ctx_t ctx, gpgme_data_t signature, gpgme_data_t sign
 		      gpgme_data_t plaintext)
 {
 	g_assert_cmpint (gpgme_get_offline (ctx), ==, 1);
+	if (plaintext) {
+		g_assert_cmpint (gpgme_data_write (plaintext, "data", 4), ==, -1);
+		return gpgme_error (GPG_ERR_GENERAL);
+	}
 	verify_calls++;
 	g_clear_pointer (&verify_content_bytes, g_byte_array_unref);
 	g_clear_pointer (&verify_signature_bytes, g_byte_array_unref);
@@ -4662,13 +4699,13 @@ G_DEFINE_TYPE (ModelVerifyMultipart, model_verify_multipart, GMIME_TYPE_MULTIPAR
 
 static ssize_t
 model_verify_multipart_write (GMimeEntity *entity, GMimeFormatOptions *options,
-			      gboolean content_only, GMimeStream *stream)
+			      gboolean content_only, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	ModelVerifyMultipart *multipart = (ModelVerifyMultipart *) entity;
 
 	/* Inject output failures into the real writer with verification options. */
 	return GMIME_ENTITY_CLASS (model_verify_multipart_parent_class)->write_to_stream (
-		entity, options, content_only, multipart->output ? multipart->output : stream);
+		entity, options, content_only, multipart->output ? multipart->output : stream, cancellable, error);
 }
 
 static void
@@ -4687,7 +4724,7 @@ new_model_signed (GMimeEntity *content)
 {
 	GMimeMultipartSigned *signed_part = g_mime_multipart_signed_new ();
 	GMimePart *signature = g_mime_part_new_with_type ("application", "pgp-signature");
-	GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("c2lnAGJ5dGVz", 12);
+	GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("c2lnAGJ5dGVz", 12, NULL);
 	GMimeContent *wrapper = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_BASE64);
 
 	g_mime_part_set_content (signature, wrapper);
@@ -4709,7 +4746,7 @@ serialize_verify_content (GMimeEntity *entity)
 	ssize_t written;
 
 	g_mime_format_options_set_newline_format (options, GMIME_NEWLINE_FORMAT_DOS);
-	written = g_mime_entity_write_to_stream (entity, options, stream);
+	written = g_mime_entity_write_to_stream (entity, options, stream, NULL, NULL);
 	g_assert_cmpint (written, >=, 0);
 	bytes = g_byte_array_ref (g_mime_stream_mem_get_byte_array ((GMimeStreamMem *) stream));
 	g_assert_cmpint (written, ==, bytes->len);
@@ -4762,10 +4799,10 @@ test_signature_markers (void)
 
 				parser = g_mime_parser_new_with_stream_and_storage ((GMimeStream *) input,
 					GMIME_FORMAT_MESSAGE, mode ? GMIME_CONTENT_STORAGE_SOURCE :
-					GMIME_CONTENT_STORAGE_MEMORY, &error);
+					GMIME_CONTENT_STORAGE_MEMORY, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (parser);
-				entity = g_mime_parser_construct_part (parser, NULL, &error);
+				entity = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_true (GMIME_IS_MULTIPART (entity));
 				multipart = (GMimeMultipart *) entity;
@@ -4810,7 +4847,7 @@ test_signature_markers (void)
 		ModelInput *input = new_input (text, sizeof (text) - 1, 1);
 		GMimeParser *parser = g_mime_parser_new_with_stream ((GMimeStream *) input);
 		GError *error = NULL;
-		GMimeEntity *entity = g_mime_parser_construct_part (parser, NULL, &error);
+		GMimeEntity *entity = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 		GMimeContent *content;
 		GMimeMultipartSigned *signed_part;
 		gpgme_verify_result_t signatures = NULL;
@@ -4886,7 +4923,7 @@ test_signature_markers (void)
 				g_assert_false (g_mime_multipart_signed_verify (signed_part, ctx, &signatures, &error));
 				if (offset < length) {
 					g_assert_null (signatures);
-					g_assert_error (error, GMIME_ERROR, EIO);
+					g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 					g_assert_cmpuint (verify_calls, ==, calls);
 					g_clear_error (&error);
 				} else {
@@ -4916,8 +4953,6 @@ test_signature_markers (void)
 		gpgme_verify_result_t signatures = NULL;
 		GError *error = NULL;
 		guint calls = verify_calls;
-		int code = GMIME_ERROR_PARSE_ERROR;
-
 		if (mode < 2) {
 			GMimeEntity *invalid = mode ? (GMimeEntity *) g_mime_multipart_new () :
 				(GMimeEntity *) g_mime_part_new ();
@@ -4935,11 +4970,13 @@ test_signature_markers (void)
 				input->fail_reset_after = (fault - 2) / 2;
 			input->unset_errno = (mode & 1) != 0;
 			g_mime_part_set_content ((fault & 1) ? (GMimePart *) signature : part, content);
-			code = input->unset_errno ? GMIME_ERROR_GENERAL : EIO;
 		}
 		g_assert_false (g_mime_multipart_signed_verify (signed_part, ctx, &signatures, &error));
 		g_assert_null (signatures);
-		g_assert_error (error, GMIME_ERROR, code);
+		if (mode < 2)
+			g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
+		else
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 		g_assert_cmpuint (verify_calls, ==, calls);
 		g_clear_error (&error);
 		g_object_unref (content);
@@ -4962,8 +4999,8 @@ serialize_writer (GMimeEntity *entity, GMimeFormatOptions *options, gboolean con
 	GByteArray *bytes;
 	ssize_t written;
 
-	written = content_only ? g_mime_entity_write_content_to_stream (entity, options, stream) :
-		g_mime_entity_write_to_stream (entity, options, stream);
+	written = content_only ? g_mime_entity_write_content_to_stream (entity, options, stream, NULL, NULL) :
+		g_mime_entity_write_to_stream (entity, options, stream, NULL, NULL);
 	bytes = g_byte_array_ref (g_mime_stream_mem_get_byte_array ((GMimeStreamMem *) stream));
 	g_assert_cmpint (written, ==, bytes->len);
 	g_object_unref (stream);
@@ -4981,7 +5018,7 @@ test_writer_depth (void)
 		for (dos = 0; dos < 2; dos++) {
 			GMimeFormatOptions *options = g_mime_format_options_new ();
 			GMimePart *leaf = g_mime_part_new_with_type ("application", "octet-stream");
-			GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("A\0B\nC\rD", 7);
+			GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("A\0B\nC\rD", 7, NULL);
 			GMimeContent *content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_BINARY);
 			GPtrArray *entities = g_ptr_array_new ();
 			GByteArray *flags = g_byte_array_new ();
@@ -5044,7 +5081,7 @@ test_writer_depth (void)
 			g_byte_array_unref (bytes);
 			output->limit = expected->len / 2;
 			errno = 0;
-			g_assert_cmpint (g_mime_entity_write_to_stream (root, options, (GMimeStream *) output), ==, -1);
+			g_assert_cmpint (g_mime_entity_write_to_stream (root, options, (GMimeStream *) output, NULL, NULL), ==, -1);
 			g_assert_cmpint (errno, ==, EIO);
 			for (i = 0; i < entities->len; i++) {
 				GMimeEntityPrivate *priv = _g_mime_entity_get_private ((GMimeEntity *) entities->pdata[i]);
@@ -5212,7 +5249,7 @@ static GMimeEntity *
 new_destruction_tree (guint kind, guint depth, ModelDestruction *state)
 {
 	GMimePart *leaf = g_mime_part_new_with_type ("application", "octet-stream");
-	GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("A\0B\nC\rD", 7);
+	GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("A\0B\nC\rD", 7, NULL);
 	GMimeContent *content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_BINARY);
 	GMimeEntity *root = (GMimeEntity *) leaf;
 	guint i;
@@ -5492,7 +5529,7 @@ typedef GMimePartClass ModelWriterPartClass;
 G_DEFINE_TYPE (ModelWriterPart, model_writer_part, GMIME_TYPE_PART)
 
 static ssize_t
-model_writer_part_write (GMimeEntity *entity, GMimeFormatOptions *options, gboolean content_only, GMimeStream *stream)
+model_writer_part_write (GMimeEntity *entity, GMimeFormatOptions *options, gboolean content_only, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	ModelWriterPart *part = (ModelWriterPart *) entity;
 
@@ -5502,6 +5539,7 @@ model_writer_part_write (GMimeEntity *entity, GMimeFormatOptions *options, gbool
 	part->hidden = g_mime_format_options_is_hidden_header (options, "X-Test");
 	if (part->fail) {
 		errno = EACCES;
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Custom writer denied");
 		return -1;
 	}
 	if (part->nested) {
@@ -5509,7 +5547,7 @@ model_writer_part_write (GMimeEntity *entity, GMimeFormatOptions *options, gbool
 
 		g_byte_array_unref (bytes);
 	}
-	return GMIME_ENTITY_CLASS (model_writer_part_parent_class)->write_to_stream (entity, options, content_only, stream);
+	return GMIME_ENTITY_CLASS (model_writer_part_parent_class)->write_to_stream (entity, options, content_only, stream, cancellable, error);
 }
 
 static void
@@ -5533,7 +5571,7 @@ test_writer_dispatch (void)
 	GMimeMultipart *multipart = g_mime_multipart_new_with_subtype ("signed");
 	ModelWriterPart *part = g_object_new (model_writer_part_get_type (), NULL);
 	ModelWriterPart *nested = g_object_new (model_writer_part_get_type (), NULL);
-	GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("body", 4);
+	GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("body", 4, NULL);
 	GMimeContent *content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	GMimeContentType *type = g_mime_content_type_new ("text", "plain");
 	GMimeMessage *message = g_mime_message_new (FALSE);
@@ -5572,9 +5610,28 @@ test_writer_dispatch (void)
 	g_byte_array_unref (bytes);
 
 	output = g_object_new (model_output_get_type (), NULL);
+	{
+		GCancellable *cancellable = g_cancellable_new ();
+		GError *error = NULL;
+
+		output->cancel_on_write = TRUE;
+		g_assert_cmpint (g_mime_entity_write_to_stream ((GMimeEntity *) multipart, options,
+				 (GMimeStream *) output, cancellable, &error), ==, -1);
+		g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+		g_assert_cmpuint (output->written, >, 0);
+		g_clear_error (&error);
+		g_object_unref (cancellable);
+		output->cancel_on_write = FALSE;
+
+		output->reject_write = TRUE;
+		g_assert_cmpint (g_mime_content_decode_to_stream (content, (GMimeStream *) output, NULL, &error), ==, -1);
+		g_assert_error (error, G_FILE_ERROR, G_FILE_ERROR_NOSPC);
+		g_clear_error (&error);
+		output->reject_write = FALSE;
+	}
 	part->fail = TRUE;
 	errno = 0;
-	g_assert_cmpint (g_mime_entity_write_to_stream ((GMimeEntity *) multipart, options, (GMimeStream *) output), ==, -1);
+	g_assert_cmpint (g_mime_entity_write_to_stream ((GMimeEntity *) multipart, options, (GMimeStream *) output, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EACCES);
 	part->fail = FALSE;
 	bytes = serialize_writer ((GMimeEntity *) part, options, FALSE);
@@ -5604,7 +5661,7 @@ test_writer_dispatch (void)
 	output->written = 0;
 	output->limit = 0;
 	errno = 0;
-	g_assert_cmpint (g_mime_entity_write_content_to_stream ((GMimeEntity *) message, options, (GMimeStream *) output), ==, -1);
+	g_assert_cmpint (g_mime_entity_write_content_to_stream ((GMimeEntity *) message, options, (GMimeStream *) output, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EIO);
 	g_assert_true (part_priv->ensure_newline);
 	g_assert_false (message_priv->ensure_newline);
@@ -5663,14 +5720,14 @@ test_message_header_writing (void)
 
 	testsuite_check ("Headers-only message output preserves merged order, raw fields and parsed separators");
 	for (i = 0; i < G_N_ELEMENTS (cases); i++) {
-		GMimeStream *input = g_mime_stream_mem_new_with_buffer (cases[i].wire, strlen (cases[i].wire));
+		GMimeStream *input = g_mime_stream_mem_new_with_buffer (cases[i].wire, strlen (cases[i].wire), NULL);
 		GMimeParser *parser = g_mime_parser_new ();
 		GMimeMessage *message;
 
 		g_assert_true (g_mime_parser_init_with_stream_and_storage (parser, input,
-			GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_MEMORY, &error));
+			GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_MEMORY, NULL, &error));
 		g_assert_no_error (error);
-		message = g_mime_parser_construct_message (parser, NULL, &error);
+		message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (message);
 		for (format = 0; format < 3; format++) {
@@ -5709,16 +5766,16 @@ test_message_header_writing (void)
 					gsize offset;
 
 					g_mime_format_options_set_ensure_newline (options, ensure);
-					written = g_mime_message_write_headers_to_stream (message, selected, output);
+					written = g_mime_message_write_headers_to_stream (message, selected, output, NULL, NULL);
 					g_assert_cmpint (written, ==, expected->len);
 					g_assert_cmpmem (bytes->data, bytes->len, expected->str, expected->len);
 					full = serialize_writer ((GMimeEntity *) message, selected, FALSE);
 					g_assert_cmpuint (full->len, >=, bytes->len);
 					g_assert_cmpmem (full->data, bytes->len, bytes->data, bytes->len);
 					g_byte_array_unref (full);
-					g_assert_cmpint (g_mime_message_write_headers_to_stream (message, selected, output), ==, written);
+					g_assert_cmpint (g_mime_message_write_headers_to_stream (message, selected, output, NULL, NULL), ==, written);
 					g_assert_cmpmem (bytes->data + written, written, expected->str, expected->len);
-					g_assert_cmpint (g_mime_stream_write (output, "!", 1), ==, 1);
+					g_assert_cmpint (g_mime_stream_write (output, "!", 1, NULL, NULL), ==, 1);
 					g_object_unref (output);
 					for (offset = 0; offset <= expected->len; offset++) {
 						ModelOutput *limited = g_object_new (model_output_get_type (), NULL);
@@ -5727,7 +5784,7 @@ test_message_header_writing (void)
 						limited->chunk = 1;
 						limited->fail_flush = TRUE;
 						errno = 0;
-						written = g_mime_message_write_headers_to_stream (message, selected, (GMimeStream *) limited);
+						written = g_mime_message_write_headers_to_stream (message, selected, (GMimeStream *) limited, NULL, NULL);
 						g_assert_cmpint (written, ==, offset < expected->len ? -1 : (ssize_t) expected->len);
 						g_assert_cmpint (errno, ==, offset < expected->len ? EIO : 0);
 						g_assert_cmpuint (limited->written, ==, offset);
@@ -5750,7 +5807,7 @@ test_message_header_writing (void)
 		for (append = 0; append < 2; append++) {
 			for (separator = 0; separator < 2; separator++) {
 				char *wire = g_strconcat ("X: first\nContent-Type: text/plain\n", separator ? "\nbody" : "", NULL);
-				GMimeStream *input = g_mime_stream_mem_new_with_buffer (wire, strlen (wire));
+				GMimeStream *input = g_mime_stream_mem_new_with_buffer (wire, strlen (wire), NULL);
 				GMimeParser *parser = g_mime_parser_new ();
 				GMimeMessage *message;
 				GMimeStream *output = g_mime_stream_mem_new ();
@@ -5759,9 +5816,9 @@ test_message_header_writing (void)
 				char *expected, *headers;
 
 				g_assert_true (g_mime_parser_init_with_stream_and_storage (parser, input,
-					GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_MEMORY, &error));
+					GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_MEMORY, NULL, &error));
 				g_assert_no_error (error);
-				message = g_mime_parser_construct_message (parser, NULL, &error);
+				message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 				g_assert_no_error (error);
 				if (prepend) {
 					GMimeEntityPrivate *priv = _g_mime_entity_get_private ((GMimeEntity *) message);
@@ -5775,7 +5832,7 @@ test_message_header_writing (void)
 					separator ? "\n" : "", NULL);
 				g_mime_format_options_clear_hidden_headers (options);
 				g_mime_format_options_set_newline_format (options, GMIME_NEWLINE_FORMAT_UNIX);
-				g_assert_cmpint (g_mime_message_write_headers_to_stream (message, options, output), ==, strlen (expected));
+				g_assert_cmpint (g_mime_message_write_headers_to_stream (message, options, output, NULL, NULL), ==, strlen (expected));
 				g_assert_cmpmem (bytes->data, bytes->len, expected, strlen (expected));
 				headers = g_mime_entity_get_headers ((GMimeEntity *) message, options);
 				g_assert_cmpuint (strlen (headers), ==, strlen (expected) - separator);
@@ -5824,7 +5881,7 @@ test_message_header_writing (void)
 		reads = input->reads;
 		seeks = input->seeks;
 		resets = input->resets;
-		g_assert_cmpint (g_mime_message_write_headers_to_stream (message, options, output), ==, sizeof (expected) - 1);
+		g_assert_cmpint (g_mime_message_write_headers_to_stream (message, options, output, NULL, NULL), ==, sizeof (expected) - 1);
 		g_assert_cmpmem (bytes->data, bytes->len, expected, sizeof (expected) - 1);
 		g_assert_cmpuint (body->calls, ==, 0);
 		g_assert_cmpuint (input->reads, ==, reads);
@@ -5839,22 +5896,23 @@ test_message_header_writing (void)
 		g_assert_true (g_mime_format_options_get_ensure_newline (options));
 		for (mode = 0; mode < 2; mode++) {
 			ModelOutput *limited = g_object_new (model_output_get_type (), NULL);
+			GError *error = NULL;
 
 			limited->limit = 0;
 			limited->zero_write = mode == 0;
 			limited->unset_errno = mode == 1;
-			errno = EBUSY;
-			g_assert_cmpint (g_mime_message_write_headers_to_stream (message, options, (GMimeStream *) limited), ==, -1);
-			g_assert_cmpint (errno, ==, mode == 0 ? EIO : 0);
+			g_assert_cmpint (g_mime_message_write_headers_to_stream (message, options, (GMimeStream *) limited, NULL, &error), ==, -1);
+			g_assert_error (error, G_IO_ERROR, G_IO_ERROR_FAILED);
+			g_clear_error (&error);
 			g_assert_cmpuint (body->calls, ==, 0);
 			g_assert_cmpuint (limited->closes, ==, 0);
 			g_object_unref (limited);
 		}
 		errno = 0;
-		g_assert_cmpint (g_mime_entity_write_to_stream ((GMimeEntity *) message, options, output), ==, -1);
+		g_assert_cmpint (g_mime_entity_write_to_stream ((GMimeEntity *) message, options, output, NULL, NULL), ==, -1);
 		g_assert_cmpint (errno, ==, EACCES);
 		g_assert_cmpuint (body->calls, ==, 1);
-		g_assert_cmpint (g_mime_message_write_headers_to_stream (message, options, output), ==, sizeof (expected) - 1);
+		g_assert_cmpint (g_mime_message_write_headers_to_stream (message, options, output, NULL, NULL), ==, sizeof (expected) - 1);
 		g_assert_cmpuint (body->calls, ==, 1);
 		g_assert_cmpuint (input->reads, ==, reads);
 		g_assert_cmpuint (input->seeks, ==, seeks);
@@ -5862,10 +5920,10 @@ test_message_header_writing (void)
 		g_assert_true (message_priv->ensure_newline);
 		g_assert_false (body_priv->ensure_newline);
 		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*GMIME_IS_MESSAGE (message)*");
-		g_assert_cmpint (g_mime_message_write_headers_to_stream (NULL, options, output), ==, -1);
+		g_assert_cmpint (g_mime_message_write_headers_to_stream (NULL, options, output, NULL, NULL), ==, -1);
 		g_test_assert_expected_messages ();
 		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*GMIME_IS_STREAM (stream)*");
-		g_assert_cmpint (g_mime_message_write_headers_to_stream (message, options, NULL), ==, -1);
+		g_assert_cmpint (g_mime_message_write_headers_to_stream (message, options, NULL, NULL, NULL), ==, -1);
 		g_test_assert_expected_messages ();
 		g_object_unref (output);
 		g_object_unref (type);
@@ -5894,7 +5952,7 @@ typedef GMimePartClass ModelFilePartClass;
 G_DEFINE_TYPE (ModelFilePart, model_file_part, GMIME_TYPE_PART)
 
 static ssize_t
-model_file_part_write (GMimeEntity *entity, GMimeFormatOptions *options, gboolean content_only, GMimeStream *stream)
+model_file_part_write (GMimeEntity *entity, GMimeFormatOptions *options, gboolean content_only, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	ModelFilePart *part = (ModelFilePart *) entity;
 
@@ -5903,8 +5961,10 @@ model_file_part_write (GMimeEntity *entity, GMimeFormatOptions *options, gboolea
 	part->content_only = content_only;
 	part->calls++;
 	if (part->failure == 1 || part->failure == 2) {
-		g_assert_cmpint (g_mime_stream_write (stream, "prefix", 6), ==, 6);
+		g_assert_cmpint (g_mime_stream_write (stream, "prefix", 6, cancellable, error), ==, 6);
 		errno = part->failure == 1 ? EACCES : 0;
+		g_set_error_literal (error, G_IO_ERROR, part->failure == 1 ? G_IO_ERROR_PERMISSION_DENIED : G_IO_ERROR_FAILED,
+				     "Custom writer failed after prefix");
 		return -1;
 	}
 #ifdef __linux__
@@ -5924,10 +5984,13 @@ model_file_part_write (GMimeEntity *entity, GMimeFormatOptions *options, gboolea
 
 		g_assert_cmpint (close (fileno (stream_priv->fp)), ==, 0);
 		errno = part->failure == 5 ? EACCES : 0;
+		if (part->failure != 4)
+			g_set_error_literal (error, G_IO_ERROR, part->failure == 5 ? G_IO_ERROR_PERMISSION_DENIED : G_IO_ERROR_FAILED,
+					     "Custom writer failed with closed descriptor");
 		return part->failure == 4 ? 0 : -1;
 	}
 #endif
-	return GMIME_ENTITY_CLASS (model_file_part_parent_class)->write_to_stream (entity, options, content_only, stream);
+	return GMIME_ENTITY_CLASS (model_file_part_parent_class)->write_to_stream (entity, options, content_only, stream, cancellable, error);
 }
 
 static void
@@ -5965,7 +6028,7 @@ test_file_writing (void)
 	GMimeFormatOptions *options = g_mime_format_options_new ();
 	GError *error = NULL;
 	ModelFilePart *custom = g_object_new (model_file_part_get_type (), NULL);
-	GMimeStream *content_stream = g_mime_stream_mem_new_with_buffer ("body", 4);
+	GMimeStream *content_stream = g_mime_stream_mem_new_with_buffer ("body", 4, NULL);
 	GMimeContent *content = g_mime_content_new_with_stream (content_stream, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	char *directory, *filename, *missing, *actual;
 	gsize length;
@@ -5981,15 +6044,15 @@ test_file_writing (void)
 	for (i = 0; i < G_N_ELEMENTS (cases); i++) {
 		for (message = 0; message < 2; message++) {
 			GMimeStream *input = g_mime_stream_mem_new_with_buffer (cases[i],
-				i == 0 ? sizeof (binary) - 1 : strlen (cases[i]));
+				i == 0 ? sizeof (binary) - 1 : strlen (cases[i]), NULL);
 			GMimeParser *parser = g_mime_parser_new ();
 			GMimeEntity *entity;
 
 			g_assert_true (g_mime_parser_init_with_stream_and_storage (parser, input,
-				GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_MEMORY, &error));
+				GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_MEMORY, NULL, &error));
 			g_assert_no_error (error);
-			entity = message ? (GMimeEntity *) g_mime_parser_construct_message (parser, NULL, &error) :
-				g_mime_parser_construct_part (parser, NULL, &error);
+			entity = message ? (GMimeEntity *) g_mime_parser_construct_message (parser, NULL, NULL, &error) :
+				g_mime_parser_construct_part (parser, NULL, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (entity);
 			g_object_unref (parser);
@@ -6007,9 +6070,9 @@ test_file_writing (void)
 						for (repeat = 0; repeat < 2; repeat++) {
 							g_assert_true (g_file_set_contents (filename, "stale data", 10, &error));
 							if (content_only)
-								g_assert_true (g_mime_entity_write_content_to_file (entity, selected, filename, &error));
+								g_assert_true (g_mime_entity_write_content_to_file (entity, selected, filename, NULL, &error));
 							else
-								g_assert_true (g_mime_entity_write_to_file (entity, selected, filename, &error));
+								g_assert_true (g_mime_entity_write_to_file (entity, selected, filename, NULL, &error));
 							g_assert_no_error (error);
 							g_assert_true (g_file_get_contents (filename, &actual, &length, &error));
 							g_assert_cmpmem (actual, length, expected->data, expected->len);
@@ -6027,31 +6090,40 @@ test_file_writing (void)
 
 	testsuite_check ("File writers validate arguments before truncation and report open errors");
 	g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*GMIME_IS_ENTITY (object)*");
-	g_assert_false (g_mime_entity_write_to_file (NULL, NULL, filename, &error));
+	g_assert_false (g_mime_entity_write_to_file (NULL, NULL, filename, NULL, &error));
 	g_test_assert_expected_messages ();
 	g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*filename != NULL*");
-	g_assert_false (g_mime_entity_write_content_to_file ((GMimeEntity *) custom, NULL, NULL, &error));
+	g_assert_false (g_mime_entity_write_content_to_file ((GMimeEntity *) custom, NULL, NULL, NULL, &error));
 	g_test_assert_expected_messages ();
 	g_assert_null (error);
 	g_assert_true (g_file_set_contents (filename, "untouched", 9, &error));
+	{
+		GCancellable *cancellable = g_cancellable_new ();
+
+		g_cancellable_cancel (cancellable);
+		g_assert_false (g_mime_entity_write_to_file ((GMimeEntity *) custom, NULL, filename, cancellable, &error));
+		g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+		g_clear_error (&error);
+		g_object_unref (cancellable);
+	}
 	g_set_error_literal (&error, GMIME_ERROR, GMIME_ERROR_GENERAL, "existing error");
 	g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*error == NULL || *error == NULL*");
-	g_assert_false (g_mime_entity_write_to_file ((GMimeEntity *) custom, NULL, filename, &error));
+	g_assert_false (g_mime_entity_write_to_file ((GMimeEntity *) custom, NULL, filename, NULL, &error));
 	g_test_assert_expected_messages ();
 	g_clear_error (&error);
 	g_assert_true (g_file_get_contents (filename, &actual, &length, &error));
 	g_assert_cmpmem (actual, length, "untouched", 9);
 	g_free (actual);
-	g_assert_false (g_mime_entity_write_to_file ((GMimeEntity *) custom, NULL, missing, &error));
+	g_assert_false (g_mime_entity_write_to_file ((GMimeEntity *) custom, NULL, missing, NULL, &error));
 	g_assert_error (error, GMIME_ERROR, ENOENT);
 	g_assert_nonnull (strstr (error->message, missing));
 	g_clear_error (&error);
-	g_assert_false (g_mime_entity_write_content_to_file ((GMimeEntity *) custom, NULL, directory, &error));
+	g_assert_false (g_mime_entity_write_content_to_file ((GMimeEntity *) custom, NULL, directory, NULL, &error));
 	g_assert_nonnull (error);
 	g_assert_cmpuint (error->domain, ==, GMIME_ERROR);
 	g_assert_cmpint (error->code, >, 0);
 	g_clear_error (&error);
-	g_assert_false (g_mime_entity_write_to_file ((GMimeEntity *) custom, NULL, missing, NULL));
+	g_assert_false (g_mime_entity_write_to_file ((GMimeEntity *) custom, NULL, missing, NULL, NULL));
 	g_assert_cmpuint (custom->calls, ==, 0);
 	testsuite_check_passed ();
 
@@ -6068,9 +6140,9 @@ test_file_writing (void)
 			guint calls = custom->calls;
 
 			if (content_only)
-				g_assert_true (g_mime_entity_write_content_to_file ((GMimeEntity *) custom, selected, filename, &error));
+				g_assert_true (g_mime_entity_write_content_to_file ((GMimeEntity *) custom, selected, filename, NULL, &error));
 			else
-				g_assert_true (g_mime_entity_write_to_file ((GMimeEntity *) custom, selected, filename, &error));
+				g_assert_true (g_mime_entity_write_to_file ((GMimeEntity *) custom, selected, filename, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_cmpuint (custom->calls, ==, calls + 1);
 			g_assert_true (custom->options == selected);
@@ -6078,7 +6150,7 @@ test_file_writing (void)
 			custom_priv = _g_mime_stream_file_get_private (GMIME_STREAM_FILE (custom->stream));
 
 			g_assert_null (custom_priv->fp);
-			g_assert_cmpint (g_mime_stream_close (custom->stream), ==, 0);
+			g_assert_cmpint (g_mime_stream_close (custom->stream, NULL, NULL), ==, 0);
 			g_assert_true (g_file_get_contents (filename, &actual, &length, &error));
 			g_assert_cmpmem (actual, length, expected->data, expected->len);
 			if (format || content_only)
@@ -6103,32 +6175,32 @@ test_file_writing (void)
 
 			errno = EBUSY;
 			if (content_only)
-				g_assert_false (g_mime_entity_write_content_to_file ((GMimeEntity *) custom, options, filename, &error));
+				g_assert_false (g_mime_entity_write_content_to_file ((GMimeEntity *) custom, options, filename, NULL, &error));
 			else
-				g_assert_false (g_mime_entity_write_to_file ((GMimeEntity *) custom, options, filename, &error));
+				g_assert_false (g_mime_entity_write_to_file ((GMimeEntity *) custom, options, filename, NULL, &error));
 			g_assert_cmpint (errno, ==, code == GMIME_ERROR_GENERAL ? 0 : code);
-			g_assert_error (error, GMIME_ERROR, code);
+			g_assert_error (error, G_IO_ERROR, (code == GMIME_ERROR_GENERAL ? G_IO_ERROR_FAILED : g_io_error_from_errno (code)));
 			g_assert_nonnull (strstr (error->message, operation));
 			g_assert_nonnull (strstr (error->message, filename));
 			g_clear_error (&error);
 			stream_file_priv = _g_mime_stream_file_get_private (GMIME_STREAM_FILE (custom->stream));
 
 			g_assert_null (stream_file_priv->fp);
-			g_assert_cmpint (g_mime_stream_close (custom->stream), ==, 0);
+			g_assert_cmpint (g_mime_stream_close (custom->stream, NULL, NULL), ==, 0);
 			g_assert_true (g_file_get_contents (filename, &actual, &length, &error));
 			g_assert_cmpmem (actual, length, "prefix", i < 3 ? 6 : 0);
 			g_free (actual);
 		}
 	}
-	g_assert_false (g_mime_entity_write_to_file ((GMimeEntity *) custom, options, filename, NULL));
+	g_assert_false (g_mime_entity_write_to_file ((GMimeEntity *) custom, options, filename, NULL, NULL));
 	custom->failure = 0;
-	g_assert_true (g_mime_entity_write_to_file ((GMimeEntity *) custom, options, filename, &error));
+	g_assert_true (g_mime_entity_write_to_file ((GMimeEntity *) custom, options, filename, NULL, &error));
 	g_assert_no_error (error);
 #ifdef __linux__
-	g_assert_false (g_mime_entity_write_to_file ((GMimeEntity *) custom, options, "/dev/full", &error));
-	g_assert_error (error, GMIME_ERROR, ENOSPC);
+	g_assert_false (g_mime_entity_write_to_file ((GMimeEntity *) custom, options, "/dev/full", NULL, &error));
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NO_SPACE);
 	g_clear_error (&error);
-	g_assert_true (g_mime_entity_write_to_file ((GMimeEntity *) custom, options, "/dev/null", &error));
+	g_assert_true (g_mime_entity_write_to_file ((GMimeEntity *) custom, options, "/dev/null", NULL, &error));
 	g_assert_no_error (error);
 #endif
 	testsuite_check_passed ();
@@ -6229,7 +6301,7 @@ test_commented_parameter_messages (void)
 				GError *error = NULL;
 
 				input->nonseekable = nonseekable;
-				message = g_mime_message_load (NULL, (GMimeStream *) input, &error);
+				message = g_mime_message_load (NULL, (GMimeStream *) input, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (message);
 				body = g_mime_message_get_mime_part (message);
@@ -6297,14 +6369,14 @@ test_loading (void)
 
 				g_string_append_len (wire, cases[i], length);
 				input = new_input (wire->str, wire->len, 1);
-				g_assert_cmpint (g_mime_stream_seek (input->parent_instance.source, 4, GMIME_STREAM_SEEK_SET), ==, 4);
+				g_assert_cmpint (g_mime_stream_seek (input->parent_instance.source, 4, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 4);
 				input->nonseekable = nonseekable;
 				input->fail_seek = TRUE;
 				alive = input;
 				g_object_add_weak_pointer (G_OBJECT (input), &alive);
 				g_mime_parser_options_set_warning_callback (options, count_public_warning, warnings, NULL);
-				entity = message ? (GMimeEntity *) g_mime_message_load (options, (GMimeStream *) input, &error) :
-					g_mime_entity_load (options, (GMimeStream *) input, &error);
+				entity = message ? (GMimeEntity *) g_mime_message_load (options, (GMimeStream *) input, NULL, &error) :
+					g_mime_entity_load (options, (GMimeStream *) input, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (entity);
 				g_assert_cmpuint (input->seeks, ==, 0);
@@ -6316,7 +6388,7 @@ test_loading (void)
 				expected = serialize_writer (entity, format, FALSE);
 				g_byte_array_set_size (g_mime_stream_mem_get_byte_array (
 					(GMimeStreamMem *) input->parent_instance.source), 0);
-				g_assert_cmpint (g_mime_stream_close ((GMimeStream *) input), ==, 0);
+				g_assert_cmpint (g_mime_stream_close ((GMimeStream *) input, NULL, NULL), ==, 0);
 				g_object_unref (input);
 				g_assert_null (alive);
 				actual = serialize_writer (entity, format, FALSE);
@@ -6324,8 +6396,8 @@ test_loading (void)
 				g_byte_array_unref (actual);
 
 				g_assert_true (g_file_set_contents (filename, cases[i], length, &error));
-				file_entity = message ? (GMimeEntity *) g_mime_message_load_from_file (NULL, filename, &error) :
-					g_mime_entity_load_from_file (NULL, filename, &error);
+				file_entity = message ? (GMimeEntity *) g_mime_message_load_from_file (NULL, filename, NULL, &error) :
+					g_mime_entity_load_from_file (NULL, filename, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (file_entity);
 #ifdef __linux__
@@ -6356,40 +6428,39 @@ test_loading (void)
 			g_mime_parser_options_set_max_header_length (options, i == 2 ? 1 :
 				g_mime_parser_options_get_max_header_length (NULL));
 			for (from_file = 0; from_file < 2; from_file++) {
-				GMimeStream *input = g_mime_stream_mem_new_with_buffer (wire, strlen (wire));
+				GMimeStream *input = g_mime_stream_mem_new_with_buffer (wire, strlen (wire), NULL);
 				GMimeEntity *entity;
 
 				g_assert_true (g_file_set_contents (filename, wire, strlen (wire), &error));
 				if (from_file)
-					entity = message ? (GMimeEntity *) g_mime_message_load_from_file (options, filename, &error) :
-						g_mime_entity_load_from_file (options, filename, &error);
+					entity = message ? (GMimeEntity *) g_mime_message_load_from_file (options, filename, NULL, &error) :
+						g_mime_entity_load_from_file (options, filename, NULL, &error);
 				else
-					entity = message ? (GMimeEntity *) g_mime_message_load (options, input, &error) :
-						g_mime_entity_load (options, input, &error);
+					entity = message ? (GMimeEntity *) g_mime_message_load (options, input, NULL, &error) :
+						g_mime_entity_load (options, input, NULL, &error);
 				g_assert_null (entity);
 				g_assert_error (error, GMIME_ERROR, code);
 				g_clear_error (&error);
 #ifdef __linux__
 				g_assert_cmpint (find_loaded_file_descriptor (filename), ==, -1);
 #endif
-				g_assert_cmpint (g_mime_stream_reset (input), ==, 0);
+				g_assert_cmpint (g_mime_stream_reset (input, NULL, NULL), ==, 0);
 				g_object_unref (input);
 				g_assert_cmpint (g_unlink (filename), ==, 0);
 			}
 		}
-		g_assert_null (message ? (GMimeEntity *) g_mime_message_load_from_file (NULL, missing, &error) :
-			g_mime_entity_load_from_file (NULL, missing, &error));
+		g_assert_null (message ? (GMimeEntity *) g_mime_message_load_from_file (NULL, missing, NULL, &error) :
+			g_mime_entity_load_from_file (NULL, missing, NULL, &error));
 		g_assert_error (error, GMIME_ERROR, ENOENT);
 		g_assert_cmpint (errno, ==, ENOENT);
 		g_clear_error (&error);
-		g_assert_null (message ? (GMimeEntity *) g_mime_message_load_from_file (NULL, directory, &error) :
-			g_mime_entity_load_from_file (NULL, directory, &error));
+		g_assert_null (message ? (GMimeEntity *) g_mime_message_load_from_file (NULL, directory, NULL, &error) :
+			g_mime_entity_load_from_file (NULL, directory, NULL, &error));
 		g_assert_nonnull (error);
-		g_assert_cmpuint (error->domain, ==, GMIME_ERROR);
+		g_assert_true (error->domain == G_IO_ERROR || error->domain == GMIME_ERROR);
 		g_clear_error (&error);
 		for (unset = 0; unset < 2; unset++) {
 			static const char wire[] = "Subject: x\n\nbody";
-			int code = unset ? GMIME_ERROR_GENERAL : EIO;
 
 			for (i = 0; i < sizeof (wire); i++) {
 				ModelInput *input = new_input (wire, sizeof (wire) - 1, 1);
@@ -6399,10 +6470,9 @@ test_loading (void)
 				input->nonseekable = TRUE;
 				input->fail_after = i;
 				input->unset_errno = unset;
-				g_assert_null (message ? (GMimeEntity *) g_mime_message_load (NULL, (GMimeStream *) input, &error) :
-					g_mime_entity_load (NULL, (GMimeStream *) input, &error));
-				g_assert_error (error, GMIME_ERROR, code);
-				g_assert_cmpint (errno, ==, unset ? 0 : EIO);
+				g_assert_null (message ? (GMimeEntity *) g_mime_message_load (NULL, (GMimeStream *) input, NULL, &error) :
+					g_mime_entity_load (NULL, (GMimeStream *) input, NULL, &error));
+				g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 				g_clear_error (&error);
 				g_assert_cmpuint (input->seeks, ==, 0);
 				g_assert_cmpuint (input->resets, ==, 0);
@@ -6421,39 +6491,38 @@ test_loading (void)
 #endif
 
 		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*GMIME_IS_STREAM (stream)*");
-		g_assert_null (message ? (GMimeEntity *) g_mime_message_load (NULL, NULL, &error) :
-			g_mime_entity_load (NULL, NULL, &error));
+		g_assert_null (message ? (GMimeEntity *) g_mime_message_load (NULL, NULL, NULL, &error) :
+			g_mime_entity_load (NULL, NULL, NULL, &error));
 		g_test_assert_expected_messages ();
 		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*filename != NULL*");
-		g_assert_null (message ? (GMimeEntity *) g_mime_message_load_from_file (NULL, NULL, &error) :
-			g_mime_entity_load_from_file (NULL, NULL, &error));
+		g_assert_null (message ? (GMimeEntity *) g_mime_message_load_from_file (NULL, NULL, NULL, &error) :
+			g_mime_entity_load_from_file (NULL, NULL, NULL, &error));
 		g_test_assert_expected_messages ();
 		g_set_error_literal (&error, GMIME_ERROR, GMIME_ERROR_GENERAL, "existing error");
 		for (from_file = 0; from_file < 2; from_file++) {
 			g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*error == NULL || *error == NULL*");
 			if (from_file)
-				g_assert_null (message ? (GMimeEntity *) g_mime_message_load_from_file (NULL, missing, &error) :
-					g_mime_entity_load_from_file (NULL, missing, &error));
+				g_assert_null (message ? (GMimeEntity *) g_mime_message_load_from_file (NULL, missing, NULL, &error) :
+					g_mime_entity_load_from_file (NULL, missing, NULL, &error));
 			else
-				g_assert_null (message ? (GMimeEntity *) g_mime_message_load (NULL, input, &error) :
-					g_mime_entity_load (NULL, input, &error));
+				g_assert_null (message ? (GMimeEntity *) g_mime_message_load (NULL, input, NULL, &error) :
+					g_mime_entity_load (NULL, input, NULL, &error));
 			g_test_assert_expected_messages ();
 			g_assert_error (error, GMIME_ERROR, GMIME_ERROR_GENERAL);
 		}
 		g_clear_error (&error);
-		g_assert_null (message ? (GMimeEntity *) g_mime_message_load (NULL, input, NULL) :
-			g_mime_entity_load (NULL, input, NULL));
-		g_assert_null (message ? (GMimeEntity *) g_mime_message_load_from_file (NULL, missing, NULL) :
-			g_mime_entity_load_from_file (NULL, missing, NULL));
+		g_assert_null (message ? (GMimeEntity *) g_mime_message_load (NULL, input, NULL, NULL) :
+			g_mime_entity_load (NULL, input, NULL, NULL));
+		g_assert_null (message ? (GMimeEntity *) g_mime_message_load_from_file (NULL, missing, NULL, NULL) :
+			g_mime_entity_load_from_file (NULL, missing, NULL, NULL));
 		g_object_unref (input);
 #ifdef __linux__
 		g_mime_parser_options_set_max_header_length (options, g_mime_parser_options_get_max_header_length (NULL));
 		g_mime_parser_options_set_warning_callback (options, close_loaded_file_on_warning, &failure, NULL);
 		g_assert_true (g_file_set_contents (filename, cases[G_N_ELEMENTS (cases) - 1], -1, &error));
-		g_assert_null (message ? (GMimeEntity *) g_mime_message_load_from_file (options, filename, &error) :
-			g_mime_entity_load_from_file (options, filename, &error));
-		g_assert_error (error, GMIME_ERROR, EBADF);
-		g_assert_nonnull (strstr (error->message, "close"));
+		g_assert_null (message ? (GMimeEntity *) g_mime_message_load_from_file (options, filename, NULL, &error) :
+			g_mime_entity_load_from_file (options, filename, NULL, &error));
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EBADF));
 		g_assert_cmpint (errno, ==, EBADF);
 		g_assert_true (failure.closed);
 		g_clear_error (&error);
@@ -6470,8 +6539,8 @@ test_loading (void)
 			failure.closed = FALSE;
 			g_mime_parser_options_set_warning_callback (options, close_loaded_file_on_warning, &failure, NULL);
 			g_assert_true (g_file_set_contents (filename, wire->str, wire->len, &error));
-			g_assert_null (message ? (GMimeEntity *) g_mime_message_load_from_file (options, filename, &error) :
-				g_mime_entity_load_from_file (options, filename, &error));
+			g_assert_null (message ? (GMimeEntity *) g_mime_message_load_from_file (options, filename, NULL, &error) :
+				g_mime_entity_load_from_file (options, filename, NULL, &error));
 			g_assert_error (error, GMIME_ERROR, GMIME_ERROR_HEADER_TOO_LONG);
 			g_assert_null (strstr (error->message, "close"));
 			g_assert_true (failure.closed);
@@ -6521,13 +6590,13 @@ test_loading_storage (void)
 
 					g_string_append (wire, cases[i]);
 					input = new_input (wire->str, wire->len, chunk);
-					g_assert_cmpint (g_mime_stream_seek (input->parent_instance.source, 4, GMIME_STREAM_SEEK_SET), ==, 4);
+					g_assert_cmpint (g_mime_stream_seek (input->parent_instance.source, 4, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 4);
 					input->fail_seek = storage == GMIME_CONTENT_STORAGE_MEMORY;
 					alive = input;
 					g_object_add_weak_pointer (G_OBJECT (input), &alive);
 					entity = message ? (GMimeEntity *) g_mime_message_load_with_storage (NULL,
-						(GMimeStream *) input, storage, &error) :
-						g_mime_entity_load_with_storage (NULL, (GMimeStream *) input, storage, &error);
+						(GMimeStream *) input, storage, NULL, &error) :
+						g_mime_entity_load_with_storage (NULL, (GMimeStream *) input, storage, NULL, &error);
 					g_assert_no_error (error);
 					g_assert_nonnull (entity);
 					g_assert_cmpuint (input->bytes_read, ==, strlen (cases[i]));
@@ -6541,7 +6610,7 @@ test_loading_storage (void)
 					actual = serialize_writer (entity, format, FALSE);
 					g_assert_cmpmem (actual->data, actual->len, expected->data, expected->len);
 					g_byte_array_unref (actual);
-					g_assert_cmpint (g_mime_stream_reset ((GMimeStream *) input), ==, 0);
+					g_assert_cmpint (g_mime_stream_reset ((GMimeStream *) input, NULL, NULL), ==, 0);
 					g_object_unref (input);
 					if (storage == GMIME_CONTENT_STORAGE_SOURCE)
 						g_assert_nonnull (alive);
@@ -6566,8 +6635,8 @@ test_loading_storage (void)
 			ModelInput *input = new_input (cases[0], strlen (cases[0]), 1);
 			GByteArray *source = g_mime_stream_mem_get_byte_array ((GMimeStreamMem *) input->parent_instance.source);
 			GMimeEntity *entity = message ? (GMimeEntity *) g_mime_message_load_with_storage (
-				NULL, (GMimeStream *) input, storage, &error) :
-				g_mime_entity_load_with_storage (NULL, (GMimeStream *) input, storage, &error);
+				NULL, (GMimeStream *) input, storage, NULL, &error) :
+				g_mime_entity_load_with_storage (NULL, (GMimeStream *) input, storage, NULL, &error);
 			GMimeEntity *body;
 			GByteArray *actual;
 
@@ -6582,7 +6651,7 @@ test_loading_storage (void)
 				g_assert_cmpmem (actual->data, actual->len, "body", 4);
 			g_byte_array_unref (actual);
 			g_object_unref (entity);
-			g_assert_cmpint (g_mime_stream_reset ((GMimeStream *) input), ==, 0);
+			g_assert_cmpint (g_mime_stream_reset ((GMimeStream *) input, NULL, NULL), ==, 0);
 			g_object_unref (input);
 		}
 	}
@@ -6594,8 +6663,7 @@ test_loading_storage (void)
 			for (i = 0; i < 3; i++) {
 				ModelInput *input = new_input (cases[0], strlen (cases[0]), 1);
 				gpointer alive = input;
-				int code = i == 0 ? ESPIPE : unset ?
-					(i == 1 ? GMIME_ERROR_NOT_SUPPORTED : GMIME_ERROR_GENERAL) : EIO;
+				int errsv = i == 0 ? ESPIPE : EIO;
 
 				g_object_add_weak_pointer (G_OBJECT (input), &alive);
 				input->nonseekable = i == 0;
@@ -6603,17 +6671,16 @@ test_loading_storage (void)
 				input->fail_substream = i == 2;
 				input->unset_errno = unset;
 				g_assert_null (message ? (GMimeEntity *) g_mime_message_load_with_storage (NULL,
-					(GMimeStream *) input, GMIME_CONTENT_STORAGE_SOURCE, &error) :
-					g_mime_entity_load_with_storage (NULL, (GMimeStream *) input, GMIME_CONTENT_STORAGE_SOURCE, &error));
-				g_assert_error (error, GMIME_ERROR, code);
-				g_assert_cmpint (errno, ==, i == 0 ? ESPIPE : unset ? 0 : EIO);
+					(GMimeStream *) input, GMIME_CONTENT_STORAGE_SOURCE, NULL, &error) :
+					g_mime_entity_load_with_storage (NULL, (GMimeStream *) input, GMIME_CONTENT_STORAGE_SOURCE, NULL, &error));
+				g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (errsv));
 				g_clear_error (&error);
 				if (i < 2) {
 					g_assert_cmpuint (input->reads, ==, 0);
 					g_assert_cmpuint (input->views, ==, 0);
 					g_assert_null (message ? (GMimeEntity *) g_mime_message_load_with_storage (NULL,
-						(GMimeStream *) input, GMIME_CONTENT_STORAGE_SOURCE, NULL) :
-						g_mime_entity_load_with_storage (NULL, (GMimeStream *) input, GMIME_CONTENT_STORAGE_SOURCE, NULL));
+						(GMimeStream *) input, GMIME_CONTENT_STORAGE_SOURCE, NULL, NULL) :
+						g_mime_entity_load_with_storage (NULL, (GMimeStream *) input, GMIME_CONTENT_STORAGE_SOURCE, NULL, NULL));
 				} else {
 					g_assert_cmpuint (input->views, ==, 1);
 				}
@@ -6628,7 +6695,6 @@ test_loading_storage (void)
 	testsuite_check ("Source loading propagates read failures and options without retaining failed inputs");
 	for (message = 0; message < 2; message++) {
 		for (unset = 0; unset < 2; unset++) {
-			int code = unset ? GMIME_ERROR_GENERAL : EIO;
 
 			for (i = 0; i <= strlen (cases[2]); i++) {
 				ModelInput *input = new_input (cases[2], strlen (cases[2]), 1);
@@ -6638,10 +6704,9 @@ test_loading_storage (void)
 				input->fail_after = i;
 				input->unset_errno = unset;
 				g_assert_null (message ? (GMimeEntity *) g_mime_message_load_with_storage (NULL,
-					(GMimeStream *) input, GMIME_CONTENT_STORAGE_SOURCE, &error) :
-					g_mime_entity_load_with_storage (NULL, (GMimeStream *) input, GMIME_CONTENT_STORAGE_SOURCE, &error));
-				g_assert_error (error, GMIME_ERROR, code);
-				g_assert_cmpint (errno, ==, unset ? 0 : EIO);
+					(GMimeStream *) input, GMIME_CONTENT_STORAGE_SOURCE, NULL, &error) :
+					g_mime_entity_load_with_storage (NULL, (GMimeStream *) input, GMIME_CONTENT_STORAGE_SOURCE, NULL, &error));
+				g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 				g_clear_error (&error);
 				g_object_unref (input);
 				g_assert_null (alive);
@@ -6649,7 +6714,7 @@ test_loading_storage (void)
 		}
 		for (i = 0; i < 2; i++) {
 			GMimeParserOptions *options = g_mime_parser_options_new ();
-			GMimeStream *input = g_mime_stream_mem_new_with_buffer (cases[2], strlen (cases[2]));
+			GMimeStream *input = g_mime_stream_mem_new_with_buffer (cases[2], strlen (cases[2]), NULL);
 			GMimeEntity *entity;
 			guint warnings[GMIME_CRIT_PART_WITHOUT_HEADERS_OR_CONTENT + 1] = { 0 };
 
@@ -6659,8 +6724,8 @@ test_loading_storage (void)
 			else
 				g_mime_parser_options_set_max_mime_depth (options, 0);
 			entity = message ? (GMimeEntity *) g_mime_message_load_with_storage (options, input,
-				GMIME_CONTENT_STORAGE_SOURCE, &error) :
-				g_mime_entity_load_with_storage (options, input, GMIME_CONTENT_STORAGE_SOURCE, &error);
+				GMIME_CONTENT_STORAGE_SOURCE, NULL, &error) :
+				g_mime_entity_load_with_storage (options, input, GMIME_CONTENT_STORAGE_SOURCE, NULL, &error);
 			if (i == 0) {
 				g_assert_null (entity);
 				g_assert_error (error, GMIME_ERROR, GMIME_ERROR_HEADER_TOO_LONG);
@@ -6673,7 +6738,7 @@ test_loading_storage (void)
 				g_assert_cmpuint (warnings[GMIME_CRIT_NESTING_OVERFLOW], >, 0);
 				g_object_unref (entity);
 			}
-			g_assert_cmpint (g_mime_stream_reset (input), ==, 0);
+			g_assert_cmpint (g_mime_stream_reset (input, NULL, NULL), ==, 0);
 			g_object_unref (input);
 			g_mime_parser_options_unref (options);
 		}
@@ -6687,21 +6752,21 @@ test_loading_storage (void)
 
 		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*GMIME_IS_STREAM (stream)*");
 		g_assert_null (message ? (GMimeEntity *) g_mime_message_load_with_storage (NULL, NULL,
-			GMIME_CONTENT_STORAGE_MEMORY, &error) :
-			g_mime_entity_load_with_storage (NULL, NULL, GMIME_CONTENT_STORAGE_MEMORY, &error));
+			GMIME_CONTENT_STORAGE_MEMORY, NULL, &error) :
+			g_mime_entity_load_with_storage (NULL, NULL, GMIME_CONTENT_STORAGE_MEMORY, NULL, &error));
 		g_test_assert_expected_messages ();
 		for (i = 0; i < G_N_ELEMENTS (invalid); i++) {
 			g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*storage == GMIME_CONTENT_STORAGE_MEMORY*");
 			g_assert_null (message ? (GMimeEntity *) g_mime_message_load_with_storage (NULL,
-				(GMimeStream *) input, invalid[i], &error) :
-				g_mime_entity_load_with_storage (NULL, (GMimeStream *) input, invalid[i], &error));
+				(GMimeStream *) input, invalid[i], NULL, &error) :
+				g_mime_entity_load_with_storage (NULL, (GMimeStream *) input, invalid[i], NULL, &error));
 			g_test_assert_expected_messages ();
 		}
 		g_set_error_literal (&error, GMIME_ERROR, GMIME_ERROR_GENERAL, "existing error");
 		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*error == NULL || *error == NULL*");
 		g_assert_null (message ? (GMimeEntity *) g_mime_message_load_with_storage (NULL,
-			(GMimeStream *) input, GMIME_CONTENT_STORAGE_SOURCE, &error) :
-			g_mime_entity_load_with_storage (NULL, (GMimeStream *) input, GMIME_CONTENT_STORAGE_SOURCE, &error));
+			(GMimeStream *) input, GMIME_CONTENT_STORAGE_SOURCE, NULL, &error) :
+			g_mime_entity_load_with_storage (NULL, (GMimeStream *) input, GMIME_CONTENT_STORAGE_SOURCE, NULL, &error));
 		g_test_assert_expected_messages ();
 		g_assert_cmpstr (error->message, ==, "existing error");
 		g_clear_error (&error);
@@ -6731,15 +6796,15 @@ test_loading_storage (void)
 			alive = input;
 			g_object_add_weak_pointer (G_OBJECT (input), &alive);
 			entity = message ? (GMimeEntity *) g_mime_message_load_with_storage (NULL, input,
-				GMIME_CONTENT_STORAGE_SOURCE, &error) :
-				g_mime_entity_load_with_storage (NULL, input, GMIME_CONTENT_STORAGE_SOURCE, &error);
+				GMIME_CONTENT_STORAGE_SOURCE, NULL, &error) :
+				g_mime_entity_load_with_storage (NULL, input, GMIME_CONTENT_STORAGE_SOURCE, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (entity);
 			if (i == 0) {
 				g_object_unref (entity);
 				g_assert_nonnull (alive);
-				g_assert_cmpint (g_mime_stream_reset (input), ==, 0);
-				g_assert_cmpint (g_mime_stream_close (input), ==, 0);
+				g_assert_cmpint (g_mime_stream_reset (input, NULL, NULL), ==, 0);
+				g_assert_cmpint (g_mime_stream_close (input, NULL, NULL), ==, 0);
 				g_object_unref (input);
 			} else {
 				g_object_unref (input);
@@ -6795,9 +6860,9 @@ test_parser_storage (void)
 				input = new_input (wire->str, wire->len, chunk);
 				alive = input;
 				g_object_add_weak_pointer (G_OBJECT (input), &alive);
-				g_assert_cmpint (g_mime_stream_seek (input->parent_instance.source, 4, GMIME_STREAM_SEEK_SET), ==, 4);
+				g_assert_cmpint (g_mime_stream_seek (input->parent_instance.source, 4, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 4);
 				input->fail_seek = storage == GMIME_CONTENT_STORAGE_MEMORY;
-				parser = g_mime_parser_new_with_stream_and_storage ((GMimeStream *) input, format, storage, &error);
+				parser = g_mime_parser_new_with_stream_and_storage ((GMimeStream *) input, format, storage, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (parser);
 				g_assert_cmpuint (input->reads, ==, 0);
@@ -6809,7 +6874,7 @@ test_parser_storage (void)
 					GMimeMessagePrivate *messages_priv;
 					GByteArray *bytes;
 
-					messages[i] = g_mime_parser_construct_message (parser, NULL, &error);
+					messages[i] = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 					g_assert_no_error (error);
 					g_assert_nonnull (messages[i]);
 					g_assert_cmpstr (g_mime_message_get_subject (messages[i]), ==, i ? "second" : "first");
@@ -6819,7 +6884,7 @@ test_parser_storage (void)
 					g_assert_cmpmem (bytes->data, bytes->len, i ? "two" : "one", 3);
 					g_byte_array_unref (bytes);
 				}
-				g_assert_null (g_mime_parser_construct_message (parser, NULL, &error));
+				g_assert_null (g_mime_parser_construct_message (parser, NULL, NULL, &error));
 				g_assert_no_error (error);
 				g_assert_true (g_mime_parser_eos (parser));
 				g_object_unref (parser);
@@ -6857,8 +6922,8 @@ test_parser_storage (void)
 			alive = input;
 			g_object_add_weak_pointer (G_OBJECT (input), &alive);
 			parser = g_mime_parser_new_with_stream_and_storage ((GMimeStream *) input,
-				GMIME_FORMAT_MBOX, storage, &error);
-			old[0] = g_mime_parser_construct_message (parser, NULL, &error);
+				GMIME_FORMAT_MBOX, storage, NULL, &error);
+			old[0] = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (old[0]);
 			position = g_mime_parser_tell (parser);
@@ -6873,8 +6938,8 @@ test_parser_storage (void)
 				replacement->nonseekable = i == 0;
 				replacement->fail_seek = i == 1;
 				g_assert_false (g_mime_parser_init_with_stream_and_storage (parser, (GMimeStream *) replacement,
-					GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_SOURCE, &error));
-				g_assert_error (error, GMIME_ERROR, code);
+					GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_SOURCE, NULL, &error));
+				g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (code));
 				g_clear_error (&error);
 				g_assert_cmpuint (replacement->reads, ==, 0);
 				g_assert_cmpint (g_mime_parser_tell (parser), ==, position);
@@ -6887,13 +6952,13 @@ test_parser_storage (void)
 				g_free (marker);
 				g_object_unref (replacement);
 			}
-			old[1] = g_mime_parser_construct_message (parser, NULL, &error);
+			old[1] = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_cmpstr (g_mime_message_get_subject (old[1]), ==, "second");
 			replacement = new_input (first, sizeof (first) - 1, 1);
 			replacement->nonseekable = next_storage == GMIME_CONTENT_STORAGE_MEMORY;
 			g_assert_true (g_mime_parser_init_with_stream_and_storage (parser, (GMimeStream *) replacement,
-				GMIME_FORMAT_MESSAGE, next_storage, &error));
+				GMIME_FORMAT_MESSAGE, next_storage, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_cmpint (g_mime_parser_get_format (parser), ==, GMIME_FORMAT_MESSAGE);
 			g_assert_cmpint (g_mime_parser_tell (parser), ==, 0);
@@ -6903,7 +6968,7 @@ test_parser_storage (void)
 			g_assert_null (g_mime_parser_get_mbox_marker (parser));
 			g_object_unref (input);
 			g_assert_cmpint (alive != NULL, ==, storage == GMIME_CONTENT_STORAGE_SOURCE);
-			message = g_mime_parser_construct_message (parser, NULL, &error);
+			message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_cmpstr (g_mime_message_get_subject (message), ==, "first");
 			g_object_unref (parser);
@@ -6917,7 +6982,7 @@ test_parser_storage (void)
 			}
 			g_assert_null (alive);
 			g_object_unref (message);
-			g_assert_cmpint (g_mime_stream_reset ((GMimeStream *) replacement), ==, 0);
+			g_assert_cmpint (g_mime_stream_reset ((GMimeStream *) replacement, NULL, NULL), ==, 0);
 			g_object_unref (replacement);
 			g_string_free (wire, TRUE);
 		}
@@ -6937,25 +7002,25 @@ test_parser_storage (void)
 
 			g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, pattern);
 			g_assert_null (g_mime_parser_new_with_stream_and_storage ((GMimeStream *) input,
-				invalid_format, invalid_storage, &error));
+				invalid_format, invalid_storage, NULL, &error));
 			g_test_assert_expected_messages ();
 			g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, pattern);
 			g_assert_false (g_mime_parser_init_with_stream_and_storage (parser, (GMimeStream *) input,
-				invalid_format, invalid_storage, &error));
+				invalid_format, invalid_storage, NULL, &error));
 			g_test_assert_expected_messages ();
 		}
 		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*GMIME_IS_PARSER (parser)*");
 		g_assert_false (g_mime_parser_init_with_stream_and_storage (NULL, (GMimeStream *) input,
-			GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_SOURCE, &error));
+			GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_SOURCE, NULL, &error));
 		g_test_assert_expected_messages ();
 		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*GMIME_IS_STREAM (stream)*");
 		g_assert_false (g_mime_parser_init_with_stream_and_storage (parser, NULL,
-			GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_SOURCE, &error));
+			GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_SOURCE, NULL, &error));
 		g_test_assert_expected_messages ();
 		g_set_error_literal (&error, GMIME_ERROR, GMIME_ERROR_GENERAL, "existing error");
 		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*error == NULL || *error == NULL*");
 		g_assert_false (g_mime_parser_init_with_stream_and_storage (parser, (GMimeStream *) input,
-			GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_SOURCE, &error));
+			GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_SOURCE, NULL, &error));
 		g_test_assert_expected_messages ();
 		g_assert_cmpstr (error->message, ==, "existing error");
 		g_clear_error (&error);
@@ -6975,26 +7040,26 @@ test_parser_storage (void)
 		ModelInput *input = new_input ("invalid", 7, 1);
 		ModelInput *replacement = new_input (first, sizeof (first) - 1, 1);
 		GMimeParser *parser = g_mime_parser_new_with_stream_and_storage ((GMimeStream *) input,
-			GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_MEMORY, &error);
+			GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_MEMORY, NULL, &error);
 		GMimeMessage *message;
 		guint reads;
 
-		g_assert_null (g_mime_parser_construct_message (parser, NULL, &error));
+		g_assert_null (g_mime_parser_construct_message (parser, NULL, NULL, &error));
 		g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
 		g_clear_error (&error);
 		reads = input->reads;
 		replacement->fail_seek = TRUE;
 		g_assert_false (g_mime_parser_init_with_stream_and_storage (parser, (GMimeStream *) replacement,
-			GMIME_FORMAT_MBOX, GMIME_CONTENT_STORAGE_SOURCE, &error));
-		g_assert_error (error, GMIME_ERROR, EIO);
+			GMIME_FORMAT_MBOX, GMIME_CONTENT_STORAGE_SOURCE, NULL, &error));
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 		g_clear_error (&error);
-		g_assert_null (g_mime_parser_construct_message (parser, NULL, &error));
+		g_assert_null (g_mime_parser_construct_message (parser, NULL, NULL, &error));
 		g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
 		g_assert_cmpuint (input->reads, ==, reads);
 		g_clear_error (&error);
 		g_assert_true (g_mime_parser_init_with_stream_and_storage (parser, (GMimeStream *) replacement,
-			GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_MEMORY, &error));
-		message = g_mime_parser_construct_message (parser, NULL, &error);
+			GMIME_FORMAT_MESSAGE, GMIME_CONTENT_STORAGE_MEMORY, NULL, &error));
+		message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (message);
 		g_object_unref (message);
@@ -7032,10 +7097,10 @@ test_content_type_load (void)
 		GError *error = NULL;
 
 		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*GMIME_IS_CONTENT_TYPE*");
-		g_assert_null (g_mime_entity_load_with_content_type (NULL, NULL, input, &error));
+		g_assert_null (g_mime_entity_load_with_content_type (NULL, NULL, input, NULL, &error));
 		g_test_assert_expected_messages ();
 		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*GMIME_IS_STREAM*");
-		g_assert_null (g_mime_entity_load_with_content_type (NULL, type, NULL, &error));
+		g_assert_null (g_mime_entity_load_with_content_type (NULL, type, NULL, NULL, &error));
 		g_test_assert_expected_messages ();
 		g_assert_no_error (error);
 		g_object_unref (input);
@@ -7060,11 +7125,11 @@ test_content_type_load (void)
 			input = new_input (wire->str, wire->len, 1);
 			alive = input;
 			g_object_add_weak_pointer (G_OBJECT (input), &alive);
-			g_assert_cmpint (g_mime_stream_seek (input->parent_instance.source, 4, GMIME_STREAM_SEEK_SET), ==, 4);
+			g_assert_cmpint (g_mime_stream_seek (input->parent_instance.source, 4, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 4);
 			input->nonseekable = nonseekable;
 			input->fail_seek = TRUE;
 			before = g_mime_content_type_to_string (type);
-			entity = g_mime_entity_load_with_content_type (options, type, (GMimeStream *) input, &error);
+			entity = g_mime_entity_load_with_content_type (options, type, (GMimeStream *) input, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (entity);
 			g_assert_cmpstr (G_OBJECT_TYPE_NAME (entity), ==, cases[i].klass);
@@ -7077,14 +7142,14 @@ test_content_type_load (void)
 			g_assert_cmpuint (input->resets, ==, 0);
 			g_assert_cmpuint (input->views, ==, 0);
 			g_assert_cmpuint (input->bytes_read, ==, cases[i].length);
-			g_assert_cmpint (g_mime_stream_tell (input->parent_instance.source), ==, wire->len);
+			g_assert_cmpint (g_mime_stream_tell (input->parent_instance.source, NULL), ==, wire->len);
 			bytes = g_mime_stream_mem_get_byte_array ((GMimeStreamMem *) input->parent_instance.source);
 			g_assert_nonnull (bytes);
 			g_assert_cmpuint (bytes->len, ==, wire->len);
 			g_byte_array_set_size (bytes, 0);
 			g_mime_content_type_set_parameter (type, "changed", "after loading");
 			g_object_unref (type);
-			g_assert_cmpint (g_mime_stream_close ((GMimeStream *) input), ==, 0);
+			g_assert_cmpint (g_mime_stream_close ((GMimeStream *) input, NULL, NULL), ==, 0);
 			g_object_unref (input);
 			g_assert_null (alive);
 
@@ -7115,7 +7180,7 @@ test_content_type_load (void)
 		g_mime_parser_options_set_max_mime_depth (options, 0);
 		g_mime_parser_options_set_max_header_length (options, i ? 1 :
 							   g_mime_parser_options_get_max_header_length (NULL));
-		entity = g_mime_entity_load_with_content_type (options, type, (GMimeStream *) input, &error);
+		entity = g_mime_entity_load_with_content_type (options, type, (GMimeStream *) input, NULL, &error);
 		if (i) {
 			g_assert_null (entity);
 			g_assert_error (error, GMIME_ERROR, GMIME_ERROR_HEADER_TOO_LONG);
@@ -7145,14 +7210,13 @@ test_content_type_load (void)
 			ModelInput *input = new_input ("body\0tail", 9, 1);
 			GError *error = NULL;
 			gpointer alive = input;
-			int code = unset ? GMIME_ERROR_GENERAL : EIO;
 
 			g_object_add_weak_pointer (G_OBJECT (input), &alive);
 			input->nonseekable = TRUE;
 			input->fail_after = i;
 			input->unset_errno = unset;
-			g_assert_null (g_mime_entity_load_with_content_type (NULL, type, (GMimeStream *) input, &error));
-			g_assert_error (error, GMIME_ERROR, code);
+			g_assert_null (g_mime_entity_load_with_content_type (NULL, type, (GMimeStream *) input, NULL, &error));
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 			g_clear_error (&error);
 			g_assert_cmpuint (input->bytes_read, ==, i);
 			g_assert_cmpuint (input->seeks, ==, 0);
@@ -7222,11 +7286,11 @@ test_ensure_newline (void)
 
 				parser = g_mime_parser_new_with_stream_and_storage ((GMimeStream *) input,
 					GMIME_FORMAT_MESSAGE, persist ? GMIME_CONTENT_STORAGE_SOURCE :
-					GMIME_CONTENT_STORAGE_MEMORY, &error);
+					GMIME_CONTENT_STORAGE_MEMORY, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (parser);
-				entity = cases[i].message ? (GMimeEntity *) g_mime_parser_construct_message (parser, NULL, &error) :
-					g_mime_parser_construct_part (parser, NULL, &error);
+				entity = cases[i].message ? (GMimeEntity *) g_mime_parser_construct_message (parser, NULL, NULL, &error) :
+					g_mime_parser_construct_part (parser, NULL, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (entity);
 				if (cases[i].message) {
@@ -7265,7 +7329,7 @@ test_ensure_newline (void)
 					if (ensure && cases[i].append) {
 						output->limit = bytes->len - strlen (newline);
 						errno = 0;
-						g_assert_cmpint (g_mime_entity_write_to_stream (entity, options, (GMimeStream *) output), ==, -1);
+						g_assert_cmpint (g_mime_entity_write_to_stream (entity, options, (GMimeStream *) output, NULL, NULL), ==, -1);
 						g_assert_cmpint (errno, ==, EIO);
 						g_assert_cmpint (body_priv->ensure_newline, ==, body_ensure);
 					}
@@ -7286,6 +7350,69 @@ test_ensure_newline (void)
 	g_mime_format_options_unref (options);
 }
 
+static void
+cancel_on_header_warning (gint64 offset, GMimeParserWarning warning, const char *item, gpointer user_data)
+{
+	GCancellable *cancellable = user_data;
+
+	g_assert_false (g_cancellable_is_cancelled (cancellable));
+	g_cancellable_cancel (cancellable);
+}
+
+static void
+test_parser_cancellation (void)
+{
+	static const char wire[] = "Subject: test\r\n\r\nbody";
+	ModelInput *input = new_input (wire, sizeof (wire) - 1, 1);
+	GCancellable *cancellable = g_cancellable_new ();
+	GMimeParser *parser = g_mime_parser_new_with_stream ((GMimeStream *) input);
+	GError *error = NULL;
+
+	testsuite_check ("Cancellation before parsing and the first backend error remain sticky");
+	g_cancellable_cancel (cancellable);
+	g_assert_null (g_mime_parser_construct_headers (parser, NULL, cancellable, &error));
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+	g_clear_error (&error);
+	g_assert_null (g_mime_parser_construct_message (parser, NULL, NULL, &error));
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+	g_clear_error (&error);
+	g_assert_cmpuint (input->reads, ==, 0);
+	g_assert_null (g_mime_header_list_load_file (NULL, "missing-file", cancellable, &error));
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+	g_clear_error (&error);
+	g_assert_null (g_mime_message_load (NULL, (GMimeStream *) input, cancellable, &error));
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+	g_clear_error (&error);
+
+	g_cancellable_reset (cancellable);
+	g_mime_parser_init_with_stream (parser, (GMimeStream *) input);
+	input->fail_with_token = cancellable;
+	g_assert_null (g_mime_parser_construct_part (parser, NULL, cancellable, &error));
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT);
+	g_assert_cmpstr (error->message, ==, "Source view timed out.");
+	g_clear_error (&error);
+	g_assert_null (g_mime_parser_construct_headers (parser, NULL, cancellable, &error));
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT);
+	g_clear_error (&error);
+	g_object_unref (parser);
+	g_object_unref (input);
+	g_cancellable_reset (cancellable);
+	{
+		const char repeated[] = "Subject: a\r\nSubject: b\r\nSubject: c\r\n\r\n";
+		GMimeParserOptions *options = g_mime_parser_options_new ();
+		GMimeStream *stream = g_mime_stream_mem_new_with_buffer (repeated, sizeof (repeated) - 1, NULL);
+
+		g_mime_parser_options_set_warning_callback (options, cancel_on_header_warning, cancellable, NULL);
+		g_assert_null (g_mime_message_load (options, stream, cancellable, &error));
+		g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+		g_clear_error (&error);
+		g_mime_parser_options_unref (options);
+		g_object_unref (stream);
+	}
+	g_object_unref (cancellable);
+	testsuite_check_passed ();
+}
+
 int
 main (int argc, char **argv)
 {
@@ -7293,6 +7420,7 @@ main (int argc, char **argv)
 	testsuite_init (argc, argv);
 	testsuite_start ("Reader-backed MIME model foundation");
 	test_parsed_header_names ();
+	test_parser_cancellation ();
 	test_header_staging ();
 	test_parsed_option_snapshots ();
 	test_parsed_header_import ();

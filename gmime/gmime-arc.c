@@ -311,32 +311,37 @@ invalid (GError **error, const char *message)
 
 /* All three ARC fields begin with the same instance production. */
 static guint
-read_instance (const char *value, const char **tail)
+read_instance (const char *value, const char **tail, GError **error)
 {
 	const char *p = value, *start, *end = value + strlen (value);
 	guint n;
 
-	if (!_g_mime_parse_cfws (value, &p, end, NULL) || *p++ != 'i' ||
-	    !_g_mime_parse_cfws (value, &p, end, NULL) || *p++ != '=' ||
-	    !_g_mime_parse_cfws (value, &p, end, NULL))
-		return 0;
+	if (!_g_mime_parse_cfws (value, &p, end, error) || *p++ != 'i' ||
+	    !_g_mime_parse_cfws (value, &p, end, error) || *p++ != '=' ||
+	    !_g_mime_parse_cfws (value, &p, end, error))
+		goto fail;
 
 	start = p;
 
 	for (n = 0; g_ascii_isdigit (*p); p++) {
 		if (p - start == 2)
-			return 0;
+			goto fail;
 
 		n = n * 10 + (*p - '0');
 	}
 
-	if (!n || n > MAX_INSTANCE || !_g_mime_parse_cfws (value, &p, end, NULL) || *p++ != ';')
-		return 0;
+	if (!n || n > MAX_INSTANCE || !_g_mime_parse_cfws (value, &p, end, error) || *p++ != ';')
+		goto fail;
 
 	if (tail)
 		*tail = p;
 
 	return n;
+
+fail:
+	if (error && !*error)
+		invalid (error, "Invalid ARC instance (expected 1..50).");
+	return 0;
 }
 
 static gboolean
@@ -412,8 +417,8 @@ collect (GPtrArray *fields_raw, ArcChain *chain, gboolean failed, GError **error
 		if (field > ARC_SEAL)
 			continue;
 
-		if (!(instance = read_instance (colon + 1, &tail)))
-			return invalid (error, "Invalid ARC instance (expected 1..50).");
+		if (!(instance = read_instance (colon + 1, &tail, error)))
+			return FALSE;
 
 		chain->highest = MAX (instance, chain->highest);
 		set = &chain->sets[instance];
@@ -537,10 +542,8 @@ verify_seal (const ArcChain *chain, guint n, GResolver *resolver, GHashTable *ca
 		goto done;
 	}
 
-	if (!(empty_seal = _g_mime_dkim_strip_b (raw))) {
-		invalid (error, "Invalid ARC-Seal signature field.");
+	if (!(empty_seal = _g_mime_dkim_strip_b (raw, error)))
 		goto done;
-	}
 
 	seal_digest (chain, 1, n, empty_seal, digest);
 

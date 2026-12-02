@@ -27,6 +27,8 @@
 
 #include "gmime-object-private.h"
 #include "gmime-internal.h"
+#include "gmime-common.h"
+#include "gmime-error.h"
 #include "gmime-message.h"
 #include "gmime-message-part.h"
 #include "gmime-stream-filter.h"
@@ -44,6 +46,8 @@ typedef struct {
 	GArray *frames;
 	gboolean verifying_signature;
 	ssize_t written;
+	GCancellable *cancellable;
+	GError **error;
 } GMimeWriter;
 
 typedef struct {
@@ -52,8 +56,7 @@ typedef struct {
 	gboolean ensure_newline;
 } WriterDispatch;
 
-/* GObject writer overrides retain their existing virtual signature. While
- * calling one, let a chained parent writer inherit this writer's settings.
+/* While calling an override, let a chained parent inherit the writer's settings.
  * Scope this context to the callback and thread, not the formatting options. */
 static GPrivate dispatch_writer = G_PRIVATE_INIT (NULL);
 
@@ -64,7 +67,7 @@ writer_add (GMimeWriter *writer, ssize_t written)
 		return FALSE;
 
 	if (written > G_MAXSSIZE - writer->written) {
-		errno = EOVERFLOW;
+		_g_mime_io_error (writer->error, EOVERFLOW);
 		return FALSE;
 	}
 
@@ -76,7 +79,7 @@ writer_add (GMimeWriter *writer, ssize_t written)
 static gboolean
 writer_write (GMimeWriter *writer, const char *data, gsize length)
 {
-	return writer_add (writer, _g_mime_stream_write_all (writer->stream, data, length));
+	return writer_add (writer, _g_mime_stream_write_all (writer->stream, data, length, writer->cancellable, writer->error));
 }
 
 static gboolean
@@ -100,9 +103,9 @@ writer_bytes (GMimeWriter *writer, GMimeFormatOptions *options, GBytes *bytes, g
 	g_object_unref (filter);
 
 	data = g_bytes_get_data (bytes, &length);
-	written = _g_mime_stream_write_all ((GMimeStream *) filtered, data, length);
+	written = _g_mime_stream_write_all ((GMimeStream *) filtered, data, length, writer->cancellable, writer->error);
 
-	if (written >= 0 && g_mime_stream_flush ((GMimeStream *) filtered) < 0)
+	if (written >= 0 && g_mime_stream_flush ((GMimeStream *) filtered, writer->cancellable, writer->error) < 0)
 		written = -1;
 
 	if (written >= 0)
@@ -385,7 +388,9 @@ writer_custom (GMimeWriter *writer, GMimeEntity *entity, GMimeFormatOptions *opt
 	g_mime_format_options_set_ensure_newline (format, ensure);
 	g_private_set (&dispatch_writer, &context);
 
-	written = GMIME_ENTITY_GET_CLASS (entity)->write_to_stream (entity, format, content_only, writer->stream);
+	written = content_only ?
+		g_mime_entity_write_content_to_stream (entity, format, writer->stream, writer->cancellable, writer->error) :
+		g_mime_entity_write_to_stream (entity, format, writer->stream, writer->cancellable, writer->error);
 	errsv = errno;
 
 	g_private_set (&dispatch_writer, previous);
@@ -400,9 +405,9 @@ writer_custom (GMimeWriter *writer, GMimeEntity *entity, GMimeFormatOptions *opt
  * message bodies are tails, so continue with them instead of recursing. */
 static ssize_t
 writer_run (GMimeEntity *root, GMimeFormatOptions *options, gboolean content_only,
-	    GMimeStream *stream, gboolean verifying, gboolean dispatch, gboolean ensure)
+	    GMimeStream *stream, gboolean verifying, gboolean dispatch, gboolean ensure, GCancellable *cancellable, GError **error)
 {
-	GMimeWriter writer = { stream, g_array_new (FALSE, FALSE, sizeof (MultipartFrame)), verifying, 0 };
+	GMimeWriter writer = { stream, g_array_new (FALSE, FALSE, sizeof (MultipartFrame)), verifying, 0, cancellable, error };
 	GMimeEntity *entity = g_object_ref (root);
 	GMimeFormatOptions *temporary = NULL;
 	int errsv;
@@ -419,6 +424,9 @@ writer_run (GMimeEntity *root, GMimeFormatOptions *options, gboolean content_onl
 		MultipartFrame *frame;
 		guint index;
 
+		if (_g_mime_io_cancelled (cancellable, error))
+			goto fail;
+
 		if (entity) {
 			GMimeEntity *next = NULL;
 
@@ -430,7 +438,7 @@ writer_run (GMimeEntity *root, GMimeFormatOptions *options, gboolean content_onl
 				GMimeMessagePrivate *message_priv;
 
 				if (!content_only) {
-					if (!writer_add (&writer, g_mime_message_write_headers_to_stream (message, options, stream)))
+					if (!writer_add (&writer, g_mime_message_write_headers_to_stream (message, options, stream, cancellable, error)))
 						goto fail;
 				}
 
@@ -448,7 +456,7 @@ writer_run (GMimeEntity *root, GMimeFormatOptions *options, gboolean content_onl
 				if (!content_only) {
 					GMimeEntityPrivate *priv = _g_mime_entity_get_private (entity);
 
-					if (!writer_add (&writer, g_mime_header_list_write_to_stream (priv->headers, options, stream)))
+					if (!writer_add (&writer, g_mime_header_list_write_to_stream (priv->headers, options, stream, cancellable, error)))
 						goto fail;
 				}
 
@@ -499,9 +507,9 @@ writer_run (GMimeEntity *root, GMimeFormatOptions *options, gboolean content_onl
 					if (writer.verifying_signature && content && g_mime_content_get_newline_format (content, &newline) &&
 					    newline == GMIME_NEWLINE_FORMAT_MIXED &&
 					    g_mime_content_get_encoding (content) == g_mime_part_get_content_encoding (part)) {
-						if (!writer_add (&writer, g_mime_content_write_to_stream (content, stream)))
+						if (!writer_add (&writer, g_mime_content_write_to_stream (content, stream, cancellable, error)))
 							goto fail;
-					} else if (!writer_add (&writer, _g_mime_part_write_content (part, options, stream, ensure))) {
+					} else if (!writer_add (&writer, _g_mime_part_write_content (part, options, stream, ensure, cancellable, error))) {
 						goto fail;
 					}
 				}
@@ -554,6 +562,7 @@ writer_run (GMimeEntity *root, GMimeFormatOptions *options, gboolean content_onl
 
 		if (index >= multipart_priv->children->len) {
 			errno = EINVAL;
+			g_set_error_literal (error, GMIME_ERROR, EINVAL, "Multipart children changed during serialization");
 			goto fail;
 		}
 
@@ -580,21 +589,21 @@ fail:
 }
 
 ssize_t
-_g_mime_writer_write (GMimeEntity *entity, GMimeFormatOptions *options, gboolean content_only, GMimeStream *stream)
+_g_mime_writer_write (GMimeEntity *entity, GMimeFormatOptions *options, gboolean content_only, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	WriterDispatch *parent = g_private_get (&dispatch_writer);
 	GMimeEntityPrivate *priv = _g_mime_entity_get_private (entity);
 	gboolean ensure = parent && parent->entity == entity ? parent->ensure_newline :
 		priv->ensure_newline;
 
-	return writer_run (entity, options, content_only, stream, parent && parent->writer->verifying_signature, FALSE, ensure);
+	return writer_run (entity, options, content_only, stream, parent && parent->writer->verifying_signature, FALSE, ensure, cancellable, error);
 }
 
 ssize_t
-_g_mime_writer_write_for_signature (GMimeEntity *entity, GMimeFormatOptions *options, GMimeStream *stream)
+_g_mime_writer_write_for_signature (GMimeEntity *entity, GMimeFormatOptions *options, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeEntityPrivate *priv = _g_mime_entity_get_private (entity);
 
 	return writer_run (entity, options, FALSE, stream, TRUE, TRUE,
-			   priv->ensure_newline);
+			   priv->ensure_newline, cancellable, error);
 }

@@ -1296,8 +1296,8 @@ test_raw_parameter_nuls (void)
 				wire = g_string_new (api ? "Content-Type: application/octet-stream; " : "Content-Disposition: attachment; ");
 				g_string_append_len (wire, cases[i].text, cases[i].length);
 				g_string_append (wire, "; tail=kept\n\nbody");
-				stream = g_mime_stream_mem_new_with_buffer (wire->str, wire->len);
-				entity = g_mime_entity_load (options, stream, &error);
+				stream = g_mime_stream_mem_new_with_buffer (wire->str, wire->len, NULL);
+				entity = g_mime_entity_load (options, stream, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (entity);
 				params = api ? g_mime_content_type_get_parameters (g_mime_entity_get_content_type (entity)) :
@@ -1308,7 +1308,7 @@ test_raw_parameter_nuls (void)
 				check (g_mime_param_list_get_parameter (params, "tail") != NULL, "parameters after a NUL survive parsing");
 				check (g_mime_param_list_length (params) == 2, "decoded delimiters do not introduce parameters");
 				output = g_mime_stream_mem_new ();
-				g_assert_cmpint (g_mime_entity_write_to_stream (entity, NULL, output), >=, 0);
+				g_assert_cmpint (g_mime_entity_write_to_stream (entity, NULL, output, NULL, NULL), >=, 0);
 				bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 				g_assert_cmpmem (bytes->data, bytes->len, wire->str, wire->len);
 				g_object_unref (output);
@@ -1356,17 +1356,17 @@ test_boundary_after_parameter_nul (void)
 {
 	static const char wire[] = "Content-Type: multipart/mixed; name=\"a\0b\"; boundary=bound\n\n"
 		"--bound\nContent-Type: text/plain\n\nchild\n--bound--\n";
-	GMimeStream *input = g_mime_stream_mem_new_with_buffer (wire, sizeof (wire) - 1);
+	GMimeStream *input = g_mime_stream_mem_new_with_buffer (wire, sizeof (wire) - 1, NULL);
 	GMimeStream *output = g_mime_stream_mem_new ();
 	GError *error = NULL;
-	GMimeEntity *entity = g_mime_entity_load (NULL, input, &error);
+	GMimeEntity *entity = g_mime_entity_load (NULL, input, NULL, &error);
 	GByteArray *bytes;
 
 	g_assert_no_error (error);
 	g_assert_true (GMIME_IS_MULTIPART (entity));
 	check (g_mime_multipart_get_count (GMIME_MULTIPART (entity)) == 1,
 	       "a NUL in another parameter does not hide the multipart boundary");
-	g_assert_cmpint (g_mime_entity_write_to_stream (entity, NULL, output), >=, 0);
+	g_assert_cmpint (g_mime_entity_write_to_stream (entity, NULL, output, NULL, NULL), >=, 0);
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 	g_assert_cmpmem (bytes->data, bytes->len, wire, sizeof (wire) - 1);
 	g_object_unref (entity);

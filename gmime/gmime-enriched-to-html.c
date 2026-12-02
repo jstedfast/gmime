@@ -22,7 +22,6 @@
 #include <config.h>
 #endif
 
-#include <errno.h>
 #include <string.h>
 
 #include "gmime-enriched-to-html.h"
@@ -59,7 +58,6 @@ typedef struct {
 	GMimeStream parent_object;
 	GMimeStream *destination;
 	gsize remaining;
-	gboolean exceeded;
 } EnrichedLimitedStream;
 
 typedef GMimeStreamClass EnrichedLimitedStreamClass;
@@ -67,7 +65,7 @@ typedef GMimeStreamClass EnrichedLimitedStreamClass;
 G_DEFINE_FINAL_TYPE (EnrichedLimitedStream, enriched_limited_stream, GMIME_TYPE_STREAM)
 
 static ssize_t
-limited_write (GMimeStream *base, const char *text, size_t length)
+limited_write (GMimeStream *base, const char *text, size_t length, GCancellable *cancellable, GError **error)
 {
 	EnrichedLimitedStream *stream = (EnrichedLimitedStream *) base;
 	gsize count = 0;
@@ -79,12 +77,12 @@ limited_write (GMimeStream *base, const char *text, size_t length)
 		count += (((guint8) text[i] & 0xc0) != 0x80);
 
 	if (count > stream->remaining) {
-		stream->exceeded = TRUE;
-		errno = EFBIG;
+		g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR,
+				     "The enriched text output length limit has been exceeded");
 		return -1;
 	}
 
-	written = g_mime_stream_write (stream->destination, text, length);
+	written = g_mime_stream_write (stream->destination, text, length, cancellable, error);
 	if (written > 0) {
 		for (ssize_t i = 0; i < written; i++)
 			stream->remaining -= (((guint8) text[i] & 0xc0) != 0x80);
@@ -94,7 +92,7 @@ limited_write (GMimeStream *base, const char *text, size_t length)
 }
 
 static int
-limited_noop (GMimeStream *stream)
+limited_noop (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	(void) stream;
 	return 0;
@@ -907,17 +905,6 @@ enriched_convert (GMimeTextConverter *base, GMimeStream *input, GMimeStream *out
 						   self->footer_format, FALSE, error) &&
 		(self->fragment || g_mime_html_writer_write_markup_text (enriched.html, "</body></html>", -1, error)) &&
 		g_mime_html_writer_finish (enriched.html, error);
-
-	if (!result && limited->exceeded) {
-		if (error)
-			g_clear_error (error);
-
-		limit_error (&enriched, "output length");
-	} else if (!result) {
-		/* Preserve a charset wrapper's original conversion error through the
-		 * output-limit stream rather than reducing it to errno. */
-		_g_mime_text_stream_propagate_error (output, error);
-	}
 
 	g_hash_table_unref (enriched.contexts);
 	g_ptr_array_unref (enriched.commands);

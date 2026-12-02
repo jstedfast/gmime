@@ -266,13 +266,13 @@ filter_roundtrip (GMimeEncoder *encoder, guint kind, const guint8 *input, gsize 
 	g_object_unref (filter);
 	for (offset = 0; offset < length; offset += count) {
 		count = next_chunk (&state, length - offset);
-		FUZZ_CHECK (g_mime_stream_write (GMIME_STREAM (stream), (const char *) input + offset, count) == (ssize_t) count,
+		FUZZ_CHECK (g_mime_stream_write (GMIME_STREAM (stream), (const char *) input + offset, count, NULL, NULL) == (ssize_t) count,
 			    "Encoder filter write failed");
 	}
-	FUZZ_CHECK (g_mime_stream_flush (GMIME_STREAM (stream)) == 0, "Encoder filter flush failed");
+	FUZZ_CHECK (g_mime_stream_flush (GMIME_STREAM (stream), NULL, NULL) == 0, "Encoder filter flush failed");
 	equal (encoded, g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (memory)), "Encoder filter vs direct encoding");
 	g_object_unref (stream);
-	FUZZ_CHECK (g_mime_stream_reset (memory) == 0, "Filter stream reset failed");
+	FUZZ_CHECK (g_mime_stream_reset (memory, NULL, NULL) == 0, "Filter stream reset failed");
 	stream = g_mime_stream_filter_new (memory);
 	g_mime_stream_filter_set_owner (stream, FALSE);
 	filter = g_mime_filter_basic_new_with_decoder (decoder);
@@ -280,7 +280,7 @@ filter_roundtrip (GMimeEncoder *encoder, guint kind, const guint8 *input, gsize 
 	g_object_unref (filter);
 	do {
 		count = next_chunk (&state, sizeof (buffer));
-		n = g_mime_stream_read (GMIME_STREAM (stream), (char *) buffer, count);
+		n = g_mime_stream_read (GMIME_STREAM (stream), (char *) buffer, count, NULL, NULL);
 		FUZZ_CHECK (n >= 0, "Decoder filter read failed");
 		g_byte_array_append (decoded, buffer, n);
 	} while (n);

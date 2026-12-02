@@ -126,7 +126,7 @@ test_streams (void)
 					break;
 				}
 				filter = g_mime_filter_basic_new_with_decoder (decoder);
-				memory = read ? g_mime_stream_mem_new_with_buffer (cases[i].input, length) :
+				memory = read ? g_mime_stream_mem_new_with_buffer (cases[i].input, length, NULL) :
 					g_mime_stream_mem_new ();
 				input = read == 2 ? test_stream_onebyte_new (memory) : g_object_ref (memory);
 				stream = g_mime_stream_filter_new (input);
@@ -134,18 +134,18 @@ test_streams (void)
 				g_mime_stream_filter_add (stream, filter);
 				if (read) {
 					destination = g_mime_stream_mem_new ();
-					g_assert_cmpint (g_mime_stream_write_to_stream (GMIME_STREAM (stream), destination), ==,
+					g_assert_cmpint (g_mime_stream_write_to_stream (GMIME_STREAM (stream), destination, NULL, NULL), ==,
 							 strlen (cases[i].expected));
-					g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), &byte, 1), ==, 0);
+					g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (stream), &byte, 1, NULL, NULL), ==, 0);
 					bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (destination));
 				} else {
 					destination = g_object_ref (memory);
-					g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), cases[i].input, split), ==, split);
-					g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), cases[i].input + split, length - split),
+					g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), cases[i].input, split, NULL, NULL), ==, split);
+					g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (stream), cases[i].input + split, length - split, NULL, NULL),
 							 ==, length - split);
-					g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, 0);
-					g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream)), ==, 0);
-					g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (stream)), ==, 0);
+					g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream), NULL, NULL), ==, 0);
+					g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (stream), NULL, NULL), ==, 0);
+					g_assert_cmpint (g_mime_stream_close (GMIME_STREAM (stream), NULL, NULL), ==, 0);
 					bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (memory));
 				}
 				g_assert_cmpmem (bytes->data, bytes->len, cases[i].expected, strlen (cases[i].expected));

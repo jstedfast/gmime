@@ -52,7 +52,7 @@ static void g_mime_message_part_finalize (GObject *object);
 
 /* GMimeEntity class methods */
 static ssize_t message_part_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options,
-					     gboolean content_only, GMimeStream *stream);
+					     gboolean content_only, GMimeStream *stream, GCancellable *cancellable, GError **error);
 static gboolean message_part_prepare (GMimeEntity *object, GMimeEncodingConstraint constraint,
 				      guint max_line_length, GError **error);
 
@@ -126,9 +126,9 @@ message_part_prepare (GMimeEntity *object, GMimeEncodingConstraint constraint, g
 
 
 static ssize_t
-message_part_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options, gboolean content_only, GMimeStream *stream)
+message_part_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options, gboolean content_only, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
-	return _g_mime_writer_write (object, options, content_only, stream);
+	return _g_mime_writer_write (object, options, content_only, stream, cancellable, error);
 }
 
 

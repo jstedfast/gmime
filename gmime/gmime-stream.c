@@ -27,12 +27,12 @@
 #include <errno.h>
 
 #include "gmime-stream.h"
+#include "gmime-common.h"
 #include "gmime-internal.h"
+#include "gmime-object-private.h"
 
 #define d(x)
 
-
-#include "gmime-object-private.h"
 
 /**
  * SECTION: gmime-stream
@@ -51,16 +51,16 @@ static void g_mime_stream_class_init (GMimeStreamClass *klass);
 static void g_mime_stream_init (GMimeStream *stream);
 static void g_mime_stream_finalize (GObject *object);
 
-static ssize_t stream_read (GMimeStream *stream, char *buf, size_t len);
-static ssize_t stream_write (GMimeStream *stream, const char *buf, size_t len);
-static int stream_flush (GMimeStream *stream);
-static int stream_close (GMimeStream *stream);
+static ssize_t stream_read (GMimeStream *stream, char *buf, size_t len, GCancellable *cancellable, GError **error);
+static ssize_t stream_write (GMimeStream *stream, const char *buf, size_t len, GCancellable *cancellable, GError **error);
+static int stream_flush (GMimeStream *stream, GCancellable *cancellable, GError **error);
+static int stream_close (GMimeStream *stream, GCancellable *cancellable, GError **error);
 static gboolean stream_eos (GMimeStream *stream);
-static int stream_reset (GMimeStream *stream);
-static gint64 stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence);
-static gint64 stream_tell (GMimeStream *stream);
-static gint64 stream_length (GMimeStream *stream);
-static GMimeStream *stream_substream (GMimeStream *stream, gint64 start, gint64 end);
+static int stream_reset (GMimeStream *stream, GCancellable *cancellable, GError **error);
+static gint64 stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error);
+static gint64 stream_tell (GMimeStream *stream, GError **error);
+static gint64 stream_length (GMimeStream *stream, GCancellable *cancellable, GError **error);
+static GMimeStream *stream_substream (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error);
 
 
 static GObjectClass *parent_class = NULL;
@@ -142,25 +142,37 @@ g_mime_stream_construct (GMimeStream *stream, gint64 start, gint64 end)
 
 
 static ssize_t
-stream_read (GMimeStream *stream, char *buf, size_t len)
+stream_read (GMimeStream *stream, char *buf, size_t len, GCancellable *cancellable, GError **error)
 {
 	d(g_warning ("Invoked default stream_read implementation."));
 	return 0;
 }
 
+static gint64
+stream_result (gint64 result, GError **error)
+{
+	if (result < 0 && error && !*error) {
+		int errsv = errno ? errno : EIO;
+		g_set_error_literal (error, G_IO_ERROR, g_io_error_from_errno (errsv), g_strerror (errsv));
+	}
+
+	return result;
+}
 
 /**
  * g_mime_stream_read:
  * @stream: a #GMimeStream
  * @buf: (array length=len) (element-type guint8): buffer
  * @len: buffer length
+ * @cancellable: (nullable): optional cancellation token
+ * @error: return location for a #GError, or %NULL
  *
  * Attempts to read up to @len bytes from @stream into @buf.
  *
  * Returns: the number of bytes read or %-1 on fail.
  **/
 ssize_t
-g_mime_stream_read (GMimeStream *stream, char *buf, size_t len)
+g_mime_stream_read (GMimeStream *stream, char *buf, size_t len, GCancellable *cancellable, GError **error)
 {
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), -1);
 	g_return_val_if_fail (buf != NULL, -1);
@@ -168,12 +180,17 @@ g_mime_stream_read (GMimeStream *stream, char *buf, size_t len)
 	if (len == 0)
 		return 0;
 	
-	return GMIME_STREAM_GET_CLASS (stream)->read (stream, buf, len);
+	if (_g_mime_io_cancelled (cancellable, error))
+		return -1;
+
+	errno = 0;
+
+	return stream_result (GMIME_STREAM_GET_CLASS (stream)->read (stream, buf, len, cancellable, error), error);
 }
 
 
 static ssize_t
-stream_write (GMimeStream *stream, const char *buf, size_t len)
+stream_write (GMimeStream *stream, const char *buf, size_t len, GCancellable *cancellable, GError **error)
 {
 	d(g_warning ("Invoked default stream_write implementation."));
 	return 0;
@@ -185,13 +202,15 @@ stream_write (GMimeStream *stream, const char *buf, size_t len)
  * @stream: a #GMimeStream
  * @buf: (array length=len) (element-type guint8): buffer
  * @len: buffer length
+ * @cancellable: (nullable): optional cancellation token
+ * @error: return location for a #GError, or %NULL
  *
  * Attempts to write up to @len bytes of @buf to @stream.
  *
  * Returns: the number of bytes written or %-1 on fail.
  **/
 ssize_t
-g_mime_stream_write (GMimeStream *stream, const char *buf, size_t len)
+g_mime_stream_write (GMimeStream *stream, const char *buf, size_t len, GCancellable *cancellable, GError **error)
 {
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), -1);
 	g_return_val_if_fail (buf != NULL, -1);
@@ -199,27 +218,34 @@ g_mime_stream_write (GMimeStream *stream, const char *buf, size_t len)
 	if (len == 0)
 		return 0;
 	
-	return GMIME_STREAM_GET_CLASS (stream)->write (stream, buf, len);
+	if (_g_mime_io_cancelled (cancellable, error))
+		return -1;
+
+	errno = 0;
+
+	return stream_result (GMIME_STREAM_GET_CLASS (stream)->write (stream, buf, len, cancellable, error), error);
 }
 
 
 ssize_t
-_g_mime_stream_write_all (GMimeStream *stream, const char *buffer, size_t len)
+_g_mime_stream_write_all (GMimeStream *stream, const char *buffer, size_t len, GCancellable *cancellable, GError **error)
 {
 	ssize_t total = 0, nwritten;
 
 	if (len > G_MAXSSIZE) {
-		errno = EOVERFLOW;
+		_g_mime_io_error (error, EOVERFLOW);
 		return -1;
 	}
 
 	while (len > 0) {
-		if ((nwritten = g_mime_stream_write (stream, buffer, len)) == -1)
+		if ((nwritten = g_mime_stream_write (stream, buffer, len, cancellable, error)) == -1)
 			return -1;
+
 		if (nwritten == 0) {
-			errno = EIO;
+			_g_mime_io_error (error, EIO);
 			return -1;
 		}
+
 		buffer += nwritten;
 		len -= nwritten;
 		total += nwritten;
@@ -229,7 +255,7 @@ _g_mime_stream_write_all (GMimeStream *stream, const char *buffer, size_t len)
 }
 
 static int
-stream_flush (GMimeStream *stream)
+stream_flush (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	d(g_warning ("Invoked default stream_flush implementation."));
 	return 0;
@@ -239,6 +265,8 @@ stream_flush (GMimeStream *stream)
 /**
  * g_mime_stream_flush:
  * @stream: a #GMimeStream
+ * @cancellable: (nullable): optional cancellation token
+ * @error: return location for a #GError, or %NULL
  *
  * Flushes output according to the backend's contract. This does not uniformly
  * imply durable storage or flushing every underlying stream. In particular,
@@ -247,16 +275,21 @@ stream_flush (GMimeStream *stream)
  * Returns: %0 on success or %-1 on fail.
  **/
 int
-g_mime_stream_flush (GMimeStream *stream)
+g_mime_stream_flush (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), -1);
 	
-	return GMIME_STREAM_GET_CLASS (stream)->flush (stream);
+	if (_g_mime_io_cancelled (cancellable, error))
+		return -1;
+
+	errno = 0;
+
+	return stream_result (GMIME_STREAM_GET_CLASS (stream)->flush (stream, cancellable, error), error);
 }
 
 
 static int
-stream_close (GMimeStream *stream)
+stream_close (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	d(g_warning ("Invoked default stream_close implementation."));
 	return 0;
@@ -266,6 +299,8 @@ stream_close (GMimeStream *stream)
 /**
  * g_mime_stream_close:
  * @stream: a #GMimeStream
+ * @cancellable: (nullable): optional cancellation token
+ * @error: return location for a #GError, or %NULL
  *
  * Closes the stream according to the backend's ownership policy. This does
  * not release the caller's object reference and is not equivalent to
@@ -282,11 +317,15 @@ stream_close (GMimeStream *stream)
  * Returns: %0 on success or %-1 on fail.
  **/
 int
-g_mime_stream_close (GMimeStream *stream)
+g_mime_stream_close (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), -1);
 	
-	return GMIME_STREAM_GET_CLASS (stream)->close (stream);
+	errno = 0;
+	if (GMIME_STREAM_GET_CLASS (stream)->close (stream, cancellable, error) < 0)
+		return stream_result (-1, error);
+
+	return _g_mime_io_cancelled (cancellable, error) ? -1 : 0;
 }
 
 
@@ -326,7 +365,7 @@ g_mime_stream_eos (GMimeStream *stream)
 
 
 static int
-stream_reset (GMimeStream *stream)
+stream_reset (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	d(g_warning ("Invoked default stream_reset implementation."));
 	return 0;
@@ -336,32 +375,40 @@ stream_reset (GMimeStream *stream)
 /**
  * g_mime_stream_reset:
  * @stream: a #GMimeStream
+ * @cancellable: (nullable): optional cancellation token
+ * @error: return location for a #GError, or %NULL
  *
  * Resets the stream.
  *
  * Returns: %0 on success or %-1 on fail.
  **/
 int
-g_mime_stream_reset (GMimeStream *stream)
+g_mime_stream_reset (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	int rv;
 	
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), -1);
 	
-	if ((rv = GMIME_STREAM_GET_CLASS (stream)->reset (stream)) == 0) {
+	if (_g_mime_io_cancelled (cancellable, error))
+		return -1;
+
+	errno = 0;
+	if ((rv = GMIME_STREAM_GET_CLASS (stream)->reset (stream, cancellable, error)) == 0) {
 		GMimeStreamPrivate *priv = _g_mime_stream_get_private (stream);
 
 		priv->position = priv->bound_start;
 	}
 	
-	return rv;
+	return stream_result (rv, error);
 }
 
 
 static gint64
-stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
+stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error)
 {
 	d(g_warning ("Invoked default stream_seek implementation."));
+	g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Stream does not support seeking");
+	errno = ESPIPE;
 	return -1;
 }
 
@@ -371,6 +418,8 @@ stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
  * @stream: a #GMimeStream
  * @offset: positional offset
  * @whence: seek directive
+ * @cancellable: (nullable): optional cancellation token
+ * @error: return location for a #GError, or %NULL
  *
  * Repositions the offset of the stream @stream to
  * the argument @offset according to the
@@ -390,16 +439,21 @@ stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
  * Returns: the resultant position on success or %-1 on fail.
  **/
 gint64
-g_mime_stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
+g_mime_stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error)
 {
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), -1);
 	
-	return GMIME_STREAM_GET_CLASS (stream)->seek (stream, offset, whence);
+	if (_g_mime_io_cancelled (cancellable, error))
+		return -1;
+
+	errno = 0;
+
+	return stream_result (GMIME_STREAM_GET_CLASS (stream)->seek (stream, offset, whence, cancellable, error), error);
 }
 
 
 static gint64
-stream_tell (GMimeStream *stream)
+stream_tell (GMimeStream *stream, GError **error)
 {
 	GMimeStreamPrivate *priv = _g_mime_stream_get_private (stream);
 
@@ -412,22 +466,25 @@ stream_tell (GMimeStream *stream)
 /**
  * g_mime_stream_tell:
  * @stream: a #GMimeStream
+ * @error: return location for a #GError, or %NULL
  *
  * Gets the current offset within the stream.
  *
  * Returns: the current position within the stream or %-1 on fail.
  **/
 gint64
-g_mime_stream_tell (GMimeStream *stream)
+g_mime_stream_tell (GMimeStream *stream, GError **error)
 {
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), -1);
 	
-	return GMIME_STREAM_GET_CLASS (stream)->tell (stream);
+	errno = 0;
+
+	return stream_result (GMIME_STREAM_GET_CLASS (stream)->tell (stream, error), error);
 }
 
 
 static gint64
-stream_length (GMimeStream *stream)
+stream_length (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamPrivate *priv = _g_mime_stream_get_private (stream);
 	gint64 position = priv->position;
@@ -436,8 +493,9 @@ stream_length (GMimeStream *stream)
 	if (priv->bound_end != -1)
 		return priv->bound_end - priv->bound_start;
 	
-	bound_end = g_mime_stream_seek (stream, 0, GMIME_STREAM_SEEK_END);
-	g_mime_stream_seek (stream, position, GMIME_STREAM_SEEK_SET);
+	bound_end = g_mime_stream_seek (stream, 0, GMIME_STREAM_SEEK_END, cancellable, error);
+	if (bound_end < 0 || g_mime_stream_seek (stream, position, GMIME_STREAM_SEEK_SET, NULL, error) < 0)
+		return -1;
 	
 	if (bound_end < priv->bound_start)
 		return -1;
@@ -449,24 +507,38 @@ stream_length (GMimeStream *stream)
 /**
  * g_mime_stream_length:
  * @stream: a #GMimeStream
+ * @cancellable: (nullable): optional cancellation token
+ * @error: return location for a #GError, or %NULL
  *
  * Gets the length of the stream.
  *
- * Returns: the length of the stream or %-1 if unknown.
+ * Returns: the length, or %-1 if unknown or on error. An unknown
+ * length alone does not set @error.
  **/
 gint64
-g_mime_stream_length (GMimeStream *stream)
+g_mime_stream_length (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
+	gint64 length;
+
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), -1);
-	
-	return GMIME_STREAM_GET_CLASS (stream)->length (stream);
+
+	if (_g_mime_io_cancelled (cancellable, error))
+		return -1;
+
+	errno = 0;
+	length = GMIME_STREAM_GET_CLASS (stream)->length (stream, cancellable, error);
+	if (length < 0 && errno != 0)
+		stream_result (-1, error);
+
+	return length;
 }
 
 
 static GMimeStream *
-stream_substream (GMimeStream *stream, gint64 start, gint64 end)
+stream_substream (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error)
 {
-	d(g_warning ("Invoked default stream_tell implementation."));
+	g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Stream does not support substreams");
+	errno = ESPIPE;
 	return NULL;
 }
 
@@ -476,6 +548,8 @@ stream_substream (GMimeStream *stream, gint64 start, gint64 end)
  * @stream: a #GMimeStream
  * @start: absolute start boundary within @stream's bounds
  * @end: absolute end boundary, or %-1 for the parent's end
+ * @cancellable: (nullable): optional cancellation token
+ * @error: return location for a #GError, or %NULL
  *
  * Creates a new view of @stream without moving its logical position.
  * Bounds use absolute backend coordinates, not offsets relative to the
@@ -487,15 +561,18 @@ stream_substream (GMimeStream *stream, gint64 start, gint64 end)
  * closing its backend.
  *
  * Returns: (transfer full) (nullable): a substream, or %NULL on failure.
- * Invalid ranges fail with errno set to EINVAL before invoking the backend.
+ * Invalid ranges fail with %G_IO_ERROR_INVALID_ARGUMENT before invoking the backend.
  **/
 GMimeStream *
-g_mime_stream_substream (GMimeStream *stream, gint64 start, gint64 end)
+g_mime_stream_substream (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamPrivate *priv;
 	GMimeStream *sub;
 	
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), NULL);
+
+	if (_g_mime_io_cancelled (cancellable, error))
+		return NULL;
 
 	/* Validate the whole range before dispatching: no backend should see
 	 * negative starts, reversed bounds or a request escaping its parent. */
@@ -507,7 +584,7 @@ g_mime_stream_substream (GMimeStream *stream, gint64 start, gint64 end)
 	    (end != -1 && end < start) ||
 	    (priv->bound_end != -1 &&
 	     (start > priv->bound_end || (end != -1 && end > priv->bound_end)))) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return NULL;
 	}
 
@@ -515,11 +592,14 @@ g_mime_stream_substream (GMimeStream *stream, gint64 start, gint64 end)
 	if (end == -1)
 		end = priv->bound_end;
 
-	if ((sub = GMIME_STREAM_GET_CLASS (stream)->substream (stream, start, end))) {
+	errno = 0;
+	if ((sub = GMIME_STREAM_GET_CLASS (stream)->substream (stream, start, end, cancellable, error))) {
 		GMimeStreamPrivate *sub_priv = _g_mime_stream_get_private (sub);
 
 		sub_priv->super_stream = stream;
 		g_object_ref (stream);
+	} else {
+		stream_result (-1, error);
 	}
 	
 	return sub;
@@ -625,24 +705,28 @@ g_mime_stream_set_position (GMimeStream *stream, gint64 position)
  * g_mime_stream_write_string:
  * @stream: a #GMimeStream
  * @str: string to write
+ * @cancellable: (nullable): optional cancellation token
+ * @error: return location for a #GError, or %NULL
  *
  * Writes @string to @stream.
  *
  * Returns: the number of bytes written or %-1 on fail.
  **/
 ssize_t
-g_mime_stream_write_string (GMimeStream *stream, const char *str)
+g_mime_stream_write_string (GMimeStream *stream, const char *str, GCancellable *cancellable, GError **error)
 {
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), -1);
 	g_return_val_if_fail (str != NULL, -1);
 	
-	return g_mime_stream_write (stream, str, strlen (str));
+	return g_mime_stream_write (stream, str, strlen (str), cancellable, error);
 }
 
 
 /**
  * g_mime_stream_printf:
  * @stream: a #GMimeStream
+ * @cancellable: (nullable): optional cancellation token
+ * @error: return location for a #GError, or %NULL
  * @fmt: format
  * @...: arguments
  *
@@ -651,7 +735,7 @@ g_mime_stream_write_string (GMimeStream *stream, const char *str)
  * Returns: the number of bytes written or %-1 on fail.
  **/
 ssize_t
-g_mime_stream_printf (GMimeStream *stream, const char *fmt, ...)
+g_mime_stream_printf (GMimeStream *stream, GCancellable *cancellable, GError **error, const char *fmt, ...)
 {
 	va_list args;
 	char *string;
@@ -664,10 +748,12 @@ g_mime_stream_printf (GMimeStream *stream, const char *fmt, ...)
 	string = g_strdup_vprintf (fmt, args);
 	va_end (args);
 	
-	if (!string)
+	if (!string) {
+		_g_mime_io_error (error, ENOMEM);
 		return -1;
+	}
 	
-	ret = g_mime_stream_write (stream, string, strlen (string));
+	ret = g_mime_stream_write (stream, string, strlen (string), cancellable, error);
 	g_free (string);
 	
 	return ret;
@@ -678,38 +764,46 @@ g_mime_stream_printf (GMimeStream *stream, const char *fmt, ...)
  * g_mime_stream_write_to_stream:
  * @src: source stream
  * @dest: destination stream
+ * @cancellable: (nullable): optional cancellation token
+ * @error: return location for a #GError, or %NULL
  *
  * Attempts to write the source stream to the destination stream.
  *
  * Returns: the number of bytes written or %-1 on fail.
  **/
 gint64
-g_mime_stream_write_to_stream (GMimeStream *src, GMimeStream *dest)
+g_mime_stream_write_to_stream (GMimeStream *src, GMimeStream *dest, GCancellable *cancellable, GError **error)
 {
-	ssize_t nread, nwritten;
+	ssize_t nread;
 	gint64 total = 0;
 	char buf[4096];
 	
 	g_return_val_if_fail (GMIME_IS_STREAM (src), -1);
 	g_return_val_if_fail (GMIME_IS_STREAM (dest), -1);
+
+	if (_g_mime_io_cancelled (cancellable, error))
+		return -1;
 	
 	while (!g_mime_stream_eos (src)) {
-		if ((nread = g_mime_stream_read (src, buf, sizeof (buf))) < 0)
+		if ((nread = g_mime_stream_read (src, buf, sizeof (buf), cancellable, error)) < 0)
 			return -1;
 		
-		if (nread > 0) {
-			nwritten = 0;
-			while (nwritten < nread) {
-				ssize_t len;
-				
-				if ((len = g_mime_stream_write (dest, buf + nwritten, nread - nwritten)) < 0)
-					return -1;
-				
-				nwritten += len;
-			}
-			
-			total += nwritten;
+		if (nread == 0) {
+			if (g_mime_stream_eos (src))
+				break;
+			_g_mime_io_error (error, EIO);
+			return -1;
 		}
+
+		if (nread > G_MAXINT64 - total) {
+			_g_mime_io_error (error, EOVERFLOW);
+			return -1;
+		}
+
+		if (_g_mime_stream_write_all (dest, buf, nread, cancellable, error) < 0)
+			return -1;
+
+		total += nread;
 	}
 	
 	return total;
@@ -721,33 +815,34 @@ g_mime_stream_write_to_stream (GMimeStream *src, GMimeStream *dest)
  * @stream: a #GMimeStream
  * @vector: (array length=count): a #GMimeStreamIOVector
  * @count: number of vector elements
+ * @cancellable: (nullable): optional cancellation token
+ * @error: return location for a #GError, or %NULL
  *
  * Writes at most @count blocks described by @vector to @stream.
  *
  * Returns: the number of bytes written or %-1 on fail.
  **/
 gint64
-g_mime_stream_writev (GMimeStream *stream, GMimeStreamIOVector *vector, size_t count)
+g_mime_stream_writev (GMimeStream *stream, GMimeStreamIOVector *vector, size_t count, GCancellable *cancellable, GError **error)
 {
 	gint64 total = 0;
 	size_t i;
 	
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), -1);
 	
+	if (_g_mime_io_cancelled (cancellable, error))
+		return -1;
+
 	for (i = 0; i < count; i++) {
-		char *buffer = vector[i].data;
-		size_t nwritten = 0;
-		ssize_t n;
-		
-		while (nwritten < vector[i].len) {
-			if ((n = g_mime_stream_write (stream, buffer + nwritten,
-						      vector[i].len - nwritten)) < 0)
-				return -1;
-			
-			nwritten += n;
+		if ((guint64) vector[i].len > (guint64) (G_MAXINT64 - total)) {
+			_g_mime_io_error (error, EOVERFLOW);
+			return -1;
 		}
-		
-		total += nwritten;
+
+		if (_g_mime_stream_write_all (stream, vector[i].data, vector[i].len, cancellable, error) < 0)
+			return -1;
+
+		total += vector[i].len;
 	}
 	
 	return total;

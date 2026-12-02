@@ -29,8 +29,11 @@
 #include <errno.h>
 #include <string.h>
 
+#include "gmime-common.h"
 #include "gmime-codec-private.h"
+#include "gmime-error.h"
 #include "gmime-filter-rtf-compressed.h"
+#include "gmime-internal.h"
 #include "gmime-tnef-private.h"
 
 static const guint8 dictionary_initializer[] =
@@ -368,26 +371,27 @@ find_match (RtfWriteStream *stream, guint available, guint *offset, guint *lengt
 }
 
 static gboolean
-rtf_output (RtfWriteStream *stream, const guint8 *buffer, gsize length)
+rtf_output (RtfWriteStream *stream, const guint8 *buffer, gsize length, GCancellable *cancellable)
 {
-	gint64 position = g_mime_stream_tell (stream->output);
+	gint64 position = g_mime_stream_tell (stream->output, &stream->fault);
 
-	if (position < 0 || position > G_MAXINT32 || length > (gsize) (G_MAXINT32 - position)) {
-		if (position >= 0)
-			errno = EOVERFLOW;
+	if (position < 0)
+		return FALSE;
 
-		return _g_mime_tnef_io_error (&stream->fault);
+	if (position > G_MAXINT32 || length > (gsize) (G_MAXINT32 - position)) {
+		_g_mime_io_error (&stream->fault, EOVERFLOW);
+		return FALSE;
 	}
 
-	return _g_mime_tnef_write_all (stream->output, buffer, length, &stream->fault);
+	return _g_mime_stream_write_all (stream->output, (const char *) buffer, length, cancellable, &stream->fault) >= 0;
 }
 
 static gboolean
-write_group (RtfWriteStream *stream)
+write_group (RtfWriteStream *stream, GCancellable *cancellable)
 {
 	guint i;
 
-	if (!rtf_output (stream, stream->group, stream->group_length))
+	if (!rtf_output (stream, stream->group, stream->group_length, cancellable))
 		return FALSE;
 
 	for (i = 0; i < stream->group_length; i++)
@@ -401,7 +405,7 @@ write_group (RtfWriteStream *stream)
 }
 
 static gboolean
-write_token (RtfWriteStream *stream, gboolean reference, guint8 first, guint8 second)
+write_token (RtfWriteStream *stream, gboolean reference, guint8 first, guint8 second, GCancellable *cancellable)
 {
 	if (reference)
 		stream->group[0] |= 1 << stream->token_count;
@@ -411,19 +415,19 @@ write_token (RtfWriteStream *stream, gboolean reference, guint8 first, guint8 se
 	if (reference)
 		stream->group[stream->group_length++] = second;
 
-	return ++stream->token_count < 8 || write_group (stream);
+	return ++stream->token_count < 8 || write_group (stream, cancellable);
 }
 
 static gboolean
-write_reference (RtfWriteStream *stream, guint offset, guint length)
+write_reference (RtfWriteStream *stream, guint offset, guint length, GCancellable *cancellable)
 {
 	/* A reference is a 12-bit offset followed by a 4-bit length (minus 2), big-endian. */
-	return write_token (stream, TRUE, offset >> 4, ((offset & 15) << 4) | (length - 2));
+	return write_token (stream, TRUE, offset >> 4, ((offset & 15) << 4) | (length - 2), cancellable);
 }
 
 /* Leave at least 17 bytes unencoded unless the input is complete. */
 static gboolean
-encode_rtf (RtfWriteStream *stream, gboolean final)
+encode_rtf (RtfWriteStream *stream, gboolean final, GCancellable *cancellable)
 {
 	guint minimum = final ? 0 : 17, available, offset, length, i, remaining;
 	guint8 value;
@@ -436,7 +440,7 @@ encode_rtf (RtfWriteStream *stream, gboolean final)
 			find_match (stream, available, &offset, &length);
 
 		if (length >= 2) {
-			if (!write_reference (stream, offset, length))
+			if (!write_reference (stream, offset, length, cancellable))
 				return FALSE;
 
 			for (i = 0; i < length; i++)
@@ -444,7 +448,7 @@ encode_rtf (RtfWriteStream *stream, gboolean final)
 		} else {
 			value = stream->input[stream->input_index++];
 
-			if (!write_token (stream, FALSE, value, 0))
+			if (!write_token (stream, FALSE, value, 0, cancellable))
 				return FALSE;
 
 			dictionary_add (stream, value);
@@ -460,26 +464,36 @@ encode_rtf (RtfWriteStream *stream, gboolean final)
 	return TRUE;
 }
 
+static int
+rtf_failure (RtfWriteStream *stream, GError **error)
+{
+	if (error)
+		*error = g_error_copy (stream->fault);
+	return -1;
+}
+
 static ssize_t
-rtf_write (GMimeStream *base, const char *buffer, size_t length)
+rtf_write (GMimeStream *base, const char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	RtfWriteStream *stream = (RtfWriteStream *) base;
 	gsize count = length, copied;
 
-	if (stream->closed || stream->fault) {
-		errno = stream->closed ? EBADF : EIO;
+	if (stream->fault)
+		return rtf_failure (stream, error);
+
+	if (stream->closed) {
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 
 	if (length > G_MAXINT32 - stream->raw_size) {
-		errno = EOVERFLOW;
-		_g_mime_tnef_io_error (&stream->fault);
-		return -1;
+		_g_mime_io_error (&stream->fault, EOVERFLOW);
+		return rtf_failure (stream, error);
 	}
 
 	if (!stream->compress) {
-		if (!rtf_output (stream, (const guint8 *) buffer, length))
-			return -1;
+		if (!rtf_output (stream, (const guint8 *) buffer, length, cancellable))
+			return rtf_failure (stream, error);
 
 		stream->compressed_size += length;
 	} else {
@@ -490,8 +504,8 @@ rtf_write (GMimeStream *base, const char *buffer, size_t length)
 			buffer += copied;
 			count -= copied;
 
-			if (stream->input_end == sizeof stream->input && !encode_rtf (stream, FALSE))
-				return -1;
+			if (stream->input_end == sizeof stream->input && !encode_rtf (stream, FALSE, cancellable))
+				return rtf_failure (stream, error);
 		}
 	}
 
@@ -502,16 +516,27 @@ rtf_write (GMimeStream *base, const char *buffer, size_t length)
 }
 
 static gboolean
-complete_rtf (RtfWriteStream *stream)
+rtf_seek (RtfWriteStream *stream, gint64 position, GCancellable *cancellable)
+{
+	if (g_mime_stream_seek (stream->output, position, GMIME_STREAM_SEEK_SET, cancellable, &stream->fault) == position)
+		return TRUE;
+
+	if (!stream->fault)
+		_g_mime_io_error (&stream->fault, EIO);
+	return FALSE;
+}
+
+static gboolean
+complete_rtf (RtfWriteStream *stream, GCancellable *cancellable)
 {
 	guint8 header[16];
 	gint64 end;
 
 	if (stream->compress) {
-		if (!encode_rtf (stream, TRUE) || !write_reference (stream, stream->write_offset, 2))
+		if (!encode_rtf (stream, TRUE, cancellable) || !write_reference (stream, stream->write_offset, 2, cancellable))
 			return FALSE;
 
-		if (stream->token_count && !write_group (stream))
+		if (stream->token_count && !write_group (stream, cancellable))
 			return FALSE;
 	}
 
@@ -522,56 +547,48 @@ complete_rtf (RtfWriteStream *stream)
 								GMIME_RTF_COMPRESSION_MODE_UNCOMPRESSED);
 	_g_mime_tnef_put_uint32 (header + 12, stream->compress ? stream->crc : 0);
 
-	end = g_mime_stream_tell (stream->output);
+	end = g_mime_stream_tell (stream->output, &stream->fault);
 
-	if (end < 0 ||
-	    g_mime_stream_seek (stream->output, stream->header_offset, GMIME_STREAM_SEEK_SET) != stream->header_offset)
-		return _g_mime_tnef_io_error (&stream->fault);
-
-	if (!rtf_output (stream, header, sizeof header))
-		return FALSE;
-
-	if (g_mime_stream_seek (stream->output, end, GMIME_STREAM_SEEK_SET) != end)
-		return _g_mime_tnef_io_error (&stream->fault);
-
-	return TRUE;
+	return end >= 0 && rtf_seek (stream, stream->header_offset, cancellable) &&
+	       rtf_output (stream, header, sizeof header, cancellable) && rtf_seek (stream, end, cancellable);
 }
 
 static int
-rtf_close (GMimeStream *base)
+rtf_close (GMimeStream *base, GCancellable *cancellable, GError **error)
 {
 	RtfWriteStream *stream = (RtfWriteStream *) base;
-	GError *error = NULL;
+	GError *completion_error = NULL;
 
 	if (!stream->closed) {
 		stream->closed = TRUE;
 
 		if (!stream->fault)
-			complete_rtf (stream);
+			complete_rtf (stream, cancellable);
 
-		if (!stream->completed (stream->owner, base, stream->fault, &error)) {
+		if (!stream->completed (stream->owner, base, stream->fault, &completion_error)) {
 			if (!stream->fault)
-				stream->fault = g_steal_pointer (&error);
+				stream->fault = g_steal_pointer (&completion_error);
 
-			g_clear_error (&error);
+			g_clear_error (&completion_error);
 		}
 	}
 
-	if (stream->fault) {
-		errno = stream->fault->code > 0 ? stream->fault->code : EINVAL;
-		return -1;
-	}
+	if (stream->fault)
+		return rtf_failure (stream, error);
 
 	return 0;
 }
 
 static int
-rtf_flush (GMimeStream *base)
+rtf_flush (GMimeStream *base, GCancellable *cancellable, GError **error)
 {
 	RtfWriteStream *stream = (RtfWriteStream *) base;
 
-	if (stream->closed || stream->fault) {
-		errno = stream->closed ? EBADF : EIO;
+	if (stream->fault)
+		return rtf_failure (stream, error);
+
+	if (stream->closed) {
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 
@@ -631,9 +648,9 @@ _g_mime_tnef_rtf_write_stream_new (GMimeStream *output, gboolean compress, GObje
 	stream->output = g_object_ref (output);
 	stream->owner = g_object_ref (owner);
 	stream->compress = compress;
-	stream->header_offset = g_mime_stream_tell (output);
+	stream->header_offset = g_mime_stream_tell (output, &stream->fault);
 
-	if (!rtf_output (stream, placeholder, sizeof placeholder)) {
+	if (stream->header_offset < 0 || !rtf_output (stream, placeholder, sizeof placeholder, NULL)) {
 		g_propagate_error (error, g_steal_pointer (&stream->fault));
 		g_object_unref (stream);
 		return NULL;

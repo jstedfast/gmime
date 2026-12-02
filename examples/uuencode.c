@@ -151,20 +151,22 @@ uuencode (const char *progname, int argc, char **argv)
 	g_mime_stream_filter_add (fstream, filter);
 	g_object_unref (filter);
 	
-	if (g_mime_stream_write_to_stream (istream, GMIME_STREAM (fstream)) == -1) {
-		fprintf (stderr, "%s: %s\n", progname, g_strerror (errno));
+	if (g_mime_stream_write_to_stream (istream, GMIME_STREAM (fstream), NULL, &err) == -1 ||
+	    g_mime_stream_flush (GMIME_STREAM (fstream), NULL, &err) == -1) {
+		fprintf (stderr, "%s: %s\n", progname, err->message);
+		g_clear_error (&err);
 		g_object_unref (fstream);
 		g_object_unref (istream);
 		g_object_unref (ostream);
 		return -1;
 	}
 	
-	g_mime_stream_flush (GMIME_STREAM (fstream));
 	g_object_unref (fstream);
 	g_object_unref (istream);
 	
-	if (g_mime_stream_write_string (ostream, base64 ? "====\n" : "end\n") == -1) {
-		fprintf (stderr, "%s: %s\n", progname, g_strerror (errno));
+	if (g_mime_stream_write_string (ostream, base64 ? "====\n" : "end\n", NULL, &err) == -1) {
+		fprintf (stderr, "%s: %s\n", progname, err->message);
+		g_clear_error (&err);
 		g_object_unref (ostream);
 		return -1;
 	}

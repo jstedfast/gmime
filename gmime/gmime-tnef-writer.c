@@ -26,7 +26,9 @@
 #include <math.h>
 #include <string.h>
 
+#include "gmime-common.h"
 #include "gmime-error.h"
+#include "gmime-internal.h"
 #include "gmime-stream-block.h"
 #include "gmime-tnef-private.h"
 #include "gmime-tnef-writer.h"
@@ -136,8 +138,20 @@ G_DEFINE_TYPE (TnefWriteStream, tnef_write_stream, GMIME_TYPE_STREAM)
 static gboolean
 propagate_fault (const GError *fault, GError **error)
 {
-	g_propagate_error (error, g_error_copy (fault));
+	if (error)
+		*error = g_error_copy (fault);
 	return FALSE;
+}
+
+static gboolean
+seek_to (GMimeStream *stream, gint64 offset, GError **error)
+{
+	gint64 position = g_mime_stream_seek (stream, offset, GMIME_STREAM_SEEK_SET, NULL, error);
+
+	if (position >= 0 && position != offset)
+		_g_mime_io_error (error, EIO);
+
+	return position == offset;
 }
 
 static void
@@ -270,6 +284,7 @@ create_temporary_stream (GMimeTnefWriter *writer, GError **error)
 {
 	GMimeStream *stream;
 	GMimeStreamClass *klass, *base_class;
+	ssize_t written;
 	char byte;
 
 	if (!writer->factory || !writer->factory->callback)
@@ -295,17 +310,30 @@ create_temporary_stream (GMimeTnefWriter *writer, GError **error)
 	base_class = g_type_class_peek (GMIME_TYPE_STREAM);
 
 	if (stream == writer->stream || stream == writer->pending || klass->read == base_class->read ||
-	    klass->write == base_class->write || g_mime_stream_tell (stream) != 0 ||
-	    g_mime_stream_length (stream) != 0 || g_mime_stream_seek (stream, 0, GMIME_STREAM_SEEK_SET) != 0 ||
-	    klass->write (stream, "", 0) != 0 || g_mime_stream_read (stream, &byte, 1) != 0 ||
-	    g_mime_stream_seek (stream, 0, GMIME_STREAM_SEEK_SET) != 0) {
-		g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION,
-				     "The factory must return a new empty readable, writable and seekable stream at position zero.");
-		g_object_unref (stream);
-		return NULL;
+	    klass->write == base_class->write || klass->seek == base_class->seek || g_mime_stream_tell (stream, error) != 0 ||
+	    g_mime_stream_length (stream, NULL, error) != 0 || g_mime_stream_seek (stream, 0, GMIME_STREAM_SEEK_SET, NULL, error) != 0)
+		goto invalid;
+
+	/* The public write wrapper short-circuits zero-length writes. */
+	errno = 0;
+	written = klass->write (stream, "", 0, NULL, error);
+	if (written != 0) {
+		if (written < 0 && error && !*error)
+			_g_mime_io_error (error, errno ? errno : EIO);
+		goto invalid;
 	}
 
-	return stream;
+	if (g_mime_stream_read (stream, &byte, 1, NULL, error) == 0 &&
+	    g_mime_stream_seek (stream, 0, GMIME_STREAM_SEEK_SET, NULL, error) == 0)
+		return stream;
+
+invalid:
+	if (error && !*error)
+		g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION,
+				     "The factory must return a new empty readable, writable and seekable stream at position zero.");
+
+	g_object_unref (stream);
+	return NULL;
 }
 
 static gboolean
@@ -427,16 +455,16 @@ drain_pending (GMimeTnefWriter *writer, GError **error)
 	if (!writer->pending)
 		return TRUE;
 
-	length = g_mime_stream_length (writer->pending);
+	length = g_mime_stream_length (writer->pending, NULL, &writer->fault);
 
-	if (length < 0 || length > G_MAXINT32 || g_mime_stream_seek (writer->pending, 0, GMIME_STREAM_SEEK_SET) != 0) {
-		if (length > G_MAXINT32)
-			errno = EOVERFLOW;
-
-		_g_mime_tnef_io_error (&writer->fault);
-
+	if (length < 0 || length > G_MAXINT32) {
+		if (!writer->fault)
+			_g_mime_io_error (&writer->fault, length < 0 ? EIO : EOVERFLOW);
 		return propagate_fault (writer->fault, error);
 	}
+
+	if (!seek_to (writer->pending, 0, &writer->fault))
+		return propagate_fault (writer->fault, error);
 
 	if (!write_attribute_header (writer, writer->pending_level, writer->pending_tag, length, error))
 		return FALSE;
@@ -444,13 +472,11 @@ drain_pending (GMimeTnefWriter *writer, GError **error)
 	remaining = length;
 
 	while (remaining) {
-		count = g_mime_stream_read (writer->pending, (char *) buffer, MIN (remaining, (gint64) sizeof buffer));
+		count = g_mime_stream_read (writer->pending, (char *) buffer, MIN (remaining, (gint64) sizeof buffer), NULL, &writer->fault);
 
 		if (count <= 0) {
 			if (!count)
-				errno = EIO;
-
-			_g_mime_tnef_io_error (&writer->fault);
+				_g_mime_io_error (&writer->fault, EIO);
 
 			return propagate_fault (writer->fault, error);
 		}
@@ -468,10 +494,8 @@ drain_pending (GMimeTnefWriter *writer, GError **error)
 	if (!write_output (writer, checksum_bytes, 2, error))
 		return FALSE;
 
-	if (g_mime_stream_close (writer->pending) == -1) {
-		_g_mime_tnef_io_error (&writer->fault);
+	if (g_mime_stream_close (writer->pending, NULL, &writer->fault) == -1)
 		return propagate_fault (writer->fault, error);
-	}
 
 	g_clear_object (&writer->pending);
 
@@ -674,10 +698,8 @@ g_mime_tnef_writer_flush (GMimeTnefWriter *writer, GError **error)
 	if (!writer_check (writer, error) || !drain_pending (writer, error))
 		return FALSE;
 
-	if (g_mime_stream_flush (writer->stream) == -1) {
-		_g_mime_tnef_io_error (&writer->fault);
+	if (g_mime_stream_flush (writer->stream, NULL, &writer->fault) == -1)
 		return propagate_fault (writer->fault, error);
-	}
 
 	return TRUE;
 }
@@ -708,10 +730,8 @@ g_mime_tnef_writer_close (GMimeTnefWriter *writer, GError **error)
 	if (!g_mime_tnef_writer_flush (writer, error))
 		return FALSE;
 
-	if (writer->close_output && g_mime_stream_close (writer->stream) == -1) {
-		_g_mime_tnef_io_error (&writer->fault);
+	if (writer->close_output && g_mime_stream_close (writer->stream, NULL, &writer->fault) == -1)
 		return propagate_fault (writer->fault, error);
-	}
 
 	writer->closed = TRUE;
 
@@ -744,29 +764,34 @@ attribute_completed (GObject *owner, GMimeStream *stream, const GError *fault, G
 }
 
 static ssize_t
-write_stream_write (GMimeStream *base, const char *buffer, size_t length)
+write_stream_write (GMimeStream *base, const char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	TnefWriteStream *stream = (TnefWriteStream *) base;
 	gint64 position;
 
-	if (stream->closed || stream->fault) {
-		errno = stream->closed ? EBADF : EIO;
+	if (stream->closed) {
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 
-	position = g_mime_stream_tell (stream->output);
+	if (stream->fault) {
+		propagate_fault (stream->fault, error);
+		return -1;
+	}
+
+	position = g_mime_stream_tell (stream->output, &stream->fault);
 
 	if (position < 0 || position > G_MAXINT32 || length > (gsize) (G_MAXINT32 - position)) {
 		if (position >= 0)
-			errno = EOVERFLOW;
-
-		_g_mime_tnef_io_error (&stream->fault);
-
+			_g_mime_io_error (&stream->fault, EOVERFLOW);
+		propagate_fault (stream->fault, error);
 		return -1;
 	}
 
-	if (!_g_mime_tnef_write_all (stream->output, (const guint8 *) buffer, length, &stream->fault))
+	if (_g_mime_stream_write_all (stream->output, buffer, length, cancellable, &stream->fault) < 0) {
+		propagate_fault (stream->fault, error);
 		return -1;
+	}
 
 	g_mime_stream_set_position (base, g_mime_stream_get_position (base) + length);
 
@@ -774,17 +799,17 @@ write_stream_write (GMimeStream *base, const char *buffer, size_t length)
 }
 
 static int
-write_stream_flush (GMimeStream *base)
+write_stream_flush (GMimeStream *base, GCancellable *cancellable, GError **error)
 {
 	TnefWriteStream *stream = (TnefWriteStream *) base;
 
-	if (stream->closed || stream->fault) {
-		errno = stream->closed ? EBADF : EIO;
+	if (stream->closed) {
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 
-	if (g_mime_stream_flush (stream->output) < 0) {
-		_g_mime_tnef_io_error (&stream->fault);
+	if (stream->fault || g_mime_stream_flush (stream->output, cancellable, &stream->fault) < 0) {
+		propagate_fault (stream->fault, error);
 		return -1;
 	}
 
@@ -792,7 +817,7 @@ write_stream_flush (GMimeStream *base)
 }
 
 static int
-write_stream_close (GMimeStream *base)
+write_stream_close (GMimeStream *base, GCancellable *cancellable, GError **error)
 {
 	TnefWriteStream *stream = (TnefWriteStream *) base;
 	GError *completion_error = NULL;
@@ -809,7 +834,7 @@ write_stream_close (GMimeStream *base)
 	}
 
 	if (stream->fault) {
-		errno = stream->fault->code > 0 ? stream->fault->code : EINVAL;
+		propagate_fault (stream->fault, error);
 		return -1;
 	}
 
@@ -974,13 +999,11 @@ property_check (GMimeTnefPropertyWriter *writer, GError **error)
 static gboolean
 property_write (GMimeTnefPropertyWriter *writer, const guint8 *buffer, gsize length, GError **error)
 {
-	gint64 position = g_mime_stream_tell (writer->buffer);
+	gint64 position = g_mime_stream_tell (writer->buffer, &writer->fault);
 
 	if (position < 0 || position > G_MAXINT32 || length > (gsize) (G_MAXINT32 - position)) {
 		if (position >= 0)
-			errno = EOVERFLOW;
-
-		_g_mime_tnef_io_error (&writer->fault);
+			_g_mime_io_error (&writer->fault, EOVERFLOW);
 
 		return propagate_fault (writer->fault, error);
 	}
@@ -1004,20 +1027,16 @@ property_write_int32 (GMimeTnefPropertyWriter *writer, guint32 value, GError **e
 static gboolean
 patch_int32 (GMimeTnefPropertyWriter *writer, gint64 offset, guint32 value, GError **error)
 {
-	gint64 end = g_mime_stream_tell (writer->buffer);
+	gint64 end = g_mime_stream_tell (writer->buffer, &writer->fault);
 
-	if (end < 0 || g_mime_stream_seek (writer->buffer, offset, GMIME_STREAM_SEEK_SET) != offset) {
-		_g_mime_tnef_io_error (&writer->fault);
+	if (end < 0 || !seek_to (writer->buffer, offset, &writer->fault))
 		return propagate_fault (writer->fault, error);
-	}
 
 	if (!property_write_int32 (writer, value, error))
 		return FALSE;
 
-	if (g_mime_stream_seek (writer->buffer, end, GMIME_STREAM_SEEK_SET) != end) {
-		_g_mime_tnef_io_error (&writer->fault);
+	if (!seek_to (writer->buffer, end, &writer->fault))
 		return propagate_fault (writer->fault, error);
-	}
 
 	return TRUE;
 }
@@ -1131,7 +1150,9 @@ g_mime_tnef_property_writer_begin_row (GMimeTnefPropertyWriter *writer, GError *
 	if (!property_end_row (writer, error))
 		return FALSE;
 
-	writer->count_offset = g_mime_stream_tell (writer->buffer);
+	if ((writer->count_offset = g_mime_stream_tell (writer->buffer, &writer->fault)) < 0)
+		return propagate_fault (writer->fault, error);
+
 	writer->property_count = 0;
 
 	if (!property_write_int32 (writer, 0, error))
@@ -1182,7 +1203,8 @@ begin_property (GMimeTnefPropertyWriter *writer, GMimeTnefPropertyTag tag, GErro
 	writer->property_count++;
 
 	if (g_mime_tnef_property_tag_is_multi_valued (tag)) {
-		writer->value_count_offset = g_mime_stream_tell (writer->buffer);
+		if ((writer->value_count_offset = g_mime_stream_tell (writer->buffer, &writer->fault)) < 0)
+			return propagate_fault (writer->fault, error);
 		return property_write_int32 (writer, 0, error);
 	}
 
@@ -1510,7 +1532,8 @@ g_mime_tnef_property_writer_write_value_date_time (GMimeTnefPropertyWriter *writ
 static gboolean
 begin_stream_value (GMimeTnefPropertyWriter *writer, GError **error)
 {
-	writer->value_length_offset = g_mime_stream_tell (writer->buffer);
+	if ((writer->value_length_offset = g_mime_stream_tell (writer->buffer, &writer->fault)) < 0)
+		return propagate_fault (writer->fault, error);
 
 	return property_write_int32 (writer, 0, error);
 }
@@ -1531,11 +1554,11 @@ property_value_completed (GObject *owner, GMimeStream *stream, const GError *fau
 		return propagate_fault (writer->fault, error);
 	}
 
-	length = g_mime_stream_tell (writer->buffer);
+	length = g_mime_stream_tell (writer->buffer, &writer->fault);
 
 	if (length < writer->value_length_offset + 4 || length > G_MAXINT32) {
-		errno = length < 0 ? EIO : EOVERFLOW;
-		_g_mime_tnef_io_error (&writer->fault);
+		if (length >= 0)
+			_g_mime_io_error (&writer->fault, EOVERFLOW);
 		return propagate_fault (writer->fault, error);
 	}
 

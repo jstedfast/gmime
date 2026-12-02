@@ -65,8 +65,8 @@ read_all_bytes (const char *path, gboolean is_text)
 		filtered = mem;
 	}
 	
-	g_mime_stream_write_to_stream (stream, filtered);
-	g_mime_stream_flush (filtered);
+	g_mime_stream_write_to_stream (stream, filtered, NULL, NULL);
+	g_mime_stream_flush (filtered, NULL, NULL);
 	g_object_unref (filtered);
 	g_object_unref (stream);
 	
@@ -99,8 +99,8 @@ pump_data_through_filter (GMimeFilter *filter, const char *path, GMimeStream *os
 	}
 	
 	stream = g_mime_stream_fs_open (path, O_RDONLY, 0644, NULL);
-	g_mime_stream_write_to_stream (stream, onebyte);
-	g_mime_stream_flush (onebyte);
+	g_mime_stream_write_to_stream (stream, onebyte, NULL, NULL);
+	g_mime_stream_flush (onebyte, NULL, NULL);
 	g_object_unref (onebyte);
 	g_object_unref (stream);
 }
@@ -970,20 +970,20 @@ test_strip_streams (void)
 	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 	for (offset = 0; offset < sizeof (input) - 1; offset++)
-		g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), input + offset, 1), ==, 1);
-	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered)), ==, 0);
+		g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), input + offset, 1, NULL, NULL), ==, 1);
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
 	actual = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (memory));
 	g_assert_cmpuint (actual->len, ==, sizeof (expected) - 1);
 	g_assert_cmpint (memcmp (actual->data, expected, actual->len), ==, 0);
 	g_object_unref (filtered);
 	g_object_unref (memory);
-	memory = g_mime_stream_mem_new_with_buffer (input, sizeof (input) - 1);
+	memory = g_mime_stream_mem_new_with_buffer (input, sizeof (input) - 1, NULL);
 	filtered = g_mime_stream_filter_new (memory);
 	filter = g_mime_filter_strip_new ();
 	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 	actual = g_byte_array_new ();
-	while ((n = g_mime_stream_read (GMIME_STREAM (filtered), buffer, sizeof (buffer))) > 0)
+	while ((n = g_mime_stream_read (GMIME_STREAM (filtered), buffer, sizeof (buffer), NULL, NULL)) > 0)
 		g_byte_array_append (actual, (const guint8 *) buffer, n);
 	g_assert_cmpint (n, ==, 0);
 	g_assert_cmpuint (actual->len, ==, sizeof (expected) - 1);
@@ -1206,24 +1206,24 @@ test_newline_streams (void)
 			g_mime_stream_filter_add (filtered, filter);
 			g_object_unref (filter);
 			for (offset = 0; offset < sizeof (input) - 1; offset++)
-				g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), input + offset, 1), ==, 1);
-			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered)), ==, 0);
-			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered)), ==, 0);
+				g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), input + offset, 1, NULL, NULL), ==, 1);
+			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
+			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
 			actual = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (memory));
 			check_filter_result (actual, expected);
 			g_object_unref (filtered);
 			g_object_unref (memory);
-			memory = g_mime_stream_mem_new_with_buffer (input, sizeof (input) - 1);
+			memory = g_mime_stream_mem_new_with_buffer (input, sizeof (input) - 1, NULL);
 			filtered = g_mime_stream_filter_new (memory);
 			filter = newline_filter_new (to_dos, ensure);
 			g_mime_stream_filter_add (filtered, filter);
 			g_object_unref (filter);
 			actual = g_byte_array_new ();
-			while ((n = g_mime_stream_read (GMIME_STREAM (filtered), buffer, sizeof (buffer))) > 0)
+			while ((n = g_mime_stream_read (GMIME_STREAM (filtered), buffer, sizeof (buffer), NULL, NULL)) > 0)
 				g_byte_array_append (actual, (const guint8 *) buffer, n);
 			g_assert_cmpint (n, ==, 0);
 			check_filter_result (actual, expected);
-			g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (filtered), buffer, sizeof (buffer)), ==, 0);
+			g_assert_cmpint (g_mime_stream_read (GMIME_STREAM (filtered), buffer, sizeof (buffer), NULL, NULL), ==, 0);
 			g_byte_array_unref (actual);
 			g_byte_array_unref (expected);
 			g_object_unref (filtered);
@@ -1493,8 +1493,8 @@ test_from_quoted_printable (void)
 	filter = g_mime_filter_from_new (GMIME_FILTER_FROM_MODE_ARMOR);
 	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
-	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), input, sizeof (input) - 1), ==, sizeof (input) - 1);
-	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered)), ==, 0);
+	g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), input, sizeof (input) - 1, NULL, NULL), ==, sizeof (input) - 1);
+	g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
 	encoded = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (memory));
 	g_assert_cmpuint (encoded->len, >=, 8);
 	g_assert_cmpint (memcmp (encoded->data, "=46rom ", 7), ==, 0);
@@ -1534,20 +1534,20 @@ test_from_streams (void)
 		g_mime_stream_filter_add (filtered, filter);
 		g_object_unref (filter);
 		for (offset = 0; offset < sizeof (input) - 1; offset++)
-			g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), input + offset, 1), ==, 1);
-		g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered)), ==, 0);
-		g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered)), ==, 0);
+			g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), input + offset, 1, NULL, NULL), ==, 1);
+		g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
+		g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
 		actual = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (memory));
 		check_filter_result (actual, expected);
 		g_object_unref (filtered);
 		g_object_unref (memory);
-		memory = g_mime_stream_mem_new_with_buffer (input, sizeof (input) - 1);
+		memory = g_mime_stream_mem_new_with_buffer (input, sizeof (input) - 1, NULL);
 		filtered = g_mime_stream_filter_new (memory);
 		filter = g_mime_filter_from_new (mode);
 		g_mime_stream_filter_add (filtered, filter);
 		g_object_unref (filter);
 		actual = g_byte_array_new ();
-		while ((n = g_mime_stream_read (GMIME_STREAM (filtered), buffer, sizeof (buffer))) > 0)
+		while ((n = g_mime_stream_read (GMIME_STREAM (filtered), buffer, sizeof (buffer), NULL, NULL)) > 0)
 			g_byte_array_append (actual, (const guint8 *) buffer, n);
 		g_assert_cmpint (n, ==, 0);
 		check_filter_result (actual, expected);
@@ -1784,7 +1784,7 @@ test_charset_streams (void)
 		expected->data[i * 4] = input[i];
 	}
 	for (mode = 0; mode < 2; mode++) {
-		memory = mode ? g_mime_stream_mem_new_with_buffer ((const char *) input, 8193) :
+		memory = mode ? g_mime_stream_mem_new_with_buffer ((const char *) input, 8193, NULL) :
 			g_mime_stream_mem_new ();
 		filtered = g_mime_stream_filter_new (memory);
 		filter = g_mime_filter_charset_new ("UTF-8", "UTF-32LE");
@@ -1793,17 +1793,17 @@ test_charset_streams (void)
 		g_object_unref (filter);
 		if (mode == 0) {
 			for (i = 0; i < 8193; i++)
-				g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), (const char *) input + i, 1), ==, 1);
-			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered)), ==, 0);
-			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered)), ==, 0);
+				g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), (const char *) input + i, 1, NULL, NULL), ==, 1);
+			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
+			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
 			actual = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (memory));
 			check_filter_result (actual, expected);
 		} else {
 			for (pass = 0; pass < 2; pass++) {
 				if (pass)
-					g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (filtered)), ==, 0);
+					g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
 				actual = g_byte_array_new ();
-				while ((n = g_mime_stream_read (GMIME_STREAM (filtered), buffer, sizeof (buffer))) > 0)
+				while ((n = g_mime_stream_read (GMIME_STREAM (filtered), buffer, sizeof (buffer), NULL, NULL)) > 0)
 					g_byte_array_append (actual, (const guint8 *) buffer, n);
 				g_assert_cmpint (n, ==, 0);
 				check_filter_result (actual, expected);
@@ -1974,7 +1974,7 @@ test_anonymize_streams (void)
 		input[offset] = (guint8) offset;
 	expected = anonymize_expected ((const guint8 *) input, sizeof (input));
 	for (mode = 0; mode < 2; mode++) {
-		memory = mode ? g_mime_stream_mem_new_with_buffer (input, sizeof (input)) :
+		memory = mode ? g_mime_stream_mem_new_with_buffer (input, sizeof (input), NULL) :
 			g_mime_stream_mem_new ();
 		filtered = g_mime_stream_filter_new (memory);
 		filter = g_mime_filter_anonymize_new ();
@@ -1985,18 +1985,18 @@ test_anonymize_streams (void)
 		g_object_unref (filter);
 		if (mode == 0) {
 			for (offset = 0; offset < sizeof (input); offset++)
-				g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), input + offset, 1), ==, 1);
-			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered)), ==, 0);
-			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered)), ==, 0);
+				g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), input + offset, 1, NULL, NULL), ==, 1);
+			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
+			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
 			actual = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (memory));
 			check_filter_result (actual, expected);
 		} else {
 			for (pass = 0; pass < 2; pass++) {
 				if (pass)
-					g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (filtered)), ==, 0);
+					g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
 				actual = g_byte_array_new ();
 				memset (buffer, 'Z', sizeof (buffer));
-				while ((n = g_mime_stream_read (GMIME_STREAM (filtered), buffer + 1, 3)) > 0) {
+				while ((n = g_mime_stream_read (GMIME_STREAM (filtered), buffer + 1, 3, NULL, NULL)) > 0) {
 					g_assert_cmpint (buffer[0], ==, 'Z');
 					g_assert_cmpint (buffer[4], ==, 'Z');
 					g_byte_array_append (actual, (const guint8 *) buffer + 1, n);
@@ -2155,22 +2155,22 @@ test_pass_through_streams (void)
 		filtered = g_mime_stream_filter_new (memory);
 		add_pass_through_chain (filtered, transform);
 		for (offset = 0; offset < sizeof (input) - 1; offset++)
-			g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), input + offset, 1), ==, 1);
-		g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered)), ==, 0);
-		g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered)), ==, 0);
+			g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), input + offset, 1, NULL, NULL), ==, 1);
+		g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
+		g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
 		actual = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (memory));
 		check_filter_result (actual, expected);
 		g_object_unref (filtered);
 		g_object_unref (memory);
 
-		memory = g_mime_stream_mem_new_with_buffer (input, sizeof (input) - 1);
+		memory = g_mime_stream_mem_new_with_buffer (input, sizeof (input) - 1, NULL);
 		filtered = g_mime_stream_filter_new (memory);
 		add_pass_through_chain (filtered, transform);
 		for (pass = 0; pass < 2; pass++) {
 			if (pass)
-				g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (filtered)), ==, 0);
+				g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
 			actual = g_byte_array_new ();
-			while ((n = g_mime_stream_read (GMIME_STREAM (filtered), buffer, sizeof (buffer))) > 0)
+			while ((n = g_mime_stream_read (GMIME_STREAM (filtered), buffer, sizeof (buffer), NULL, NULL)) > 0)
 				g_byte_array_append (actual, (const guint8 *) buffer, n);
 			g_assert_cmpint (n, ==, 0);
 			check_filter_result (actual, expected);
@@ -2280,23 +2280,23 @@ test_encoding_newline_streams (void)
 			filtered = g_mime_stream_filter_new (memory);
 			g_mime_stream_filter_add (filtered, filter);
 			for (i = 0; i < sizeof (input); i++)
-				g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), (const char *) input + i, 1), ==, 1);
-			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered)), ==, 0);
+				g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), (const char *) input + i, 1, NULL, NULL), ==, 1);
+			g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
 			actual = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (memory));
 			check_filter_result (actual, expected);
 			g_object_unref (filtered);
 			g_object_unref (memory);
 
-			memory = g_mime_stream_mem_new_with_buffer ((const char *) input, sizeof (input));
+			memory = g_mime_stream_mem_new_with_buffer ((const char *) input, sizeof (input), NULL);
 			filtered = g_mime_stream_filter_new (memory);
 			g_mime_filter_reset (filter);
 			g_mime_stream_filter_add (filtered, filter);
 			g_object_unref (filter);
 			for (pass = 0; pass < 2; pass++) {
 				if (pass)
-					g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (filtered)), ==, 0);
+					g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
 				actual = g_byte_array_new ();
-				while ((n = g_mime_stream_read (GMIME_STREAM (filtered), buffer, sizeof (buffer))) > 0)
+				while ((n = g_mime_stream_read (GMIME_STREAM (filtered), buffer, sizeof (buffer), NULL, NULL)) > 0)
 					g_byte_array_append (actual, (const guint8 *) buffer, n);
 				g_assert_cmpint (n, ==, 0);
 				check_filter_result (actual, expected);
@@ -2573,23 +2573,23 @@ test_checksum_streams (void)
 	testsuite_check ("Checksum filters hash binary stream reads and writes without changing their content");
 	expected = g_compute_checksum_for_data (G_CHECKSUM_SHA512, (const guint8 *) input, sizeof (input) - 1);
 	for (mode = 0; mode < 2; mode++) {
-		memory = mode ? g_mime_stream_mem_new_with_buffer (input, sizeof (input) - 1) :
+		memory = mode ? g_mime_stream_mem_new_with_buffer (input, sizeof (input) - 1, NULL) :
 			g_mime_stream_mem_new ();
 		filtered = g_mime_stream_filter_new (memory);
 		filter = g_mime_filter_checksum_new (G_CHECKSUM_SHA512);
 		g_mime_stream_filter_add (filtered, filter);
 		for (pass = 0; pass < 2; pass++) {
 			if (pass)
-				g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (filtered)), ==, 0);
+				g_assert_cmpint (g_mime_stream_reset (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
 			if (mode) {
 				actual = g_byte_array_new ();
-				while ((n = g_mime_stream_read (GMIME_STREAM (filtered), buffer, sizeof (buffer))) > 0)
+				while ((n = g_mime_stream_read (GMIME_STREAM (filtered), buffer, sizeof (buffer), NULL, NULL)) > 0)
 					g_byte_array_append (actual, (const guint8 *) buffer, n);
 				g_assert_cmpint (n, ==, 0);
 			} else {
-				g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), input, 2), ==, 2);
-				g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), input + 2, sizeof (input) - 3), ==, sizeof (input) - 3);
-				g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered)), ==, 0);
+				g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), input, 2, NULL, NULL), ==, 2);
+				g_assert_cmpint (g_mime_stream_write (GMIME_STREAM (filtered), input + 2, sizeof (input) - 3, NULL, NULL), ==, sizeof (input) - 3);
+				g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL), ==, 0);
 				actual = g_byte_array_ref (g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (memory)));
 			}
 			g_assert_cmpmem (actual->data, actual->len, input, sizeof (input) - 1);

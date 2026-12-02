@@ -328,7 +328,7 @@ write_part (GMimeEntity *part, const char *uid, const char *spec)
 		message = g_mime_message_part_get_message ((GMimeMessagePart *) part);
 		
 		ostream = g_mime_stream_file_new (fp);
-		g_mime_entity_write_to_stream ((GMimeEntity *) message, format, ostream);
+		g_mime_entity_write_to_stream ((GMimeEntity *) message, format, ostream, NULL, NULL);
 		g_object_unref (ostream);
 	} else if (GMIME_IS_PART (part)) {
 		buf = g_strdup_printf ("%s/%s.TEXT", uid, spec);
@@ -338,7 +338,7 @@ write_part (GMimeEntity *part, const char *uid, const char *spec)
 		ostream = g_mime_stream_file_new (fp);
 		content = g_mime_part_get_content ((GMimePart *) part);
 		istream = g_mime_content_get_stream (content);
-		g_mime_stream_write_to_stream (istream, ostream);
+		g_mime_stream_write_to_stream (istream, ostream, NULL, NULL);
 		g_object_unref (ostream);
 	}
 }
@@ -793,7 +793,7 @@ reconstruct_message_part (GMimeMessagePart *msgpart, const char *uid, const char
 	parser = g_mime_parser_new_with_stream (stream);
 	g_object_unref (stream);
 	
-	message = g_mime_parser_construct_message (parser, NULL, &error);
+	message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 	g_object_unref (parser);
 
 	if (message == NULL) {
@@ -854,7 +854,7 @@ reconstruct_multipart (GMimeMultipart *multipart, struct _bodystruct *body,
 		parser = g_mime_parser_new_with_stream (stream);
 		g_object_unref (stream);
 		
-		subpart = g_mime_parser_construct_part (parser, NULL, &error);
+		subpart = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 		g_object_unref (parser);
 
 		if (subpart == NULL) {
@@ -904,7 +904,7 @@ reconstruct_message (const char *uid)
 	
 	/* constructs message object and toplevel mime part (although
 	   the toplevel mime part will not have any content... */
-	message = g_mime_parser_construct_message (parser, NULL, &error);
+	message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 	g_object_unref (parser);
 
 	if (message == NULL) {
@@ -931,7 +931,7 @@ reconstruct_message (const char *uid)
 		stream = g_mime_stream_fs_new (fd);
 		mem = g_mime_stream_mem_new ();
 		
-		g_mime_stream_write_to_stream (stream, mem);
+		g_mime_stream_write_to_stream (stream, mem, NULL, NULL);
 		g_object_unref (stream);
 		
 		buffer = g_mime_stream_mem_get_byte_array ((GMimeStreamMem *) mem);
@@ -954,7 +954,7 @@ reconstruct_message (const char *uid)
 	
 	g_free (filename);
 	stream = g_mime_stream_fs_new (fd);
-	g_mime_entity_write_to_stream ((GMimeEntity *) message, format, stream);
+	g_mime_entity_write_to_stream ((GMimeEntity *) message, format, stream, NULL, NULL);
 	g_object_unref (message);
 	g_object_unref (stream);
 }
@@ -989,7 +989,7 @@ int main (int argc, char **argv)
 	g_mime_parser_set_format (parser, format);
 	g_object_unref (stream);
 	
-	message = g_mime_parser_construct_message (parser, NULL, &error);
+	message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 	g_object_unref (parser);
 
 	if (error != NULL) {

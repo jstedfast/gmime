@@ -127,13 +127,18 @@ description (GMimeTnefMessage *message, TnefCalendarLoss loss, gpointer data)
 	char *str = NULL;
 
 	if (body) {
-		if (g_mime_tnef_message_body_get_length (body) <= CAL_MAX_BYTES)
-			str = g_mime_tnef_message_body_get_text (body, NULL);
+		GError *fault = NULL;
 
-		if (!str)
-			loss (CAL_INVALID, "The calendar body could not be decoded within the size limit.", data);
-		else
+		if (g_mime_tnef_message_body_get_length (body) <= CAL_MAX_BYTES)
+			str = g_mime_tnef_message_body_get_text (body, &fault);
+
+		if (!str) {
+			g_prefix_error (&fault, "The calendar body could not be decoded: ");
+			loss (CAL_INVALID, fault ? fault->message : "The calendar body could not be decoded within the size limit.", data);
+			g_clear_error (&fault);
+		} else {
 			g_strchomp (str);
+		}
 	}
 
 	return str;
@@ -673,6 +678,7 @@ find_attachments (GMimeTnefMessage *message, CalRecur *recurrence, CalZone *zone
 		GMimeTnefAttachment *attachment = g_mime_tnef_message_get_attachment (message, i);
 		GMimeTnefPropertySet *attachment_props = g_mime_tnef_attachment_get_properties (attachment);
 		GMimeTnefMessage *embedded;
+		GError *fault = NULL;
 		const GValue *original_time;
 		gint64 time, length;
 		Match *match;
@@ -689,10 +695,12 @@ find_attachments (GMimeTnefMessage *message, CalRecur *recurrence, CalZone *zone
 	
 		remaining -= length;
 
-		embedded = g_mime_tnef_attachment_load_embedded_message (attachment, NULL);
+		embedded = g_mime_tnef_attachment_load_embedded_message (attachment, &fault);
 	
 		if (!embedded) {
-			loss (CAL_INVALID, "A calendar exception attachment could not be decoded and was retained.", data);
+			g_prefix_error (&fault, "A calendar exception attachment was retained because it could not be decoded: ");
+			loss (CAL_INVALID, fault ? fault->message : "A calendar exception attachment could not be decoded and was retained.", data);
+			g_clear_error (&fault);
 			continue;
 		}
 

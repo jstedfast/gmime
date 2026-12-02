@@ -26,9 +26,11 @@
 #include <errno.h>
 
 #include "gmime-content.h"
+#include "gmime-error.h"
 #include "gmime-stream-filter.h"
 #include "gmime-filter-basic.h"
 #include "gmime-internal.h"
+#include "gmime-common.h"
 
 #include "gmime-object-private.h"
 
@@ -49,12 +51,11 @@ static void g_mime_content_class_init (GMimeContentClass *klass);
 static void g_mime_content_init (GMimeContent *content);
 static void g_mime_content_finalize (GObject *object);
 
-static ssize_t write_to_stream (GMimeContent *content, GMimeStream *stream);
-static ssize_t decode_to_stream (GMimeContent *content, GMimeStream *stream);
+static ssize_t write_to_stream (GMimeContent *content, GMimeStream *stream, GCancellable *cancellable, GError **error);
+static ssize_t decode_to_stream (GMimeContent *content, GMimeStream *stream, GCancellable *cancellable, GError **error);
 
 
 static GObject *parent_class = NULL;
-
 
 
 G_DEFINE_TYPE_WITH_PRIVATE (GMimeContent, g_mime_content, G_TYPE_OBJECT)
@@ -336,6 +337,7 @@ create_decoder_stream (GMimeContent *content, GMimeStream *stream)
 /**
  * g_mime_content_open:
  * @content: a #GMimeContent
+ * @error: return location for a #GError, or %NULL
  *
  * Rewinds the backing stream and returns a new stream which decodes the
  * content as it is read, without buffering the entire content in memory.
@@ -347,66 +349,70 @@ create_decoder_stream (GMimeContent *content, GMimeStream *stream)
  * reader or otherwise using that stream can interfere with existing readers.
  * Closing a reader does not rewind the backing stream.
  *
- * Returns: (nullable) (transfer full): a decoded stream, or %NULL if
- * rewinding fails, with errno set by the backing stream. Read failures are
- * reported by g_mime_stream_read() as %-1 with errno set.
+ * Returns: (nullable) (transfer full): a decoded stream, or %NULL with
+ * @error set if there is no backing stream or it could not be rewound.
+ * Later read failures are reported by g_mime_stream_read().
  **/
 GMimeStream *
-g_mime_content_open (GMimeContent *content)
+g_mime_content_open (GMimeContent *content, GError **error)
 {
 	GMimeContentPrivate *priv;
 
 	g_return_val_if_fail (GMIME_IS_CONTENT (content), NULL);
+	g_return_val_if_fail (error == NULL || *error == NULL, NULL);
 	priv = _g_mime_content_get_private (content);
 
-	g_return_val_if_fail (priv->stream != NULL, NULL);
+	if (!priv->stream) {
+		g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION, "Content has no backing stream");
+		return NULL;
+	}
 
-	if (g_mime_stream_reset (priv->stream) == -1)
+	if (g_mime_stream_reset (priv->stream, NULL, error) == -1)
 		return NULL;
 
 	return create_decoder_stream (content, priv->stream);
 }
 
 static ssize_t
-write_to_stream (GMimeContent *content, GMimeStream *stream)
+write_to_stream (GMimeContent *content, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	ssize_t nread, total = 0;
 	char buffer[4096];
 	GMimeContentPrivate *priv = _g_mime_content_get_private (content);
 
-	if (g_mime_stream_reset (priv->stream) == -1)
+	if (g_mime_stream_reset (priv->stream, cancellable, error) == -1)
 		return -1;
 
-	while ((nread = g_mime_stream_read (priv->stream, buffer, sizeof (buffer))) > 0) {
+	while ((nread = g_mime_stream_read (priv->stream, buffer, sizeof (buffer), cancellable, error)) > 0) {
 		if (nread > G_MAXSSIZE - total) {
-			errno = EOVERFLOW;
+			_g_mime_io_error (error, EOVERFLOW);
 			return -1;
 		}
 
-		if (_g_mime_stream_write_all (stream, buffer, nread) == -1)
+		if (_g_mime_stream_write_all (stream, buffer, nread, cancellable, error) == -1)
 			return -1;
 
 		total += nread;
 	}
 
-	if (nread == -1 || g_mime_stream_reset (priv->stream) == -1)
+	if (nread == -1 || g_mime_stream_reset (priv->stream, cancellable, error) == -1)
 		return -1;
 
 	return total;
 }
 
 static ssize_t
-decode_to_stream (GMimeContent *content, GMimeStream *stream)
+decode_to_stream (GMimeContent *content, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeStream *filtered_stream;
 	ssize_t written;
 	int errsv;
 
 	filtered_stream = create_decoder_stream (content, stream);
-	written = g_mime_content_write_to_stream (content, filtered_stream);
+	written = g_mime_content_write_to_stream (content, filtered_stream, cancellable, error);
 
 	if (written != -1) {
-		if (g_mime_stream_flush (filtered_stream) == -1)
+		if (g_mime_stream_flush (filtered_stream, cancellable, error) == -1)
 			written = -1;
 		else
 			written = _g_mime_stream_filter_get_written ((GMimeStreamFilter *) filtered_stream);
@@ -426,6 +432,8 @@ decode_to_stream (GMimeContent *content, GMimeStream *stream)
  * g_mime_content_write_to_stream:
  * @content: a #GMimeContent
  * @stream: output stream
+ * @cancellable: (nullable): a #GCancellable, or %NULL
+ * @error: return location for a #GError, or %NULL
  *
  * Copies the backing stream verbatim, without decoding its transfer
  * encoding. Rewinds the source before copying and again on success.
@@ -435,10 +443,10 @@ decode_to_stream (GMimeContent *content, GMimeStream *stream)
  * Use g_mime_content_decode_to_stream() for decoded bytes or
  * g_mime_content_open() for a decoded reader.
  *
- * Returns: the number of bytes written or %-1 on failure, with errno set.
+ * Returns: the number of bytes written or %-1 on failure.
  **/
 ssize_t
-g_mime_content_write_to_stream (GMimeContent *content, GMimeStream *stream)
+g_mime_content_write_to_stream (GMimeContent *content, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeContentPrivate *priv;
 
@@ -446,9 +454,16 @@ g_mime_content_write_to_stream (GMimeContent *content, GMimeStream *stream)
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), -1);
 	priv = _g_mime_content_get_private (content);
 
-	g_return_val_if_fail (priv->stream != NULL, -1);
-	
-	return GMIME_CONTENT_GET_CLASS (content)->write_to_stream (content, stream);
+	g_return_val_if_fail (error == NULL || *error == NULL, -1);
+	if (_g_mime_io_cancelled (cancellable, error))
+		return -1;
+
+	if (!priv->stream) {
+		g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION, "Content has no backing stream");
+		return -1;
+	}
+
+	return GMIME_CONTENT_GET_CLASS (content)->write_to_stream (content, stream, cancellable, error);
 }
 
 
@@ -456,6 +471,8 @@ g_mime_content_write_to_stream (GMimeContent *content, GMimeStream *stream)
  * g_mime_content_decode_to_stream:
  * @content: a #GMimeContent
  * @stream: output stream
+ * @cancellable: (nullable): a #GCancellable, or %NULL
+ * @error: return location for a #GError, or %NULL
  *
  * Decodes the content into @stream using the content's transfer encoding.
  * Default, 7bit, 8bit, and binary data pass through unchanged. Calls the
@@ -464,11 +481,10 @@ g_mime_content_write_to_stream (GMimeContent *content, GMimeStream *stream)
  * source at its current position. Neither stream is closed or flushed;
  * only the decoder's buffered data is flushed.
  *
- * Returns: the number of decoded bytes written or %-1 on failure, with
- * errno set. A failure may leave partial output in @stream.
+ * Returns: the number of decoded bytes written or %-1 on failure. A failure may leave partial output in @stream.
  **/
 ssize_t
-g_mime_content_decode_to_stream (GMimeContent *content, GMimeStream *stream)
+g_mime_content_decode_to_stream (GMimeContent *content, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeContentPrivate *priv;
 
@@ -476,7 +492,14 @@ g_mime_content_decode_to_stream (GMimeContent *content, GMimeStream *stream)
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), -1);
 	priv = _g_mime_content_get_private (content);
 
-	g_return_val_if_fail (priv->stream != NULL, -1);
+	g_return_val_if_fail (error == NULL || *error == NULL, -1);
+	if (_g_mime_io_cancelled (cancellable, error))
+		return -1;
 
-	return GMIME_CONTENT_GET_CLASS (content)->decode_to_stream (content, stream);
+	if (!priv->stream) {
+		g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION, "Content has no backing stream");
+		return -1;
+	}
+
+	return GMIME_CONTENT_GET_CLASS (content)->decode_to_stream (content, stream, cancellable, error);
 }

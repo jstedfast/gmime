@@ -26,16 +26,19 @@
 #include <string.h>
 #include <stdlib.h>
 
-#include <glib.h>
+#include <gio/gio.h>
 
 G_BEGIN_DECLS
 
-G_GNUC_INTERNAL int _g_mime_close_fd (int *fd, gboolean owner);
+G_GNUC_INTERNAL gboolean _g_mime_io_cancelled (GCancellable *cancellable, GError **error);
+G_GNUC_INTERNAL void _g_mime_io_error (GError **error, int errsv);
+G_GNUC_INTERNAL int _g_mime_close_fd (int *fd, gboolean owner, GError **error);
+G_GNUC_INTERNAL ssize_t _g_mime_read_fd (int fd, char *buf, size_t len, GCancellable *cancellable, GError **error);
+G_GNUC_INTERNAL ssize_t _g_mime_write_fd (int fd, const char *buf, size_t len, GCancellable *cancellable, GError **error);
 
 G_GNUC_INTERNAL void g_mime_read_random_pool (unsigned char *buffer, size_t bytes);
 
 G_GNUC_INTERNAL int g_mime_strcase_equal (gconstpointer v, gconstpointer v2);
-
 G_GNUC_INTERNAL guint g_mime_strcase_hash (gconstpointer key);
 
 G_GNUC_INTERNAL char *g_mime_strdup_trim (const char *str);

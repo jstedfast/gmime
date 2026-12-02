@@ -33,8 +33,6 @@
 
 #include "gmime-stream-pipe.h"
 #include "gmime-common.h"
-
-
 #include "gmime-object-private.h"
 
 /**
@@ -52,20 +50,19 @@ static void g_mime_stream_pipe_class_init (GMimeStreamPipeClass *klass);
 static void g_mime_stream_pipe_init (GMimeStreamPipe *stream);
 static void g_mime_stream_pipe_finalize (GObject *object);
 
-static ssize_t stream_read (GMimeStream *stream, char *buf, size_t len);
-static ssize_t stream_write (GMimeStream *stream, const char *buf, size_t len);
-static int stream_flush (GMimeStream *stream);
-static int stream_close (GMimeStream *stream);
+static ssize_t stream_read (GMimeStream *stream, char *buf, size_t len, GCancellable *cancellable, GError **error);
+static ssize_t stream_write (GMimeStream *stream, const char *buf, size_t len, GCancellable *cancellable, GError **error);
+static int stream_flush (GMimeStream *stream, GCancellable *cancellable, GError **error);
+static int stream_close (GMimeStream *stream, GCancellable *cancellable, GError **error);
 static gboolean stream_eos (GMimeStream *stream);
-static int stream_reset (GMimeStream *stream);
-static gint64 stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence);
-static gint64 stream_tell (GMimeStream *stream);
-static gint64 stream_length (GMimeStream *stream);
-static GMimeStream *stream_substream (GMimeStream *stream, gint64 start, gint64 end);
+static int stream_reset (GMimeStream *stream, GCancellable *cancellable, GError **error);
+static gint64 stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error);
+static gint64 stream_tell (GMimeStream *stream, GError **error);
+static gint64 stream_length (GMimeStream *stream, GCancellable *cancellable, GError **error);
+static GMimeStream *stream_substream (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error);
 
 
 static GMimeStreamClass *parent_class = NULL;
-
 
 
 G_DEFINE_TYPE_WITH_PRIVATE (GMimeStreamPipe, g_mime_stream_pipe, GMIME_TYPE_STREAM)
@@ -114,13 +111,13 @@ g_mime_stream_pipe_finalize (GObject *object)
 {
 	GMimeStream *stream = (GMimeStream *) object;
 	
-	stream_close (stream);
+	stream_close (stream, NULL, NULL);
 	
 	G_OBJECT_CLASS (parent_class)->finalize (object);
 }
 
 static ssize_t
-stream_read (GMimeStream *stream, char *buf, size_t len)
+stream_read (GMimeStream *stream, char *buf, size_t len, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamPipe *pipes = (GMimeStreamPipe *) stream;
 	GMimeStreamPipePrivate *priv = _g_mime_stream_pipe_get_private (pipes);
@@ -128,23 +125,21 @@ stream_read (GMimeStream *stream, char *buf, size_t len)
 	ssize_t nread;
 
 	if (priv->fd == -1) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 	
 	stream_priv = _g_mime_stream_get_private (stream);
 
 	if (stream_priv->bound_end != -1 && stream_priv->position >= stream_priv->bound_end) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 	
 	if (stream_priv->bound_end != -1)
 		len = (size_t) MIN (stream_priv->bound_end - stream_priv->position, (gint64) len);
 	
-	do {
-		nread = read (priv->fd, buf, len);
-	} while (nread == -1 && errno == EINTR);
+	nread = _g_mime_read_fd (priv->fd, buf, len, cancellable, error);
 	
 	if (nread > 0) {
 		stream_priv->position += nread;
@@ -156,59 +151,47 @@ stream_read (GMimeStream *stream, char *buf, size_t len)
 }
 
 static ssize_t
-stream_write (GMimeStream *stream, const char *buf, size_t len)
+stream_write (GMimeStream *stream, const char *buf, size_t len, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamPipe *pipes = (GMimeStreamPipe *) stream;
 	GMimeStreamPipePrivate *priv = _g_mime_stream_pipe_get_private (pipes);
 	GMimeStreamPrivate *stream_priv;
-	size_t nwritten = 0;
 	ssize_t n;
 
 	if (priv->fd == -1) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 	
 	stream_priv = _g_mime_stream_get_private (stream);
 
 	if (stream_priv->bound_end != -1 && stream_priv->position >= stream_priv->bound_end) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 	
 	if (stream_priv->bound_end != -1)
 		len = (size_t) MIN (stream_priv->bound_end - stream_priv->position, (gint64) len);
 	
-	do {
-		do {
-			n = write (priv->fd, buf + nwritten, len - nwritten);
-		} while (n == -1 && (errno == EINTR || errno == EAGAIN));
-		
-		if (n > 0)
-			nwritten += n;
-	} while (n != -1 && nwritten < len);
+	n = _g_mime_write_fd (priv->fd, buf, len, cancellable, error);
 	
 	if (n == -1 && (errno == EFBIG || errno == ENOSPC))
 		priv->eos = TRUE;
 	
-	if (nwritten > 0) {
-		stream_priv->position += nwritten;
-	} else if (n == -1) {
-		/* error and nothing written */
-		return -1;
-	}
+	if (n > 0)
+		stream_priv->position += n;
 	
-	return nwritten;
+	return n;
 }
 
 static int
-stream_flush (GMimeStream *stream)
+stream_flush (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamPipe *pipes = (GMimeStreamPipe *) stream;
 	GMimeStreamPipePrivate *priv = _g_mime_stream_pipe_get_private (pipes);
 
 	if (priv->fd == -1) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 	
@@ -216,12 +199,12 @@ stream_flush (GMimeStream *stream)
 }
 
 static int
-stream_close (GMimeStream *stream)
+stream_close (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamPipe *pipes = (GMimeStreamPipe *) stream;
 	GMimeStreamPipePrivate *priv = _g_mime_stream_pipe_get_private (pipes);
 
-	return _g_mime_close_fd (&priv->fd, priv->owner);
+	return _g_mime_close_fd (&priv->fd, priv->owner, error);
 }
 
 static gboolean
@@ -237,13 +220,13 @@ stream_eos (GMimeStream *stream)
 }
 
 static int
-stream_reset (GMimeStream *stream)
+stream_reset (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamPipe *pipes = (GMimeStreamPipe *) stream;
 	GMimeStreamPipePrivate *priv = _g_mime_stream_pipe_get_private (pipes);
 
 	if (priv->fd == -1) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 	
@@ -251,36 +234,41 @@ stream_reset (GMimeStream *stream)
 }
 
 static gint64
-stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
+stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error)
 {
-	errno = ESPIPE;
+	_g_mime_io_error (error, ESPIPE);
 	return -1;
 }
 
 static gint64
-stream_tell (GMimeStream *stream)
+stream_tell (GMimeStream *stream, GError **error)
 {
-	errno = ESPIPE;
+	_g_mime_io_error (error, ESPIPE);
 	return -1;
 }
 
 static gint64
-stream_length (GMimeStream *stream)
+stream_length (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
-	errno = ESPIPE;
+	_g_mime_io_error (error, ESPIPE);
 	return -1;
 }
 
 static GMimeStream *
-stream_substream (GMimeStream *stream, gint64 start, gint64 end)
+stream_substream (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamPipePrivate *stream_priv;
 	GMimeStreamPipePrivate *priv;
 	GMimeStreamPipe *pipes;
 	
+	stream_priv = _g_mime_stream_pipe_get_private ((GMimeStreamPipe *) stream);
+	if (stream_priv->fd < 0) {
+		_g_mime_io_error (error, EBADF);
+		return NULL;
+	}
+
 	pipes = g_object_new (GMIME_TYPE_STREAM_PIPE, NULL);
 	g_mime_stream_construct ((GMimeStream *) pipes, start, end);
-	stream_priv = _g_mime_stream_pipe_get_private ((GMimeStreamPipe *) stream);
 	priv = _g_mime_stream_pipe_get_private (pipes);
 
 	priv->fd = stream_priv->fd;

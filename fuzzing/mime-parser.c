@@ -14,7 +14,7 @@ serialize (GMimeMessage *message)
 	ssize_t written;
 
 	g_mime_format_options_set_newline_format (options, GMIME_NEWLINE_FORMAT_UNIX);
-	written = g_mime_entity_write_to_stream ((GMimeEntity *) message, options, stream);
+	written = g_mime_entity_write_to_stream ((GMimeEntity *) message, options, stream, NULL, NULL);
 	bytes = g_byte_array_ref (g_mime_stream_mem_get_byte_array ((GMimeStreamMem *) stream));
 	FUZZ_CHECK (written >= 0 && (guint64) written == bytes->len, "Serialization failed or returned an incorrect byte count");
 	g_object_unref (stream);
@@ -54,7 +54,7 @@ fuzz_check_mime_roundtrip (GMimeMessage *message)
 		GMimeStream *stream = fuzz_stream_new (first->data, first->len, 4096);
 		GMimeParser *parser = g_mime_parser_new_with_stream (stream);
 		GError *error = NULL;
-		GMimeMessage *reparsed = g_mime_parser_construct_message (parser, options, &error);
+		GMimeMessage *reparsed = g_mime_parser_construct_message (parser, options, NULL, &error);
 
 		FUZZ_CHECK (reparsed && error == NULL, "Parser rejected its own output: %s", error ? error->message : "(EOF)");
 		second = serialize (reparsed);
@@ -95,7 +95,7 @@ parse_input (const guint8 *data, gsize length, GMimeFormat format, gboolean sour
 
 	fuzz_compliance_init (&checker, length, fuzz_selector (data, length));
 	parser = g_mime_parser_new_with_stream_and_storage (stream, format,
-		source ? GMIME_CONTENT_STORAGE_SOURCE : GMIME_CONTENT_STORAGE_MEMORY, &error);
+		source ? GMIME_CONTENT_STORAGE_SOURCE : GMIME_CONTENT_STORAGE_MEMORY, NULL, &error);
 	FUZZ_CHECK (parser && error == NULL, "Failed to construct parser for a memory stream");
 	if (logged) {
 		GMimeComplianceOptions *compliance = fuzz_compliance_options (&checker);
@@ -111,7 +111,7 @@ parse_input (const guint8 *data, gsize length, GMimeFormat format, gboolean sour
 		gboolean eos;
 
 		fuzz_compliance_begin (&checker);
-		message = g_mime_parser_construct_message (parser, options, &error);
+		message = g_mime_parser_construct_message (parser, options, NULL, &error);
 		after = g_mime_parser_tell (parser);
 		eos = g_mime_parser_eos (parser);
 		FUZZ_CHECK (after >= before && (guint64) after <= length, "Parser position outside input");
@@ -196,7 +196,7 @@ fuzz_compliance_validators (const guint8 *data, gsize length)
 			g_mime_parser_set_compliance_logger (parser, fuzz_compliance_report, &parser_issues, NULL);
 			fuzz_compliance_begin (&parser_issues);
 		}
-		message = g_mime_parser_construct_message (parser, options, &errors[index]);
+		message = g_mime_parser_construct_message (parser, options, NULL, &errors[index]);
 		if (index)
 			fuzz_compliance_end (&parser_issues);
 		if (message) {

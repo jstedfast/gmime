@@ -404,7 +404,7 @@ parser = g_mime_parser_new_with_stream (stream);
 /* Note: we can unref the stream now since the GMimeParser has a reference to it... */
 g_object_unref (stream);
 
-message = g_mime_parser_construct_message (parser, NULL, &error);
+message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 if (error != NULL) {
     g_warning ("Failed to parse message: %s", error->message);
     g_error_free (error);
@@ -435,7 +435,7 @@ g_object_unref (stream);
 
 while (!g_mime_parser_eos (parser)) {
     /* load the next message from the mbox */
-    if ((message = g_mime_parser_construct_message (parser, NULL, &error)) != NULL)
+    if ((message = g_mime_parser_construct_message (parser, NULL, NULL, &error)) != NULL)
         g_object_unref (message);
     if (error != NULL) {
         g_warning ("Failed to parse mbox message: %s", error->message);

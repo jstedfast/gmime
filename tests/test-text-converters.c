@@ -38,7 +38,7 @@ typedef GMimeStreamClass ChunkStreamClass;
 G_DEFINE_TYPE (ChunkStream, chunk_stream, GMIME_TYPE_STREAM)
 
 static ssize_t
-chunk_read (GMimeStream *stream, char *buffer, size_t length)
+chunk_read (GMimeStream *stream, char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	ChunkStream *chunk = (ChunkStream *) stream;
 
@@ -59,7 +59,7 @@ chunk_read (GMimeStream *stream, char *buffer, size_t length)
 }
 
 static ssize_t
-chunk_write (GMimeStream *stream, const char *buffer, size_t length)
+chunk_write (GMimeStream *stream, const char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	ChunkStream *chunk = (ChunkStream *) stream;
 
@@ -85,16 +85,20 @@ chunk_eos (GMimeStream *stream)
 }
 
 static int
-chunk_flush (GMimeStream *stream)
+chunk_flush (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	ChunkStream *chunk = (ChunkStream *) stream;
 
-	errno = chunk->failure;
-	return chunk->fail_flush ? -1 : 0;
+	if (chunk->fail_flush) {
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT, "Text flush timed out");
+		return -1;
+	}
+
+	return 0;
 }
 
 static int
-chunk_close (GMimeStream *stream)
+chunk_close (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	((ChunkStream *) stream)->closes++;
 	return 0;
@@ -396,7 +400,6 @@ check_io_failures (gboolean wrapped)
 		for (mode = 0; mode < 9; mode++) {
 			ChunkStream *input = g_object_new (chunk_stream_get_type (), NULL);
 			ChunkStream *output = g_object_new (chunk_stream_get_type (), NULL);
-			int code = mode == 2 || mode == 5 ? GMIME_ERROR_GENERAL : EIO;
 
 			input->data = "xxbody\n";
 			input->length = strlen (input->data);
@@ -420,7 +423,12 @@ check_io_failures (gboolean wrapped)
 			g_test_message ("converter %u, I/O failure mode %u", i, mode);
 			g_assert_false (g_mime_text_converter_convert (converters[i], GMIME_STREAM (input),
 								       GMIME_STREAM (output), &error));
-			g_assert_error (error, GMIME_ERROR, code);
+			if (mode == 6) {
+				g_assert_error (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT);
+				g_assert_cmpstr (error->message, ==, "Text flush timed out");
+			} else {
+				g_assert_error (error, G_IO_ERROR, G_IO_ERROR_FAILED);
+			}
 			g_clear_error (&error);
 			g_assert_cmpuint (input->closes, ==, 0);
 			g_assert_cmpuint (output->closes, ==, 0);
@@ -574,7 +582,7 @@ test_encodings (void)
 
 		g_assert_true (g_mime_text_converter_set_input_charset (converter, i ? "utf-8" : "utf-16le", &error));
 		g_assert_true (g_mime_text_converter_set_output_charset (converter, i ? "us-ascii" : "utf-8", &error));
-		input = g_mime_stream_mem_new_with_buffer (i ? "\xc3\xa9" : "a\0b", i ? 2 : 3);
+		input = g_mime_stream_mem_new_with_buffer (i ? "\xc3\xa9" : "a\0b", i ? 2 : 3, NULL);
 		g_assert_false (g_mime_text_converter_convert (converter, input, output, &error));
 		g_assert_error (error, G_CONVERT_ERROR, code);
 		g_clear_error (&error);

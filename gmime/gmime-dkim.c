@@ -98,9 +98,11 @@ _g_mime_dkim_get_headers_full (GMimeMessage *message, GPtrArray *objects, GError
 
 		name = g_bytes_get_data (header->raw_name, &n);
 
-		if (header->invalid || !n || !field_name (name, name_length (name, name + n)) ||
-		    !(value = _g_mime_header_get_formatted_value (header, options)))
+		if (header->invalid || !n || !field_name (name, name_length (name, name + n)))
 			goto malformed;
+
+		if (!(value = _g_mime_header_get_formatted_value (header, options, error)))
+			goto fail;
 
 		data = g_bytes_get_data (value, &len);
 		field = g_string_new_len (name, n);
@@ -141,6 +143,7 @@ _g_mime_dkim_get_headers_full (GMimeMessage *message, GPtrArray *objects, GError
 
 malformed:
 	invalid (error, "Malformed message header");
+fail:
 	g_clear_pointer (&fields, g_ptr_array_unref);
 
 done:
@@ -334,10 +337,10 @@ _g_mime_dkim_parse_tags (const char *raw, GError **error)
 }
 
 char *
-_g_mime_dkim_strip_b (const char *raw)
+_g_mime_dkim_strip_b (const char *raw, GError **error)
 {
 	const char *start = NULL, *end = NULL;
-	GHashTable *tags = parse_tags (raw, &start, &end, NULL);
+	GHashTable *tags = parse_tags (raw, &start, &end, error);
 	GString *out = NULL;
 
 	if (!tags)
@@ -345,8 +348,10 @@ _g_mime_dkim_strip_b (const char *raw)
 
 	g_hash_table_unref (tags);
 
-	if (!start)
+	if (!start) {
+		invalid (error, "Missing b= signature tag");
 		return NULL;
+	}
 
 	out = g_string_new_len (raw, start - raw);
 	g_string_append (out, end);
@@ -524,7 +529,7 @@ body_stream_content (DkimBodyStream *body, const char *data, size_t length)
 }
 
 static ssize_t
-body_stream_write (GMimeStream *stream, const char *data, size_t length)
+body_stream_write (GMimeStream *stream, const char *data, size_t length, GCancellable *cancellable, GError **error)
 {
 	DkimBodyStream *body = (DkimBodyStream *) stream;
 	size_t i = 0;
@@ -567,7 +572,7 @@ body_stream_write (GMimeStream *stream, const char *data, size_t length)
 		}
 	}
 
-	return GMIME_STREAM_CLASS (dkim_body_stream_parent_class)->write (stream, data, length);
+	return GMIME_STREAM_CLASS (dkim_body_stream_parent_class)->write (stream, data, length, cancellable, error);
 }
 
 static void
@@ -628,7 +633,7 @@ _g_mime_dkim_body_stream_finish (GMimeStream *stream, gboolean limited, guint8 d
 
 static gboolean
 body_digest (GMimeMessage *message, gboolean relaxed, gboolean limited, guint64 remaining,
-	     guint8 digest[32], guint64 *canonicalized_length, GError **error)
+	     guint8 digest[32], guint64 *canonicalized_length, GCancellable *cancellable, GError **error)
 {
 	GMimeFormatOptions *options = g_mime_format_options_new ();
 	GMimeStream *body = _g_mime_dkim_body_stream_new (relaxed, remaining);
@@ -643,11 +648,8 @@ body_digest (GMimeMessage *message, gboolean relaxed, gboolean limited, guint64 
 	g_mime_stream_filter_add (filtered, filter);
 	g_object_unref (filter);
 
-	if (g_mime_entity_write_content_to_stream ((GMimeEntity *) message, options, (GMimeStream *) filtered) == -1 ||
-	    g_mime_stream_flush ((GMimeStream *) filtered) == -1) {
-		int errsv = errno;
-		g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errsv), "Cannot hash MIME content: %s", g_strerror (errsv));
-	} else {
+	if (g_mime_entity_write_content_to_stream ((GMimeEntity *) message, options, (GMimeStream *) filtered, cancellable, error) != -1 &&
+	    g_mime_stream_flush ((GMimeStream *) filtered, cancellable, error) != -1) {
 		valid = _g_mime_dkim_body_stream_finish (body, limited, digest, error);
 
 		if (canonicalized_length)
@@ -746,7 +748,7 @@ _g_mime_dkim_sign_header (GMimeMessage *message, GPtrArray *fields, guint instan
 		}
 	}
 
-	if (!body_digest (message, bc, FALSE, G_MAXUINT64, digest, NULL, error))
+	if (!body_digest (message, bc, FALSE, G_MAXUINT64, digest, NULL, NULL, error))
 		goto done;
 
 	bh = g_base64_encode (digest, sizeof digest);
@@ -1494,11 +1496,12 @@ verify_tags (GMimeMessage *message, GPtrArray *fields, guint index, gboolean ams
 	for (guint i = 0; names[i]; i++)
 		g_strstrip (names[i]);
 
-	blank = _g_mime_dkim_strip_b (raw);
+	if (!(blank = _g_mime_dkim_strip_b (raw, error)))
+		goto done;
 
 	/* A body hash mismatch already invalidates the signature; no
 	 * selector lookup or public-key operation is needed in that case. */
-	hashed = body_digest (message, bc, l != NULL, length, digest, &total, error);
+	hashed = body_digest (message, bc, l != NULL, length, digest, &total, cancellable, error);
 
 	if (result && (hashed || total != G_MAXUINT64)) {
 		result->canonicalized_length = total;

@@ -41,7 +41,7 @@ typedef GMimeStreamMemClass PublicStreamClass;
 G_DEFINE_TYPE (PublicStream, public_stream, GMIME_TYPE_STREAM_MEM)
 
 static ssize_t
-public_stream_write (GMimeStream *stream, const char *buffer, size_t length)
+public_stream_write (GMimeStream *stream, const char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	PublicStream *self = (PublicStream *) stream;
 	gint64 start, end;
@@ -51,11 +51,11 @@ public_stream_write (GMimeStream *stream, const char *buffer, size_t length)
 	g_assert_true (end == -1 || g_mime_stream_get_position (stream) <= end);
 	self->writes++;
 
-	return GMIME_STREAM_CLASS (public_stream_parent_class)->write (stream, buffer, length);
+	return GMIME_STREAM_CLASS (public_stream_parent_class)->write (stream, buffer, length, cancellable, error);
 }
 
 static gint64
-public_stream_tell (GMimeStream *stream)
+public_stream_tell (GMimeStream *stream, GError **error)
 {
 	((PublicStream *) stream)->tells++;
 
@@ -139,9 +139,9 @@ test_public_stream (void)
 	gint64 start, end;
 	char buffer[4];
 
-	g_assert_cmpint (g_mime_stream_write_string (stream, "abcdef"), ==, 6);
+	g_assert_cmpint (g_mime_stream_write_string (stream, "abcdef", NULL, NULL), ==, 6);
 	g_assert_cmpuint (self->writes, ==, 1);
-	g_assert_cmpint (g_mime_stream_tell (stream), ==, 6);
+	g_assert_cmpint (g_mime_stream_tell (stream, NULL), ==, 6);
 	g_assert_cmpuint (self->tells, ==, 1);
 	g_assert_cmpmem (array->data, array->len, "abcdef", 6);
 
@@ -152,12 +152,12 @@ test_public_stream (void)
 	g_mime_stream_get_bounds (stream, NULL, NULL);
 	g_mime_stream_set_position (stream, 2);
 	g_assert_cmpuint (self->tells, ==, 1);
-	g_assert_cmpint (g_mime_stream_read (stream, buffer, sizeof (buffer)), ==, 2);
+	g_assert_cmpint (g_mime_stream_read (stream, buffer, sizeof (buffer), NULL, NULL), ==, 2);
 	g_assert_cmpmem (buffer, 2, "cd", 2);
-	g_assert_cmpint (g_mime_stream_tell (stream), ==, 4);
+	g_assert_cmpint (g_mime_stream_tell (stream, NULL), ==, 4);
 	g_assert_cmpuint (self->tells, ==, 2);
-	g_assert_cmpint (g_mime_stream_seek (stream, 1, GMIME_STREAM_SEEK_SET), ==, 1);
-	g_assert_cmpint (g_mime_stream_write_string (stream, "WXYZ"), ==, 3);
+	g_assert_cmpint (g_mime_stream_seek (stream, 1, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 1);
+	g_assert_cmpint (g_mime_stream_write_string (stream, "WXYZ", NULL, NULL), ==, 3);
 	g_assert_cmpuint (self->writes, ==, 2);
 	g_assert_cmpint (g_mime_stream_get_position (stream), ==, 4);
 	g_assert_cmpmem (array->data, array->len, "aWXYef", 6);
@@ -205,13 +205,13 @@ test_public_statistics (void)
 	GMimeStreamNull *null = GMIME_STREAM_NULL (stream);
 
 	g_mime_stream_null_set_count_newlines (null, TRUE);
-	g_assert_cmpint (g_mime_stream_write_string (stream, "a\nb\n"), ==, 4);
-	g_assert_cmpint (g_mime_stream_seek (stream, 0, GMIME_STREAM_SEEK_SET), ==, 0);
-	g_assert_cmpint (g_mime_stream_write_string (stream, "\n"), ==, 1);
+	g_assert_cmpint (g_mime_stream_write_string (stream, "a\nb\n", NULL, NULL), ==, 4);
+	g_assert_cmpint (g_mime_stream_seek (stream, 0, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_write_string (stream, "\n", NULL, NULL), ==, 1);
 	g_assert_cmpuint (g_mime_stream_null_get_written (null), ==, 5);
 	g_assert_cmpuint (g_mime_stream_null_get_newlines (null), ==, 3);
-	g_assert_cmpint (g_mime_stream_length (stream), ==, 4);
-	g_assert_cmpint (g_mime_stream_reset (stream), ==, 0);
+	g_assert_cmpint (g_mime_stream_length (stream, NULL, NULL), ==, 4);
+	g_assert_cmpint (g_mime_stream_reset (stream, NULL, NULL), ==, 0);
 	g_assert_cmpuint (g_mime_stream_null_get_written (null), ==, 0);
 	g_assert_cmpuint (g_mime_stream_null_get_newlines (null), ==, 0);
 	g_object_unref (stream);

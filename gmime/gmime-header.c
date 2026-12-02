@@ -1289,7 +1289,7 @@ g_mime_header_to_string (GMimeHeader *header)
 
 
 GBytes *
-_g_mime_header_get_formatted_value (GMimeHeader *header, GMimeFormatOptions *options)
+_g_mime_header_get_formatted_value (GMimeHeader *header, GMimeFormatOptions *options, GError **error)
 {
 	GMimeHeaderRawValueFormatter formatter;
 	GBytes *formatted;
@@ -1317,6 +1317,7 @@ _g_mime_header_get_formatted_value (GMimeHeader *header, GMimeFormatOptions *opt
 
 		if (!formatted) {
 			errno = EINVAL;
+			g_set_error_literal (error, GMIME_ERROR, EINVAL, "Could not format MIME header");
 			return NULL;
 		}
 
@@ -1332,16 +1333,18 @@ _g_mime_header_get_formatted_value (GMimeHeader *header, GMimeFormatOptions *opt
  * @header: a #GMimeHeader
  * @options: (nullable): a #GMimeFormatOptions or %NULL
  * @stream: a #GMimeStream
+ * @cancellable: (nullable): a #GCancellable, or %NULL
+ * @error: return location for a #GError, or %NULL
  *
  * Writes the header to the specified stream. International formatting
  * reformats parsed text, address, and content headers as UTF-8 without
  * changing their stored raw values. Explicit raw assignments and parsed
  * trace, identifier, authentication, and signature fields are preserved.
  *
- * Returns: the number of bytes written, or %-1 on fail.
+ * Returns: the number of bytes written, or %-1 on failure.
  **/
 ssize_t
-g_mime_header_write_to_stream (GMimeHeader *header, GMimeFormatOptions *options, GMimeStream *stream)
+g_mime_header_write_to_stream (GMimeHeader *header, GMimeFormatOptions *options, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	ssize_t nwritten, total;
 	const char *bytes, *field;
@@ -1351,24 +1354,34 @@ g_mime_header_write_to_stream (GMimeHeader *header, GMimeFormatOptions *options,
 
 	g_return_val_if_fail (GMIME_IS_HEADER (header), -1);
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), -1);
+	g_return_val_if_fail (error == NULL || *error == NULL, -1);
+
+	if (_g_mime_io_cancelled (cancellable, error))
+		return -1;
 
 	if (header->invalid) {
 		bytes = g_bytes_get_data (header->raw_name, &length);
-		return _g_mime_stream_write_all (stream, bytes, length);
+		return _g_mime_stream_write_all (stream, bytes, length, cancellable, error);
 	}
 
 	if (!header->raw_value)
 		return 0;
 
-	if (!(value = _g_mime_header_get_formatted_value (header, options)))
+	if (!(value = _g_mime_header_get_formatted_value (header, options, error)))
 		return -1;
 
 	bytes = g_bytes_get_data (value, &length);
 	field = g_bytes_get_data (header->raw_name, &field_length);
 
-	if ((total = _g_mime_stream_write_all (stream, field, field_length)) < 0 ||
-	    _g_mime_stream_write_all (stream, ":", 1) < 0 ||
-	    (nwritten = _g_mime_stream_write_all (stream, bytes, length)) < 0) {
+	if (field_length >= G_MAXSSIZE || length > G_MAXSSIZE - field_length - 1) {
+		g_bytes_unref (value);
+		_g_mime_io_error (error, EOVERFLOW);
+		return -1;
+	}
+
+	if ((total = _g_mime_stream_write_all (stream, field, field_length, cancellable, error)) < 0 ||
+	    _g_mime_stream_write_all (stream, ":", 1, cancellable, error) < 0 ||
+	    (nwritten = _g_mime_stream_write_all (stream, bytes, length, cancellable, error)) < 0) {
 		errsv = errno;
 		g_bytes_unref (value);
 		errno = errsv;
@@ -2504,6 +2517,7 @@ g_mime_header_list_new_with_capacity (GMimeParserOptions *options, int capacity)
  * g_mime_header_list_load:
  * @options: (nullable): a #GMimeParserOptions or %NULL
  * @stream: the input stream
+ * @cancellable: (nullable): a #GCancellable, or %NULL
  * @error: return location for a #GError, or %NULL
  *
  * Loads a header block from @stream using g_mime_parser_construct_headers().
@@ -2517,7 +2531,7 @@ g_mime_header_list_new_with_capacity (GMimeParserOptions *options, int capacity)
  * Returns: (nullable) (transfer full): the loaded headers, or %NULL on failure.
  **/
 GMimeHeaderList *
-g_mime_header_list_load (GMimeParserOptions *options, GMimeStream *stream, GError **error)
+g_mime_header_list_load (GMimeParserOptions *options, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeHeaderList *headers;
 	GMimeParser *parser;
@@ -2525,8 +2539,11 @@ g_mime_header_list_load (GMimeParserOptions *options, GMimeStream *stream, GErro
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), NULL);
 	g_return_val_if_fail (error == NULL || *error == NULL, NULL);
 
+	if (g_cancellable_set_error_if_cancelled (cancellable, error))
+		return NULL;
+
 	parser = g_mime_parser_new_with_stream (stream);
-	headers = g_mime_parser_construct_headers (parser, options, error);
+	headers = g_mime_parser_construct_headers (parser, options, cancellable, error);
 	g_object_unref (parser);
 
 	return headers;
@@ -2537,6 +2554,7 @@ g_mime_header_list_load (GMimeParserOptions *options, GMimeStream *stream, GErro
  * g_mime_header_list_load_file:
  * @options: (nullable): a #GMimeParserOptions or %NULL
  * @filename: (type filename): the path to the input file
+ * @cancellable: (nullable): a #GCancellable, or %NULL
  * @error: return location for a #GError, or %NULL
  *
  * Opens @filename and loads its first header block using
@@ -2544,14 +2562,15 @@ g_mime_header_list_load (GMimeParserOptions *options, GMimeStream *stream, GErro
  * closed on both success and failure, and the returned list owns its strings
  * and a snapshot of @options.
  *
- * File open and input I/O errors use the %GMIME_ERROR domain with a positive
- * errno code. Fatal syntax errors and header length violations use the same
+ * File open, read and close errors are propagated unchanged.
+ * Fatal syntax errors and header length violations use the same
  * errors as g_mime_parser_construct_headers().
  *
  * Returns: (nullable) (transfer full): the loaded headers, or %NULL on failure.
  **/
 GMimeHeaderList *
-g_mime_header_list_load_file (GMimeParserOptions *options, const char *filename, GError **error)
+g_mime_header_list_load_file (GMimeParserOptions *options, const char *filename,
+			      GCancellable *cancellable, GError **error)
 {
 	GMimeHeaderList *headers;
 	GMimeStream *stream;
@@ -2559,10 +2578,14 @@ g_mime_header_list_load_file (GMimeParserOptions *options, const char *filename,
 	g_return_val_if_fail (filename != NULL, NULL);
 	g_return_val_if_fail (error == NULL || *error == NULL, NULL);
 
-	if (!(stream = g_mime_stream_fs_open (filename, O_RDONLY, 0, error)))
+	if (g_cancellable_set_error_if_cancelled (cancellable, error) ||
+	    !(stream = g_mime_stream_fs_open (filename, O_RDONLY, 0, error)))
 		return NULL;
 
-	headers = g_mime_header_list_load (options, stream, error);
+	headers = g_mime_header_list_load (options, stream, cancellable, error);
+	if (g_mime_stream_close (stream, NULL, headers ? error : NULL) < 0 ||
+	    (headers && g_cancellable_set_error_if_cancelled (cancellable, error)))
+		g_clear_object (&headers);
 	g_object_unref (stream);
 
 	return headers;
@@ -3864,6 +3887,8 @@ g_mime_header_list_remove_at (GMimeHeaderList *headers, int index)
  * @headers: a #GMimeHeaderList
  * @options: (nullable): a #GMimeFormatOptions or %NULL
  * @stream: output stream
+ * @cancellable: (nullable): a #GCancellable, or %NULL
+ * @error: return location for a #GError, or %NULL
  *
  * Writes the headers followed by the header/body separator. A parsed list
  * without a separator omits it until a structural edit is made. Changing a
@@ -3874,29 +3899,33 @@ g_mime_header_list_remove_at (GMimeHeaderList *headers, int index)
  * Newline conversion is completed before the separator is written. The
  * caller's stream is not closed.
  *
- * Returns: the number of bytes written or %-1 on fail.
+ * Returns: the number of bytes written or %-1 on failure.
  **/
 ssize_t
-g_mime_header_list_write_to_stream (GMimeHeaderList *headers, GMimeFormatOptions *options, GMimeStream *stream)
+g_mime_header_list_write_to_stream (GMimeHeaderList *headers, GMimeFormatOptions *options, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	ssize_t nwritten, total;
 	const char *newline;
 
 	g_return_val_if_fail (GMIME_IS_HEADER_LIST (headers), -1);
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), -1);
+	g_return_val_if_fail (error == NULL || *error == NULL, -1);
 
-	if ((total = _g_mime_header_list_write_to_stream (headers, options, stream)) == -1)
+	if (_g_mime_io_cancelled (cancellable, error))
+		return -1;
+
+	if ((total = _g_mime_header_list_write_to_stream (headers, options, stream, cancellable, error)) == -1)
 		return -1;
 
 	if (headers->has_body_separator) {
 		newline = g_mime_format_options_get_newline (options);
 
 		if (strlen (newline) > (size_t) (G_MAXSSIZE - total)) {
-			errno = EOVERFLOW;
+			_g_mime_io_error (error, EOVERFLOW);
 			return -1;
 		}
 
-		if ((nwritten = _g_mime_stream_write_all (stream, newline, strlen (newline))) == -1)
+		if ((nwritten = _g_mime_stream_write_all (stream, newline, strlen (newline), cancellable, error)) == -1)
 			return -1;
 
 		total += nwritten;
@@ -3907,7 +3936,7 @@ g_mime_header_list_write_to_stream (GMimeHeaderList *headers, GMimeFormatOptions
 
 
 ssize_t
-_g_mime_header_list_write_to_stream (GMimeHeaderList *headers, GMimeFormatOptions *options, GMimeStream *stream)
+_g_mime_header_list_write_to_stream (GMimeHeaderList *headers, GMimeFormatOptions *options, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	ssize_t total = -1;
 	GMimeStreamFilter *filtered;
@@ -3927,14 +3956,17 @@ _g_mime_header_list_write_to_stream (GMimeHeaderList *headers, GMimeFormatOption
 	for (i = 0; i < headers->array->len; i++) {
 		header = (GMimeHeader *) headers->array->pdata[i];
 		
+		if (_g_mime_io_cancelled (cancellable, error))
+			goto done;
+
 		if (_g_mime_format_options_is_hidden_entity_header (options, header->name))
 			continue;
 
-		if (g_mime_header_write_to_stream (header, options, (GMimeStream *) filtered) == -1)
+		if (g_mime_header_write_to_stream (header, options, (GMimeStream *) filtered, cancellable, error) == -1)
 			goto done;
 	}
 	
-	if (g_mime_stream_flush ((GMimeStream *) filtered) == 0)
+	if (g_mime_stream_flush ((GMimeStream *) filtered, cancellable, error) == 0)
 		total = _g_mime_stream_filter_get_written (filtered);
 
 done:
@@ -3968,7 +4000,7 @@ g_mime_header_list_to_string (GMimeHeaderList *headers, GMimeFormatOptions *opti
 	stream = g_mime_stream_mem_new ();
 	g_mime_stream_mem_set_byte_array ((GMimeStreamMem *) stream, array);
 
-	if (_g_mime_header_list_write_to_stream (headers, options, stream) == -1) {
+	if (_g_mime_header_list_write_to_stream (headers, options, stream, NULL, NULL) == -1) {
 		int errsv = errno;
 
 		g_object_unref (stream);

@@ -32,6 +32,7 @@
 #include <errno.h>
 #include <string.h>
 
+#include "gmime-common.h"
 #include "gmime-tnef-message-private.h"
 #include "gmime-filter-rtf-compressed.h"
 #include "gmime-internal.h"
@@ -172,7 +173,7 @@ _g_mime_tnef_set_string (GMimeTnefPropertySet *set, GMimeTnefPropertyTag tag)
 		 * the native bytes intact and make the UTF-8 view stable as well. */
 		if (!g_atomic_pointer_get (&prop->decoded_binary)) {
 			char *charset = _g_mime_tnef_get_charset (prop->codepage);
-			char *text = _g_mime_tnef_decode_string (charset, g_value_get_boxed (v), FALSE);
+			char *text = _g_mime_tnef_decode_string (charset, g_value_get_boxed (v), FALSE, NULL);
 
 			g_free (charset);
 
@@ -242,12 +243,12 @@ content_stream_new (GBytes *bytes, gint64 start, gint64 end)
 }
 
 static gboolean
-content_bounds (GMimeStream *stream, gint64 *start, gint64 *end)
+content_bounds (GMimeStream *stream, gint64 *start, gint64 *end, GError **error)
 {
 	GBytes *bytes = ((TnefContentStream *) stream)->bytes;
 
 	if (!bytes) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return FALSE;
 	}
 
@@ -257,7 +258,7 @@ content_bounds (GMimeStream *stream, gint64 *start, gint64 *end)
 		*end = g_bytes_get_size (bytes);
 
 	if (*start < 0 || *start > *end) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return FALSE;
 	}
 
@@ -265,15 +266,15 @@ content_bounds (GMimeStream *stream, gint64 *start, gint64 *end)
 }
 
 static ssize_t
-content_read (GMimeStream *stream, char *buffer, size_t count)
+content_read (GMimeStream *stream, char *buffer, size_t count, GCancellable *cancellable, GError **error)
 {
 	gint64 start, end, pos = g_mime_stream_get_position (stream);
 
-	if (!content_bounds (stream, &start, &end))
+	if (!content_bounds (stream, &start, &end, error))
 		return -1;
 
 	if (pos < start || pos > end) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 
@@ -289,29 +290,29 @@ content_read (GMimeStream *stream, char *buffer, size_t count)
 }
 
 static ssize_t
-content_write (GMimeStream *stream, const char *buffer, size_t count)
+content_write (GMimeStream *stream, const char *buffer, size_t count, GCancellable *cancellable, GError **error)
 {
-	errno = EBADF;
+	_g_mime_io_error (error, EBADF);
 	return -1;
 }
 
 static gint64
-content_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
+content_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error)
 {
 	gint64 base, start, end;
 
-	if (!content_bounds (stream, &start, &end))
+	if (!content_bounds (stream, &start, &end, error))
 		return -1;
 
 	switch (whence) {
 	case GMIME_STREAM_SEEK_SET: base = 0; break;
 	case GMIME_STREAM_SEEK_CUR: base = g_mime_stream_get_position (stream); break;
 	case GMIME_STREAM_SEEK_END: base = end; break;
-	default: errno = EINVAL; return -1;
+	default: _g_mime_io_error (error, EINVAL); return -1;
 	}
 
 	if (base < 0 || offset < start - base || offset > end - base) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 
@@ -321,18 +322,18 @@ content_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 }
 
 static GMimeStream *
-content_substream (GMimeStream *stream, gint64 start, gint64 end)
+content_substream (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error)
 {
 	gint64 lower, upper;
 
-	if (!content_bounds (stream, &lower, &upper))
+	if (!content_bounds (stream, &lower, &upper, error))
 		return NULL;
 
 	if (end == -1)
 		end = upper;
 
 	if (start < lower || end > upper || start > end) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return NULL;
 	}
 
@@ -340,17 +341,17 @@ content_substream (GMimeStream *stream, gint64 start, gint64 end)
 }
 
 static int
-content_close (GMimeStream *stream)
+content_close (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	g_clear_pointer (&((TnefContentStream *) stream)->bytes, g_bytes_unref);
 	return 0;
 }
 
 static int
-content_check_open (GMimeStream *stream)
+content_check_open (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	if (!((TnefContentStream *) stream)->bytes) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 
@@ -362,21 +363,21 @@ content_eos (GMimeStream *stream)
 {
 	gint64 start, end;
 
-	return !content_bounds (stream, &start, &end) || g_mime_stream_get_position (stream) >= end;
+	return !content_bounds (stream, &start, &end, NULL) || g_mime_stream_get_position (stream) >= end;
 }
 
 static gint64
-content_length (GMimeStream *stream)
+content_length (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	gint64 start, end;
 
-	return content_bounds (stream, &start, &end) ? end - start : -1;
+	return content_bounds (stream, &start, &end, error) ? end - start : -1;
 }
 
 static void
 content_finalize (GObject *object)
 {
-	content_close (GMIME_STREAM (object));
+	content_close (GMIME_STREAM (object), NULL, NULL);
 
 	G_OBJECT_CLASS (tnef_content_stream_parent_class)->finalize (object);
 }
@@ -522,18 +523,15 @@ g_mime_tnef_message_body_get_text (GMimeTnefMessageBody *body, GError **error)
 		guint8 buffer[4096];
 		ssize_t n;
 
-		while ((n = g_mime_stream_read (stream, (char *) buffer, sizeof buffer)) > 0) {
+		while ((n = g_mime_stream_read (stream, (char *) buffer, sizeof buffer, NULL, error)) > 0) {
 			if ((gsize) n > G_MAXUINT - data->len) {
-				errno = EOVERFLOW;
+				_g_mime_io_error (error, EOVERFLOW);
 				n = -1;
 				break;
 			}
 
 			g_byte_array_append (data, buffer, (guint) n);
 		}
-
-		if (n < 0)
-			_g_mime_tnef_io_error (error);
 
 		g_object_unref (stream);
 		bytes = g_byte_array_free_to_bytes (data);

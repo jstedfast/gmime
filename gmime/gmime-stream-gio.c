@@ -29,7 +29,7 @@
 #include <errno.h>
 
 #include "gmime-stream-gio.h"
-
+#include "gmime-common.h"
 #include "gmime-object-private.h"
 
 /**
@@ -44,7 +44,7 @@
  * Constructors take ownership of the supplied #GFile reference. The owner
  * flag controls releasing that reference, not closing the input/output streams
  * opened by this wrapper. Explicit close attempts both streams and reports the
- * first error through errno, even though the wrapper is closed afterward.
+ * first GIO error and its errno equivalent, even though the wrapper is closed afterward.
  * Finalization releases resources but cannot report close failures.
  **/
 
@@ -53,20 +53,19 @@ static void g_mime_stream_gio_class_init (GMimeStreamGIOClass *klass);
 static void g_mime_stream_gio_init (GMimeStreamGIO *stream);
 static void g_mime_stream_gio_finalize (GObject *object);
 
-static ssize_t stream_read (GMimeStream *stream, char *buf, size_t len);
-static ssize_t stream_write (GMimeStream *stream, const char *buf, size_t len);
-static int stream_flush (GMimeStream *stream);
-static int stream_close (GMimeStream *stream);
+static ssize_t stream_read (GMimeStream *stream, char *buf, size_t len, GCancellable *cancellable, GError **error);
+static ssize_t stream_write (GMimeStream *stream, const char *buf, size_t len, GCancellable *cancellable, GError **error);
+static int stream_flush (GMimeStream *stream, GCancellable *cancellable, GError **error);
+static int stream_close (GMimeStream *stream, GCancellable *cancellable, GError **error);
 static gboolean stream_eos (GMimeStream *stream);
-static int stream_reset (GMimeStream *stream);
-static gint64 stream_seek (GMimeStream *stream, gint64 ofgioet, GMimeSeekWhence whence);
-static gint64 stream_tell (GMimeStream *stream);
-static gint64 stream_length (GMimeStream *stream);
-static GMimeStream *stream_substream (GMimeStream *stream, gint64 start, gint64 end);
+static int stream_reset (GMimeStream *stream, GCancellable *cancellable, GError **error);
+static gint64 stream_seek (GMimeStream *stream, gint64 ofgioet, GMimeSeekWhence whence, GCancellable *cancellable, GError **error);
+static gint64 stream_tell (GMimeStream *stream, GError **error);
+static gint64 stream_length (GMimeStream *stream, GCancellable *cancellable, GError **error);
+static GMimeStream *stream_substream (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error);
 
 
 static GMimeStreamClass *parent_class = NULL;
-
 
 
 G_DEFINE_TYPE_WITH_PRIVATE (GMimeStreamGIO, g_mime_stream_gio, GMIME_TYPE_STREAM)
@@ -118,20 +117,22 @@ g_mime_stream_gio_finalize (GObject *object)
 {
 	GMimeStream *stream = (GMimeStream *) object;
 	
-	stream_close (stream);
+	stream_close (stream, NULL, NULL);
 	
 	G_OBJECT_CLASS (parent_class)->finalize (object);
 }
 
 static void
-set_errno (GError *err)
+propagate_error (GError **error, GError *err)
 {
+	int saved_errno;
+
 	if (!err) {
-		errno = 0;
+		_g_mime_io_error (error, EIO);
 		return;
 	}
 	
-	switch (err->code) {
+	switch (err->domain == G_IO_ERROR ? err->code : -1) {
 	case G_IO_ERROR_NOT_FOUND: errno = ENOENT; break;
 	case G_IO_ERROR_EXISTS: errno = EEXIST; break;
 	case G_IO_ERROR_IS_DIRECTORY: errno = EISDIR; break;
@@ -147,6 +148,8 @@ set_errno (GError *err)
 #endif
 #ifdef ECANCELED
 	case G_IO_ERROR_CANCELLED: errno = ECANCELED; break;
+#else
+	case G_IO_ERROR_CANCELLED: errno = EINTR; break;
 #endif
 	case G_IO_ERROR_READ_ONLY: errno = EROFS; break;
 #ifdef ETIMEDOUT
@@ -160,11 +163,13 @@ set_errno (GError *err)
 		break;
 	}
 	
-	g_error_free (err);
+	saved_errno = errno;
+	g_propagate_error (error, err);
+	errno = saved_errno;
 }
 
 static ssize_t
-stream_read (GMimeStream *stream, char *buf, size_t len)
+stream_read (GMimeStream *stream, char *buf, size_t len, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamGIO *gio = (GMimeStreamGIO *) stream;
 	GMimeStreamGIOPrivate *gio_priv = _g_mime_stream_gio_get_private (gio);
@@ -173,14 +178,14 @@ stream_read (GMimeStream *stream, char *buf, size_t len)
 	ssize_t nread;
 
 	if (gio_priv->file == NULL) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 	
 	if (gio_priv->istream == NULL) {
 		/* try opening an input stream */
-		if (!(gio_priv->istream = (GInputStream *) g_file_read (gio_priv->file, NULL, &err))) {
-			set_errno (err);
+		if (!(gio_priv->istream = (GInputStream *) g_file_read (gio_priv->file, cancellable, &err))) {
+			propagate_error (error, err);
 			return -1;
 		}
 	}
@@ -188,7 +193,7 @@ stream_read (GMimeStream *stream, char *buf, size_t len)
 	stream_priv = _g_mime_stream_get_private (stream);
 
 	if (stream_priv->bound_end != -1 && stream_priv->position >= stream_priv->bound_end) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 	
@@ -199,14 +204,14 @@ stream_read (GMimeStream *stream, char *buf, size_t len)
 	if (G_IS_SEEKABLE (gio_priv->istream)) {
 		GSeekable *seekable = (GSeekable *) gio_priv->istream;
 		
-		if (!g_seekable_seek (seekable, stream_priv->position, G_SEEK_SET, NULL, &err)) {
-			set_errno (err);
+		if (!g_seekable_seek (seekable, stream_priv->position, G_SEEK_SET, cancellable, &err)) {
+			propagate_error (error, err);
 			return -1;
 		}
 	}
 	
-	if ((nread = g_input_stream_read (gio_priv->istream, buf, len, NULL, &err)) < 0) {
-		set_errno (err);
+	if ((nread = g_input_stream_read (gio_priv->istream, buf, len, cancellable, &err)) < 0) {
+		propagate_error (error, err);
 		return -1;
 	}
 	
@@ -219,7 +224,7 @@ stream_read (GMimeStream *stream, char *buf, size_t len)
 }
 
 static ssize_t
-stream_write (GMimeStream *stream, const char *buf, size_t len)
+stream_write (GMimeStream *stream, const char *buf, size_t len, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamGIO *gio = (GMimeStreamGIO *) stream;
 	GMimeStreamGIOPrivate *gio_priv = _g_mime_stream_gio_get_private (gio);
@@ -228,14 +233,14 @@ stream_write (GMimeStream *stream, const char *buf, size_t len)
 	GError *err = NULL;
 
 	if (gio_priv->file == NULL) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 	
 	if (gio_priv->ostream == NULL) {
 		/* try opening an output stream */
-		if (!(gio_priv->ostream = (GOutputStream *) g_file_append_to (gio_priv->file, G_FILE_CREATE_NONE, NULL, &err))) {
-			set_errno (err);
+		if (!(gio_priv->ostream = (GOutputStream *) g_file_append_to (gio_priv->file, G_FILE_CREATE_NONE, cancellable, &err))) {
+			propagate_error (error, err);
 			return -1;
 		}
 	}
@@ -243,7 +248,7 @@ stream_write (GMimeStream *stream, const char *buf, size_t len)
 	stream_priv = _g_mime_stream_get_private (stream);
 
 	if (stream_priv->bound_end != -1 && stream_priv->position >= stream_priv->bound_end) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 	
@@ -254,22 +259,19 @@ stream_write (GMimeStream *stream, const char *buf, size_t len)
 	if (G_IS_SEEKABLE (gio_priv->ostream)) {
 		GSeekable *seekable = (GSeekable *) gio_priv->ostream;
 		
-		if (!g_seekable_seek (seekable, stream_priv->position, G_SEEK_SET, NULL, &err)) {
-			set_errno (err);
+		if (!g_seekable_seek (seekable, stream_priv->position, G_SEEK_SET, cancellable, &err)) {
+			propagate_error (error, err);
 			return -1;
 		}
 	}
 	
-	if (!g_output_stream_write_all (gio_priv->ostream, buf, len, &nwritten, NULL, &err)) {
-		set_errno (err);
-		gio_priv->eos = TRUE;
-		
-		if (nwritten == 0) {
-			/* nothing was written, return error */
+	if (!g_output_stream_write_all (gio_priv->ostream, buf, len, &nwritten, cancellable, &err)) {
+		if (!g_error_matches (err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+			gio_priv->eos = TRUE;
+
+		propagate_error (nwritten ? NULL : error, err);
+		if (nwritten == 0)
 			return -1;
-		}
-		
-		errno = 0;
 	}
 	
 	if (nwritten > 0)
@@ -279,19 +281,19 @@ stream_write (GMimeStream *stream, const char *buf, size_t len)
 }
 
 static int
-stream_flush (GMimeStream *stream)
+stream_flush (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamGIO *gio = (GMimeStreamGIO *) stream;
 	GMimeStreamGIOPrivate *priv = _g_mime_stream_gio_get_private (gio);
 	GError *err = NULL;
 
 	if (priv->file == NULL) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 	
-	if (priv->ostream && !g_output_stream_flush (priv->ostream, NULL, &err)) {
-		set_errno (err);
+	if (priv->ostream && !g_output_stream_flush (priv->ostream, cancellable, &err)) {
+		propagate_error (error, err);
 		return -1;
 	}
 	
@@ -299,29 +301,23 @@ stream_flush (GMimeStream *stream)
 }
 
 static int
-stream_close (GMimeStream *stream)
+stream_close (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamGIO *gio = (GMimeStreamGIO *) stream;
 	GMimeStreamGIOPrivate *priv = _g_mime_stream_gio_get_private (gio);
 	GError *err = NULL;
-	int saved_errno = 0;
+	gboolean failed = FALSE;
 
 	if (priv->istream) {
-		if (!g_input_stream_close (priv->istream, NULL, &err)) {
-			set_errno (err);
-			saved_errno = errno ? errno : EIO;
-			err = NULL;
-		}
+		if (!g_input_stream_close (priv->istream, cancellable, &err))
+			failed = TRUE;
 		g_object_unref (priv->istream);
 		priv->istream = NULL;
 	}
 	
 	if (priv->ostream) {
-		if (!g_output_stream_close (priv->ostream, NULL, &err)) {
-			set_errno (err);
-			if (!saved_errno)
-				saved_errno = errno ? errno : EIO;
-		}
+		if (!g_output_stream_close (priv->ostream, cancellable, failed ? NULL : &err))
+			failed = TRUE;
 		g_object_unref (priv->ostream);
 		priv->ostream = NULL;
 	}
@@ -331,8 +327,8 @@ stream_close (GMimeStream *stream)
 	
 	priv->file = NULL;
 	
-	if (saved_errno) {
-		errno = saved_errno;
+	if (failed) {
+		propagate_error (error, err);
 		return -1;
 	}
 
@@ -352,7 +348,7 @@ stream_eos (GMimeStream *stream)
 }
 
 static int
-stream_reset (GMimeStream *stream)
+stream_reset (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamGIO *gio = (GMimeStreamGIO *) stream;
 	GMimeStreamGIOPrivate *gio_priv = _g_mime_stream_gio_get_private (gio);
@@ -360,7 +356,7 @@ stream_reset (GMimeStream *stream)
 	GError *err = NULL;
 
 	if (gio_priv->file == NULL) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 	
@@ -374,12 +370,12 @@ stream_reset (GMimeStream *stream)
 	if (gio_priv->istream != NULL) {
 		/* reset the input stream */
 		if (!G_IS_SEEKABLE (gio_priv->istream)) {
-			errno = EINVAL;
+			_g_mime_io_error (error, EINVAL);
 			return -1;
 		}
 		
-		if (!g_seekable_seek ((GSeekable *) gio_priv->istream, stream_priv->bound_start, G_SEEK_SET, NULL, &err)) {
-			set_errno (err);
+		if (!g_seekable_seek ((GSeekable *) gio_priv->istream, stream_priv->bound_start, G_SEEK_SET, cancellable, &err)) {
+			propagate_error (error, err);
 			return -1;
 		}
 	}
@@ -387,12 +383,12 @@ stream_reset (GMimeStream *stream)
 	if (gio_priv->ostream != NULL) {
 		/* reset the output stream */
 		if (!G_IS_SEEKABLE (gio_priv->ostream)) {
-			errno = EINVAL;
+			_g_mime_io_error (error, EINVAL);
 			return -1;
 		}
 		
-		if (!g_seekable_seek ((GSeekable *) gio_priv->ostream, stream_priv->bound_start, G_SEEK_SET, NULL, &err)) {
-			set_errno (err);
+		if (!g_seekable_seek ((GSeekable *) gio_priv->ostream, stream_priv->bound_start, G_SEEK_SET, cancellable, &err)) {
+			propagate_error (error, err);
 			return -1;
 		}
 	}
@@ -403,7 +399,7 @@ stream_reset (GMimeStream *stream)
 }
 
 static gint64
-gio_seekable_seek (GMimeStream *stream, GSeekable *seekable, gint64 offset, GMimeSeekWhence whence)
+gio_seekable_seek (GMimeStream *stream, GSeekable *seekable, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamPrivate *stream_priv = _g_mime_stream_get_private (stream);
 	gboolean need_seek = TRUE;
@@ -420,8 +416,8 @@ gio_seekable_seek (GMimeStream *stream, GSeekable *seekable, gint64 offset, GMim
 	case GMIME_STREAM_SEEK_END:
 		if (stream_priv->bound_end == -1) {
 			/* Even at EOF, our position may be past the physical end. */
-			if (!g_seekable_seek (seekable, offset, G_SEEK_END, NULL, &err)) {
-				set_errno (err);
+			if (!g_seekable_seek (seekable, offset, G_SEEK_END, cancellable, &err)) {
+				propagate_error (error, err);
 				return -1;
 			}
 			
@@ -434,13 +430,13 @@ gio_seekable_seek (GMimeStream *stream, GSeekable *seekable, gint64 offset, GMim
 		
 		break;
 	default:
-		g_assert_not_reached ();
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 	
 	/* sanity check the resultant offset */
 	if (real < stream_priv->bound_start) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 	
@@ -449,12 +445,12 @@ gio_seekable_seek (GMimeStream *stream, GSeekable *seekable, gint64 offset, GMim
 		return real;
 	
 	if (stream_priv->bound_end != -1 && real > stream_priv->bound_end) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 	
-	if (need_seek && !g_seekable_seek (seekable, real, G_SEEK_SET, NULL, &err)) {
-		set_errno (err);
+	if (need_seek && !g_seekable_seek (seekable, real, G_SEEK_SET, cancellable, &err)) {
+		propagate_error (error, err);
 		return -1;
 	}
 	
@@ -462,7 +458,7 @@ gio_seekable_seek (GMimeStream *stream, GSeekable *seekable, gint64 offset, GMim
 }
 
 static gint64
-stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
+stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamGIO *gio = (GMimeStreamGIO *) stream;
 	GMimeStreamPrivate *stream_priv = _g_mime_stream_get_private (stream);
@@ -470,14 +466,14 @@ stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 	gint64 real;
 
 	if (gio_priv->file == NULL) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 	
 	/* if either of our streams are unseekable, fail */
 	if ((gio_priv->istream != NULL && !G_IS_SEEKABLE (gio_priv->istream)) ||
 	    (gio_priv->ostream != NULL && !G_IS_SEEKABLE (gio_priv->ostream))) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 	
@@ -487,7 +483,7 @@ stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 		
 		if (gio_priv->istream) {
 			/* seek on our input stream */
-			if ((inreal = gio_seekable_seek (stream, (GSeekable *) gio_priv->istream, offset, whence)) == -1)
+			if ((inreal = gio_seekable_seek (stream, (GSeekable *) gio_priv->istream, offset, whence, cancellable, error)) == -1)
 				return -1;
 			
 			if (gio_priv->ostream == NULL)
@@ -496,7 +492,7 @@ stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 		
 		if (gio_priv->ostream) {
 			/* seek on our output stream */
-			if ((outreal = gio_seekable_seek (stream, (GSeekable *) gio_priv->ostream, offset, whence)) == -1)
+			if ((outreal = gio_seekable_seek (stream, (GSeekable *) gio_priv->ostream, offset, whence, cancellable, error)) == -1)
 				return -1;
 			
 			if (gio_priv->istream == NULL)
@@ -518,7 +514,7 @@ stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 			break;
 		case GMIME_STREAM_SEEK_END:
 			if (stream_priv->bound_end == -1) {
-				if ((real = stream_length (stream)) == -1)
+				if ((real = stream_length (stream, cancellable, error)) == -1)
 					return -1;
 				real += stream_priv->bound_start + offset;
 			} else {
@@ -526,19 +522,19 @@ stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 			}
 			break;
 		default:
-			g_assert_not_reached ();
+			_g_mime_io_error (error, EINVAL);
 			return -1;
 		}
 		
 		/* check that we haven't seekend beyond bound_end */
 		if (stream_priv->bound_end != -1 && real > stream_priv->bound_end) {
-			errno = EINVAL;
+			_g_mime_io_error (error, EINVAL);
 			return -1;
 		}
 		
 		/* check that we are within the starting bounds */
 		if (real < stream_priv->bound_start) {
-			errno = EINVAL;
+			_g_mime_io_error (error, EINVAL);
 			return -1;
 		}
 	}
@@ -554,14 +550,14 @@ stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 }
 
 static gint64
-stream_tell (GMimeStream *stream)
+stream_tell (GMimeStream *stream, GError **error)
 {
 	GMimeStreamGIO *gio = (GMimeStreamGIO *) stream;
 	GMimeStreamGIOPrivate *gio_priv = _g_mime_stream_gio_get_private (gio);
 	GMimeStreamPrivate *stream_priv;
 
 	if (gio_priv->file == NULL) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 	
@@ -571,14 +567,14 @@ stream_tell (GMimeStream *stream)
 }
 
 static gint64
-gio_seekable_bound_end (GMimeStream *stream, GSeekable *seekable)
+gio_seekable_bound_end (GMimeStream *stream, GSeekable *seekable, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamPrivate *priv;
 	GError *err = NULL;
 	gint64 bound_end;
 	
-	if (!g_seekable_seek (seekable, 0, G_SEEK_END, NULL, &err)) {
-		set_errno (err);
+	if (!g_seekable_seek (seekable, 0, G_SEEK_END, cancellable, &err)) {
+		propagate_error (error, err);
 		return -1;
 	}
 	
@@ -586,12 +582,12 @@ gio_seekable_bound_end (GMimeStream *stream, GSeekable *seekable)
 	priv = _g_mime_stream_get_private (stream);
 
 	if (bound_end < priv->bound_start) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 	
-	if (!g_seekable_seek (seekable, priv->position, G_SEEK_SET, NULL, &err)) {
-		set_errno (err);
+	if (!g_seekable_seek (seekable, priv->position, G_SEEK_SET, cancellable, &err)) {
+		propagate_error (error, err);
 		return -1;
 	}
 	
@@ -599,7 +595,7 @@ gio_seekable_bound_end (GMimeStream *stream, GSeekable *seekable)
 }
 
 static gint64
-stream_length (GMimeStream *stream)
+stream_length (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamGIO *gio = (GMimeStreamGIO *) stream;
 	GMimeStreamGIOPrivate *gio_priv = _g_mime_stream_gio_get_private (gio);
@@ -608,7 +604,7 @@ stream_length (GMimeStream *stream)
 	gint64 bound_end;
 
 	if (gio_priv->file == NULL) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 	
@@ -618,23 +614,23 @@ stream_length (GMimeStream *stream)
 		return stream_priv->bound_end - stream_priv->bound_start;
 	
 	if (gio_priv->istream && G_IS_SEEKABLE (gio_priv->istream)) {
-		if ((bound_end = gio_seekable_bound_end (stream, (GSeekable *) gio_priv->istream)) == -1)
+		if ((bound_end = gio_seekable_bound_end (stream, (GSeekable *) gio_priv->istream, cancellable, error)) == -1)
 			return -1;
 	} else if (gio_priv->ostream && G_IS_SEEKABLE (gio_priv->ostream)) {
-		if ((bound_end = gio_seekable_bound_end (stream, (GSeekable *) gio_priv->ostream)) == -1)
+		if ((bound_end = gio_seekable_bound_end (stream, (GSeekable *) gio_priv->ostream, cancellable, error)) == -1)
 			return -1;
 	} else if (!gio_priv->istream && !gio_priv->ostream) {
 		/* try opening an input stream to get the length */
-		if (!(gio_priv->istream = (GInputStream *) g_file_read (gio_priv->file, NULL, &err))) {
-			set_errno (err);
+		if (!(gio_priv->istream = (GInputStream *) g_file_read (gio_priv->file, cancellable, &err))) {
+			propagate_error (error, err);
 			return -1;
 		}
 		
-		if ((bound_end = gio_seekable_bound_end (stream, (GSeekable *) gio_priv->istream)) == -1)
+		if ((bound_end = gio_seekable_bound_end (stream, (GSeekable *) gio_priv->istream, cancellable, error)) == -1)
 			return -1;
 	} else {
 		/* neither of our streams is seekable, can't get the length */
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 	
@@ -642,17 +638,21 @@ stream_length (GMimeStream *stream)
 }
 
 static GMimeStream *
-stream_substream (GMimeStream *stream, gint64 start, gint64 end)
+stream_substream (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamGIOPrivate *gio_priv;
 	GMimeStreamGIOPrivate *stream_priv;
 	GMimeStreamGIO *gio;
 	
+	stream_priv = _g_mime_stream_gio_get_private ((GMimeStreamGIO *) stream);
+	if (!stream_priv->file) {
+		_g_mime_io_error (error, EBADF);
+		return NULL;
+	}
+
 	gio = g_object_new (GMIME_TYPE_STREAM_GIO, NULL);
 	g_mime_stream_construct ((GMimeStream *) gio, start, end);
 	gio_priv = _g_mime_stream_gio_get_private (gio);
-
-	stream_priv = _g_mime_stream_gio_get_private (((GMimeStreamGIO *) stream));
 
 	gio_priv->file = stream_priv->file;
 	gio_priv->owner = FALSE;

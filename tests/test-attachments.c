@@ -49,7 +49,7 @@ typedef struct {
 G_DEFINE_TYPE (TestInput, test_input, GMIME_TYPE_STREAM)
 
 static ssize_t
-input_read (GMimeStream *stream, char *buffer, size_t length)
+input_read (GMimeStream *stream, char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	TestInput *input = (TestInput *) stream;
 	GMimeStreamPrivate *priv = _g_mime_stream_get_private (stream);
@@ -68,7 +68,7 @@ input_read (GMimeStream *stream, char *buffer, size_t length)
 }
 
 static gint64
-input_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
+input_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamPrivate *priv;
 	TestInput *input = (TestInput *) stream;
@@ -95,7 +95,7 @@ input_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 }
 
 static gint64
-input_tell (GMimeStream *stream)
+input_tell (GMimeStream *stream, GError **error)
 {
 	GMimeStreamPrivate *priv;
 
@@ -117,7 +117,7 @@ input_eos (GMimeStream *stream)
 }
 
 static int
-input_close (GMimeStream *stream)
+input_close (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	((TestInput *) stream)->closed = TRUE;
 	return 0;
@@ -161,7 +161,7 @@ check_content (GMimeEntity *entity, const char *expected, gsize length)
 	GMimeStream *stream = g_mime_stream_mem_new ();
 	GByteArray *bytes;
 
-	g_assert_cmpint (g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (entity)), stream), >=, 0);
+	g_assert_cmpint (g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (entity)), stream, NULL, NULL), >=, 0);
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
 	g_assert_cmpuint (bytes->len, ==, length);
 	if (length)
@@ -364,12 +364,12 @@ test_encoding_and_streams (void)
 	check_content (entity, line, sizeof (line));
 	g_object_unref (entity);
 
-	stream = g_mime_stream_mem_new_with_buffer ("skipremaining", 13);
-	g_assert_cmpint (g_mime_stream_seek (stream, 4, GMIME_STREAM_SEEK_SET), ==, 4);
+	stream = g_mime_stream_mem_new_with_buffer ("skipremaining", 13, NULL);
+	g_assert_cmpint (g_mime_stream_seek (stream, 4, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 4);
 	entity = g_mime_attachment_collection_add_stream (collection, "bytes.bin", stream, NULL, &error);
 	g_assert_no_error (error);
-	g_assert_cmpint (g_mime_stream_tell (stream), ==, 13);
-	g_assert_cmpint (g_mime_stream_close (stream), ==, 0);
+	g_assert_cmpint (g_mime_stream_tell (stream, NULL), ==, 13);
+	g_assert_cmpint (g_mime_stream_close (stream, NULL, NULL), ==, 0);
 	g_object_unref (stream);
 	check_content (entity, "remaining", 9);
 	g_object_unref (entity);
@@ -422,8 +422,8 @@ test_messages_and_failures (void)
 	g_mime_attachment_collection_clear (collection);
 
 	/* Failed autodetection must rewind to the original position, not to zero. */
-	stream = g_mime_stream_mem_new_with_buffer ("skip\377\0\377", 7);
-	g_mime_stream_seek (stream, 4, GMIME_STREAM_SEEK_SET);
+	stream = g_mime_stream_mem_new_with_buffer ("skip\377\0\377", 7, NULL);
+	g_mime_stream_seek (stream, 4, GMIME_STREAM_SEEK_SET, NULL, NULL);
 	entity = g_mime_attachment_collection_add_stream (collection, "message.eml", stream, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_true (G_OBJECT_TYPE (entity) == GMIME_TYPE_PART);
@@ -444,7 +444,10 @@ test_messages_and_failures (void)
 		entity = g_mime_attachment_collection_add_stream (collection, "message.eml", (GMimeStream *) input,
 								mode == 1 ? type : NULL, &error);
 		g_assert_null (entity);
-		g_assert_error (error, GMIME_ERROR, (mode < 2 ? GMIME_ERROR_PARSE_ERROR : EIO));
+		if (mode < 2)
+			g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
+		else
+			g_assert_error (error, G_IO_ERROR, G_IO_ERROR_FAILED);
 		g_clear_error (&error);
 		g_assert_false (input->closed);
 		g_assert_cmpint (g_mime_attachment_collection_get_count (collection), ==, 0);
@@ -473,7 +476,7 @@ test_messages_and_failures (void)
 		entity = g_mime_attachment_collection_add_stream (collection, mode == 0 ? "file.bin" : "file.txt",
 								(GMimeStream *) input, NULL, &error);
 		g_assert_null (entity);
-		g_assert_error (error, GMIME_ERROR, (mode == 2 ? GMIME_ERROR_GENERAL : EIO));
+		g_assert_error (error, G_IO_ERROR, G_IO_ERROR_FAILED);
 		g_clear_error (&error);
 		g_assert_false (input->closed);
 		g_assert_cmpint (g_mime_attachment_collection_get_count (collection), ==, 0);
@@ -579,7 +582,7 @@ test_preconditions (void)
 
 		length++;
 		g_assert_null (g_mime_attachment_collection_add_data (collection, "large", (const guint8 *) "x", length, NULL, &error));
-		g_assert_error (error, GMIME_ERROR, EOVERFLOW);
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EOVERFLOW));
 		g_clear_error (&error);
 	}
 	g_assert_no_error (error);

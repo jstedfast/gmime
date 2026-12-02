@@ -450,7 +450,7 @@ g_mime_multipart_related_open (GMimeMultipartRelated *related, const char *uri,
 	GMimeEntity *entity;
 	GMimeStream *stream;
 	GError *local_error = NULL;
-	int index, errsv;
+	int index;
 
 	g_return_val_if_fail (GMIME_IS_MULTIPART_RELATED (related), NULL);
 	g_return_val_if_fail (uri != NULL, NULL);
@@ -478,14 +478,9 @@ g_mime_multipart_related_open (GMimeMultipartRelated *related, const char *uri,
 		g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION, "Related content has no backing stream");
 		return NULL;
 	}
-	errno = 0;
-	stream = g_mime_content_open (content);
-	if (!stream) {
-		errsv = errno;
-		g_set_error (error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-			     "Failed to rewind related content: %s", errsv ? g_strerror (errsv) : "unknown I/O error");
+	stream = g_mime_content_open (content, error);
+	if (!stream)
 		return NULL;
-	}
 	content_type = g_mime_entity_get_content_type (entity);
 	if (mime_type)
 		*mime_type = g_mime_content_type_get_mime_type (content_type);

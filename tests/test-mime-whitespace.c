@@ -262,10 +262,10 @@ test_parameter_whitespace (void)
 		g_assert_cmpstr (g_mime_part_get_filename (part), ==, filename);
 		g_mime_multipart_add (multipart, GMIME_ENTITY (part));
 		stream = g_mime_stream_mem_new ();
-		g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (multipart), NULL, stream), >, 0);
-		g_assert_cmpint (g_mime_stream_reset (stream), ==, 0);
+		g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (multipart), NULL, stream, NULL, NULL), >, 0);
+		g_assert_cmpint (g_mime_stream_reset (stream, NULL, NULL), ==, 0);
 		parser = g_mime_parser_new_with_stream (stream);
-		parsed = g_mime_parser_construct_part (parser, NULL, &error);
+		parsed = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_true (GMIME_IS_MULTIPART (parsed));
 		g_assert_cmpstr (g_mime_multipart_get_boundary (GMIME_MULTIPART (parsed)), ==, " boundary");

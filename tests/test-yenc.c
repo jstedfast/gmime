@@ -50,7 +50,7 @@ typedef GMimeStreamClass YencTestStreamClass;
 G_DEFINE_TYPE (YencTestStream, yenc_test_stream, GMIME_TYPE_STREAM)
 
 static ssize_t
-test_read (GMimeStream *stream, char *buffer, size_t length)
+test_read (GMimeStream *stream, char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	YencTestStream *self = (YencTestStream *) stream;
 	gsize count;
@@ -69,7 +69,7 @@ test_read (GMimeStream *stream, char *buffer, size_t length)
 }
 
 static ssize_t
-test_write (GMimeStream *stream, const char *buffer, size_t length)
+test_write (GMimeStream *stream, const char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamPrivate *priv;
 	YencTestStream *self = (YencTestStream *) stream;
@@ -80,7 +80,7 @@ test_write (GMimeStream *stream, const char *buffer, size_t length)
 	priv = _g_mime_stream_get_private (stream);
 
 	if (priv->position >= self->fail_after) {
-		errno = ENOSPC;
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NO_SPACE, "Injected write failure");
 		return -1;
 	}
 	count = MIN (length, self->chunk);
@@ -91,7 +91,7 @@ test_write (GMimeStream *stream, const char *buffer, size_t length)
 }
 
 static gint64
-test_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
+test_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error)
 {
 	errno = ESPIPE;
 	return -1;
@@ -231,7 +231,7 @@ static void
 test_wire_and_multiple_blocks (void)
 {
 	GMimeStream *wire = g_mime_stream_mem_new ();
-	GMimeStream *source = g_mime_stream_mem_new_with_buffer ("123456789", 9);
+	GMimeStream *source = g_mime_stream_mem_new_with_buffer ("123456789", 9, NULL);
 	GMimeStream *empty = g_mime_stream_mem_new ();
 	GMimeStream *output = g_mime_stream_mem_new ();
 	GMimeYencWriter *writer = g_mime_yenc_writer_new (wire, NULL);
@@ -254,7 +254,7 @@ test_wire_and_multiple_blocks (void)
 	g_assert_cmpmem (bytes->data, bytes->len, EMPTY_BLOCK VECTOR_BLOCK, strlen (EMPTY_BLOCK VECTOR_BLOCK));
 	g_object_unref (header);
 	header = new_header ("test.bin", 20, 128, 2, 3, 10, 18);
-	g_assert_cmpint (g_mime_stream_reset (source), ==, 0);
+	g_assert_cmpint (g_mime_stream_reset (source, NULL, NULL), ==, 0);
 	g_assert_true (g_mime_yenc_writer_write (writer, header, source, &file_checksum, &checksum, &error));
 	g_assert_no_error (error);
 	g_assert_cmpuint (bytes->len, ==, strlen (EMPTY_BLOCK VECTOR_BLOCK PART_BLOCK));
@@ -410,7 +410,7 @@ test_writer_failures (void)
 
 	for (i = 0; i < G_N_ELEMENTS (sizes); i++) {
 		GMimeStream *output = g_mime_stream_mem_new ();
-		GMimeStream *source = g_mime_stream_mem_new_with_buffer ("123456789", 9);
+		GMimeStream *source = g_mime_stream_mem_new_with_buffer ("123456789", 9, NULL);
 		GMimeYencWriter *writer = g_mime_yenc_writer_new (output, NULL);
 		GMimeYencHeader *header = new_header ("x", sizes[i], 128, 0, 0, 0, 0);
 		GByteArray *bytes;
@@ -437,7 +437,7 @@ static void
 test_limits_and_state (void)
 {
 	GMimeYencOptions *options = g_mime_yenc_options_new ();
-	GMimeStream *source = g_mime_stream_mem_new_with_buffer (EMPTY_BLOCK, strlen (EMPTY_BLOCK));
+	GMimeStream *source = g_mime_stream_mem_new_with_buffer (EMPTY_BLOCK, strlen (EMPTY_BLOCK), NULL);
 	GMimeStream *output = g_mime_stream_null_new ();
 	GMimeYencReader *reader;
 	GMimeYencWriter *writer;
@@ -480,7 +480,7 @@ test_limits_and_state (void)
 	g_object_unref (source);
 	g_mime_yenc_options_set_max_line_length (options, 128);
 	for (i = 0; i < G_N_ELEMENTS (invalid); i++) {
-		source = g_mime_stream_mem_new_with_buffer (invalid[i], strlen (invalid[i]));
+		source = g_mime_stream_mem_new_with_buffer (invalid[i], strlen (invalid[i]), NULL);
 		reader = g_mime_yenc_reader_new (source, options);
 		g_assert_false (g_mime_yenc_reader_read_next (reader, &error));
 		g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
@@ -498,7 +498,7 @@ test_limits_and_state (void)
 			text[129] = '\n';
 			text[130] = 0;
 		}
-		source = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+		source = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 		reader = g_mime_yenc_reader_new (source, options);
 		g_assert_false (g_mime_yenc_reader_read_next (reader, &error));
 		if (i == 0)
@@ -550,7 +550,7 @@ test_filename_encoding (void)
 		g_assert_true (g_mime_yenc_options_set_filename_charset (options, "us-ascii", &error));
 		g_assert_true (g_mime_yenc_writer_write (writer, header, source, NULL, NULL, &error));
 		g_assert_no_error (error);
-		g_assert_cmpint (g_mime_stream_reset (wire), ==, 0);
+		g_assert_cmpint (g_mime_stream_reset (wire, NULL, NULL), ==, 0);
 		g_assert_true (g_mime_yenc_options_set_filename_charset (options, charsets[i], &error));
 		reader = g_mime_yenc_reader_new (wire, options);
 		g_assert_true (g_mime_yenc_reader_read_next (reader, &error));
@@ -629,7 +629,7 @@ test_invalid_metadata_and_encoding (void)
 		g_assert_nonnull (error);
 		g_clear_error (&error);
 		g_assert_cmpuint (checksum, ==, 0);
-		g_assert_cmpint (g_mime_stream_length (wire), ==, 0);
+		g_assert_cmpint (g_mime_stream_length (wire, NULL, NULL), ==, 0);
 		g_object_unref (header);
 		if (!i) {
 			header = new_header ("x", 0, 128, 0, 0, 0, 0);
@@ -643,7 +643,7 @@ test_invalid_metadata_and_encoding (void)
 	}
 	g_assert_true (g_mime_yenc_options_set_filename_charset (options, "utf-8", &error));
 	g_assert_no_error (error);
-	input = g_mime_stream_mem_new_with_buffer (bad_name, strlen (bad_name));
+	input = g_mime_stream_mem_new_with_buffer (bad_name, strlen (bad_name), NULL);
 	reader = g_mime_yenc_reader_new (input, options);
 	g_assert_false (g_mime_yenc_reader_read_next (reader, &error));
 	g_assert_error (error, G_CONVERT_ERROR, G_CONVERT_ERROR_ILLEGAL_SEQUENCE);
@@ -685,7 +685,9 @@ test_io_failures (void)
 				output->zero_write = TRUE;
 			g_assert_false (g_mime_yenc_reader_decode_to (reader, (GMimeStream *) output, &error));
 		}
-		g_assert_error (error, GMIME_ERROR, (i == 2 ? ENOSPC : EIO));
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (i == 2 ? ENOSPC : EIO));
+		if (i == 2)
+			g_assert_cmpstr (error->message, ==, "Injected write failure");
 		g_clear_error (&error);
 		g_assert_false (g_mime_yenc_reader_read_next (reader, &error));
 		g_assert_error (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION);
@@ -708,7 +710,7 @@ test_io_failures (void)
 		else
 			output->zero_write = TRUE;
 		g_assert_false (g_mime_yenc_writer_write (writer, header, (GMimeStream *) input, NULL, NULL, &error));
-		g_assert_error (error, GMIME_ERROR, (i == 1 ? ENOSPC : EIO));
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (i == 1 ? ENOSPC : EIO));
 		g_clear_error (&error);
 		g_assert_false (g_mime_yenc_writer_write (writer, header, (GMimeStream *) input, NULL, NULL, &error));
 		g_assert_error (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION);

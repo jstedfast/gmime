@@ -27,17 +27,19 @@
 G_BEGIN_DECLS
 
 G_GNUC_INTERNAL GMimeParserOptions *_g_mime_reader_get_options (GMimeReader *reader);
+G_GNUC_INTERNAL GCancellable *_g_mime_reader_get_cancellable (GMimeReader *reader);
+G_GNUC_INTERNAL gboolean _g_mime_reader_is_seekable (GMimeReader *reader);
 GMimeStream *_g_mime_reader_get_stream (GMimeReader *reader);
 void _g_mime_reader_set_format (GMimeReader *reader, GMimeFormat format);
 /* Private differential-test selector; scalar selects the original per-line path. */
 gboolean _g_mime_reader_set_content_scan_backend (GMimeReader *reader, GMimeReaderScanBackend backend);
-gboolean _g_mime_reader_has_input (GMimeReader *reader, GError **error);
+gboolean _g_mime_reader_has_input (GMimeReader *reader, GCancellable *cancellable, GError **error);
 gboolean _g_mime_reader_header_limit_exceeded (GMimeReader *reader);
 gboolean _g_mime_reader_input_eos (GMimeReader *reader);
-gboolean _g_mime_reader_read_headers_to_separator (GMimeReader *reader, GError **error);
-gboolean _g_mime_reader_skip_blank_lines (GMimeReader *reader, GError **error);
-gboolean _g_mime_reader_restore_stream_position (GMimeReader *reader, GError **error);
-GMimeStream *_g_mime_reader_read_to_eos (GMimeReader *reader, GError **error);
+gboolean _g_mime_reader_read_headers_to_separator (GMimeReader *reader, GCancellable *cancellable, GError **error);
+gboolean _g_mime_reader_skip_blank_lines (GMimeReader *reader, GCancellable *cancellable, GError **error);
+gboolean _g_mime_reader_restore_stream_position (GMimeReader *reader, GCancellable *cancellable, GError **error);
+GMimeStream *_g_mime_reader_read_to_eos (GMimeReader *reader, GCancellable *cancellable, GError **error);
 
 G_END_DECLS
 

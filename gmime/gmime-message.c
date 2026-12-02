@@ -82,7 +82,7 @@ static void message_headers_cleared (GMimeEntity *object);
 
 static char *message_get_headers (GMimeEntity *object, GMimeFormatOptions *options);
 static ssize_t message_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options,
-					gboolean content_only, GMimeStream *stream);
+					gboolean content_only, GMimeStream *stream, GCancellable *cancellable, GError **error);
 static gboolean message_prepare (GMimeEntity *object, GMimeEncodingConstraint constraint,
 				 guint max_line_length, GError **error);
 
@@ -763,6 +763,7 @@ message_headers_cleared (GMimeEntity *entity)
  * g_mime_message_load:
  * @options: (nullable): parser options, or %NULL for defaults
  * @stream: the input stream at the start of the message
+ * @cancellable: (nullable): a #GCancellable, or %NULL
  * @error: return location for a #GError, or %NULL
  *
  * Loads a message, copying its content into memory. An optional leading
@@ -776,9 +777,9 @@ message_headers_cleared (GMimeEntity *entity)
  * Returns: (nullable) (transfer full): the message, or %NULL on failure.
  **/
 GMimeMessage *
-g_mime_message_load (GMimeParserOptions *options, GMimeStream *stream, GError **error)
+g_mime_message_load (GMimeParserOptions *options, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
-	return g_mime_message_load_with_storage (options, stream, GMIME_CONTENT_STORAGE_MEMORY, error);
+	return g_mime_message_load_with_storage (options, stream, GMIME_CONTENT_STORAGE_MEMORY, cancellable, error);
 }
 
 
@@ -787,6 +788,7 @@ g_mime_message_load (GMimeParserOptions *options, GMimeStream *stream, GError **
  * @options: (nullable): parser options, or %NULL for defaults
  * @stream: input positioned at the start of the message
  * @storage: storage for parsed MIME part content
+ * @cancellable: (nullable): a #GCancellable, or %NULL
  * @error: return location for a #GError, or %NULL
  *
  * Loads a message using the requested content storage. Memory storage
@@ -794,7 +796,7 @@ g_mime_message_load (GMimeParserOptions *options, GMimeStream *stream, GError **
  * content through substreams and requires working tell, seek and substream
  * operations. Seekability is checked with a zero-offset seek from the
  * current position before reading. Unsupported operations and I/O failures
- * report %GMIME_ERROR rather than falling back to memory.
+ * propagate the stream error rather than falling back to memory.
  *
  * The caller owns @stream in both modes. With source storage, keep it open
  * and unchanged while parsed content is in use. Content views retain it;
@@ -806,9 +808,9 @@ g_mime_message_load (GMimeParserOptions *options, GMimeStream *stream, GError **
  **/
 GMimeMessage *
 g_mime_message_load_with_storage (GMimeParserOptions *options, GMimeStream *stream,
-				 GMimeContentStorage storage, GError **error)
+				 GMimeContentStorage storage, GCancellable *cancellable, GError **error)
 {
-	return (GMimeMessage *) _g_mime_parser_load (options, stream, storage, TRUE, error);
+	return (GMimeMessage *) _g_mime_parser_load (options, stream, storage, TRUE, cancellable, error);
 }
 
 
@@ -816,6 +818,7 @@ g_mime_message_load_with_storage (GMimeParserOptions *options, GMimeStream *stre
  * g_mime_message_load_from_file:
  * @options: (nullable): parser options, or %NULL for defaults
  * @filename: (type filename): the input file path
+ * @cancellable: (nullable): a #GCancellable, or %NULL
  * @error: return location for a #GError, or %NULL
  *
  * Loads a message from @filename using g_mime_message_load(). The file
@@ -826,9 +829,10 @@ g_mime_message_load_with_storage (GMimeParserOptions *options, GMimeStream *stre
  * Returns: (nullable) (transfer full): the message, or %NULL on failure.
  **/
 GMimeMessage *
-g_mime_message_load_from_file (GMimeParserOptions *options, const char *filename, GError **error)
+g_mime_message_load_from_file (GMimeParserOptions *options, const char *filename,
+			       GCancellable *cancellable, GError **error)
 {
-	return (GMimeMessage *) _g_mime_parser_load_from_file (options, filename, TRUE, error);
+	return (GMimeMessage *) _g_mime_parser_load_from_file (options, filename, TRUE, cancellable, error);
 }
 
 
@@ -891,7 +895,7 @@ _g_mime_message_merge_headers (GMimeMessage *message)
 
 /* Write the message headers (merged with the headers of the body, if any). */
 ssize_t
-_g_mime_message_write_headers (GMimeEntity *entity, GMimeFormatOptions *options, GMimeStream *stream)
+_g_mime_message_write_headers (GMimeEntity *entity, GMimeFormatOptions *options, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeMessage *message = (GMimeMessage *) entity;
 	GMimeEntityPrivate *entity_priv = _g_mime_entity_get_private (entity);
@@ -904,7 +908,7 @@ _g_mime_message_write_headers (GMimeEntity *entity, GMimeFormatOptions *options,
 	guint i;
 
 	if (!priv->mime_part)
-		return _g_mime_header_list_write_to_stream (entity_priv->headers, options, stream);
+		return _g_mime_header_list_write_to_stream (entity_priv->headers, options, stream, cancellable, error);
 
 	headers = _g_mime_message_merge_headers (message);
 	filtered = g_mime_stream_filter_new (stream);
@@ -915,12 +919,15 @@ _g_mime_message_write_headers (GMimeEntity *entity, GMimeFormatOptions *options,
 	for (i = 0; i < headers->len; i++) {
 		GMimeHeader *header = headers->pdata[i];
 
+		if (_g_mime_io_cancelled (cancellable, error))
+			goto done;
+
 		if (!g_mime_format_options_is_hidden_header (options, header->name) &&
-		    g_mime_header_write_to_stream (header, options, (GMimeStream *) filtered) == -1)
+		    g_mime_header_write_to_stream (header, options, (GMimeStream *) filtered, cancellable, error) == -1)
 			goto done;
 	}
 
-	if (g_mime_stream_flush ((GMimeStream *) filtered) != -1)
+	if (g_mime_stream_flush ((GMimeStream *) filtered, cancellable, error) != -1)
 		total = _g_mime_stream_filter_get_written (filtered);
 
 done:
@@ -939,6 +946,8 @@ done:
  * @message: a #GMimeMessage
  * @options: (nullable): formatting options, or %NULL for defaults
  * @stream: the output stream
+ * @cancellable: (nullable): a #GCancellable, or %NULL
+ * @error: return location for a #GError, or %NULL
  *
  * Writes the message headers, merged with the body's headers when present,
  * and the blank line separating headers from content. A parsed message
@@ -952,7 +961,7 @@ done:
  * Returns: the number of bytes written, or %-1 on failure.
  **/
 ssize_t
-g_mime_message_write_headers_to_stream (GMimeMessage *message, GMimeFormatOptions *options, GMimeStream *stream)
+g_mime_message_write_headers_to_stream (GMimeMessage *message, GMimeFormatOptions *options, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeEntity *entity = (GMimeEntity *) message;
 	GMimeEntityPrivate *entity_priv;
@@ -964,8 +973,12 @@ g_mime_message_write_headers_to_stream (GMimeMessage *message, GMimeFormatOption
 
 	g_return_val_if_fail (GMIME_IS_MESSAGE (message), -1);
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), -1);
+	g_return_val_if_fail (error == NULL || *error == NULL, -1);
 
-	if ((total = _g_mime_message_write_headers (entity, options, stream)) < 0)
+	if (_g_mime_io_cancelled (cancellable, error))
+		return -1;
+
+	if ((total = _g_mime_message_write_headers (entity, options, stream, cancellable, error)) < 0)
 		return -1;
 
 	priv = _g_mime_message_get_private (message);
@@ -984,11 +997,11 @@ g_mime_message_write_headers_to_stream (GMimeMessage *message, GMimeFormatOption
 		length = strlen (newline);
 
 		if (length > (size_t) (G_MAXSSIZE - total)) {
-			errno = EOVERFLOW;
+			_g_mime_io_error (error, EOVERFLOW);
 			return -1;
 		}
 
-		if ((nwritten = _g_mime_stream_write_all (stream, newline, length)) < 0)
+		if ((nwritten = _g_mime_stream_write_all (stream, newline, length, cancellable, error)) < 0)
 			return -1;
 
 		total += nwritten;
@@ -1008,7 +1021,7 @@ message_get_headers (GMimeEntity *object, GMimeFormatOptions *options)
 	stream = g_mime_stream_mem_new ();
 	g_mime_stream_mem_set_byte_array ((GMimeStreamMem *) stream, ba);
 
-	if (_g_mime_message_write_headers (object, options, stream) == -1) {
+	if (_g_mime_message_write_headers (object, options, stream, NULL, NULL) == -1) {
 		int errsv = errno;
 
 		g_object_unref (stream);
@@ -1024,9 +1037,9 @@ message_get_headers (GMimeEntity *object, GMimeFormatOptions *options)
 }
 
 static ssize_t
-message_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options, gboolean content_only, GMimeStream *stream)
+message_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options, gboolean content_only, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
-	return _g_mime_writer_write (object, options, content_only, stream);
+	return _g_mime_writer_write (object, options, content_only, stream, cancellable, error);
 }
 
 static gboolean
@@ -2709,7 +2722,7 @@ g_mime_message_get_html_body (GMimeMessage *message, GError **error)
  * Missing bodies return %NULL without an error. Selected text parts with
  * absent or empty content return an allocated empty string. Decoded NULs
  * report %G_CONVERT_ERROR_EMBEDDED_NUL, other conversion failures report
- * %G_CONVERT_ERROR, and content/stream failures report %GMIME_ERROR. No error
+ * %G_CONVERT_ERROR, and content or stream failures propagate their error. No error
  * returns partial text. Source-backed content must remain open and unchanged;
  * successful decoding rewinds its stream, but failures may leave it advanced.
  *

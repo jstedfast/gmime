@@ -29,7 +29,6 @@ G_BEGIN_DECLS
 #define GMIME_TYPE_STREAM_BUFFER            (g_mime_stream_buffer_get_type ())
 
 
-
 /**
  * GMimeStreamBufferMode:
  * @GMIME_STREAM_BUFFER_BLOCK_READ: Read in 4k blocks.
@@ -57,9 +56,9 @@ struct _GMimeStreamBufferClass {
 
 GMimeStream *g_mime_stream_buffer_new (GMimeStream *source, GMimeStreamBufferMode mode);
 
-ssize_t g_mime_stream_buffer_gets (GMimeStream *stream, char *buf, size_t max);
+ssize_t g_mime_stream_buffer_gets (GMimeStream *stream, char *buf, size_t max, GCancellable *cancellable, GError **error);
 
-void    g_mime_stream_buffer_readln (GMimeStream *stream, GByteArray *buffer);
+gssize  g_mime_stream_buffer_readln (GMimeStream *stream, GByteArray *buffer, GCancellable *cancellable, GError **error);
 
 G_END_DECLS
 

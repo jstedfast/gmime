@@ -468,10 +468,11 @@ write_header_footer (GMimeStream *output, const char *text, GMimeHeaderFooterFor
 	if (format == GMIME_HEADER_FOOTER_FORMAT_HTML)
 		return _g_mime_text_write (output, text, strlen (text), error);
 
+	if (!(input = g_mime_stream_mem_new_with_buffer (text, strlen (text), error)))
+		return FALSE;
+
 	converter = g_mime_text_to_html_new ();
 	g_mime_text_to_html_set_output_html_fragment (converter, TRUE);
-
-	input = g_mime_stream_mem_new_with_buffer (text, strlen (text));
 
 	/* Use the UTF-8 vfunc; only the outer converter owns encoding and flushing. */
 	ok = GMIME_TEXT_CONVERTER_GET_CLASS (converter)->convert ((GMimeTextConverter *) converter, input, output, error);

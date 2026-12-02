@@ -35,6 +35,7 @@
 #include "gmime-tnef-private.h"
 #include "gmime-tnef-calendar.h"
 #include "gmime-tnef-part.h"
+#include "gmime-error.h"
 #include "gmime-text-part.h"
 #include "gmime-message-part.h"
 #include "gmime-multipart.h"
@@ -476,6 +477,20 @@ add_loss (GMimeTnefConversionLossKind kind, const char *description, gpointer da
 #define TAG(name) GMIME_TNEF_PROPERTY_TAG_##name
 #define LOSS(name) GMIME_TNEF_CONVERSION_LOSS_##name
 
+/* Bad optional metadata falls back to the promoted properties. An I/O or
+ * resource failure while inspecting it is not evidence that it is invalid. */
+static gboolean
+propagate_probe_failure (GError **fault, GError **error)
+{
+	if (!*fault || g_error_matches (*fault, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR) ||
+	    g_error_matches (*fault, GMIME_ERROR, GMIME_ERROR_HEADER_TOO_LONG) ||
+	    _g_mime_tnef_is_text_error (*fault))
+		return FALSE;
+
+	g_propagate_error (error, g_steal_pointer (fault));
+	return TRUE;
+}
+
 static const GValue *
 get_value (GMimeTnefPropertySet *props, GMimeTnefPropertyTag tag)
 {
@@ -512,12 +527,12 @@ boxed_prop (GMimeTnefPropertySet *props, GMimeTnefPropertyTag tag, GType type)
 }
 
 static GMimeStream *
-from_bytes (GBytes *bytes)
+from_bytes (GBytes *bytes, GError **error)
 {
 	gsize length;
 	const char *data = g_bytes_get_data (bytes, &length);
 
-	return g_mime_stream_mem_new_with_buffer (data ? data : "", length);
+	return g_mime_stream_mem_new_with_buffer (data ? data : "", length, error);
 }
 
 /* Consume the input, including a nonseekable callback stream. */
@@ -526,23 +541,23 @@ copy_stream (GMimeStream *input, GError **error)
 {
 	GMimeStream *copy = g_mime_stream_mem_new ();
 	char buffer[8192];
-	ssize_t n = -1;
+	ssize_t n;
 
-	while (input && (n = g_mime_stream_read (input, buffer, sizeof buffer)) > 0) {
-		if (!_g_mime_tnef_write_all (copy, (const guint8 *) buffer, n, error)) {
-			g_clear_object (&copy);
+	if (!input) {
+		_g_mime_tnef_invalid_operation (error, "The TNEF content has no input stream.");
+		g_object_unref (copy);
+		return NULL;
+	}
+
+	while ((n = g_mime_stream_read (input, buffer, sizeof buffer, NULL, error)) > 0) {
+		if (!_g_mime_tnef_write_all (copy, (const guint8 *) buffer, n, error))
 			break;
-		}
 	}
 
-	if (n < 0) {
-		_g_mime_tnef_io_error (error);
+	if (n != 0 || g_mime_stream_reset (copy, NULL, error) < 0)
 		g_clear_object (&copy);
-	} else if (copy) {
-		g_mime_stream_reset (copy);
-	}
 
-	g_clear_object (&input);
+	g_object_unref (input);
 
 	return copy;
 }
@@ -773,8 +788,8 @@ internet_headers (Conversion *ctx, GMimeHeaderList *headers)
 	}
 }
 
-static void
-create_headers (Conversion *ctx, GMimeMessage *message)
+static gboolean
+create_headers (Conversion *ctx, GMimeMessage *message, GError **error)
 {
 	static const char *sensitivity[] = { NULL, "Personal", "Private", "Company-Confidential" };
 	static const char *priority[] = { "non-urgent", "normal", "urgent" };
@@ -790,9 +805,17 @@ create_headers (Conversion *ctx, GMimeMessage *message)
 
 	if (str && *str) {
 		char *text = g_strconcat (str, "\r\n\r\n", NULL);
-		GMimeStream *stream = g_mime_stream_mem_new_with_buffer (text, strlen (text));
-		GMimeParser *parser = g_mime_parser_new_with_stream (stream);
-		GMimeHeaderList *parsed = g_mime_parser_construct_headers (parser, NULL, NULL);
+		GMimeStream *stream = g_mime_stream_mem_new_with_buffer (text, strlen (text), error);
+		GMimeParser *parser;
+		GMimeHeaderList *parsed;
+		GError *fault = NULL;
+
+		g_free (text);
+		if (!stream)
+			return FALSE;
+
+		parser = g_mime_parser_new_with_stream (stream);
+		parsed = g_mime_parser_construct_headers (parser, NULL, NULL, &fault);
 
 		if (parsed) {
 			for (n = 0; n < g_mime_header_list_get_count (parsed); n++) {
@@ -803,13 +826,15 @@ create_headers (Conversion *ctx, GMimeMessage *message)
 			}
 
 			g_object_unref (parsed);
-		} else {
-			add_loss (LOSS (INVALID_HEADER), "The transport headers could not be parsed.", ctx);
+		} else if (!propagate_probe_failure (&fault, error)) {
+			add_loss (LOSS (INVALID_HEADER), fault ? fault->message : "The transport headers could not be parsed.", ctx);
 		}
 
 		g_object_unref (parser);
 		g_object_unref (stream);
-		g_free (text);
+		g_clear_error (&fault);
+		if (*error)
+			return FALSE;
 	}
 
 	add_addresses (ctx, message);
@@ -891,6 +916,7 @@ create_headers (Conversion *ctx, GMimeMessage *message)
 
 	editable_headers (ctx, message);
 	internet_headers (ctx, headers);
+	return TRUE;
 }
 
 static gboolean
@@ -958,16 +984,20 @@ html_attr (GMimeHtmlToken *token, const char *name)
 /* Unlike a browser's 1024-byte prescan, [MS-OXCMAIL] body conversion looks
  * throughout the head and need not see explicit html/head start tags. */
 static char *
-html_charset (GMimeStream *stream)
+html_charset (GMimeStream *stream, GError **error)
 {
-	GMimeHtmlTokenizer *tokens = g_mime_html_tokenizer_new_with_charset (stream, "iso-8859-1", FALSE, 4096, NULL);
+	GError *fault = NULL;
+	GMimeHtmlTokenizer *tokens = g_mime_html_tokenizer_new_with_charset (stream, "iso-8859-1", FALSE, 4096, &fault);
 	GMimeHtmlToken *token;
 	char *charset = NULL;
 
-	if (!tokens)
+	if (!tokens) {
+		propagate_probe_failure (&fault, error);
+		g_clear_error (&fault);
 		return NULL;
+	}
 
-	while (g_mime_html_tokenizer_read_next_token (tokens, &token, NULL) && token) {
+	while (g_mime_html_tokenizer_read_next_token (tokens, &token, &fault) && token) {
 		gboolean stop = FALSE;
 
 		if (g_mime_html_token_get_kind (token) == GMIME_HTML_TOKEN_TAG) {
@@ -1007,16 +1037,24 @@ html_charset (GMimeStream *stream)
 	}
 
 	g_object_unref (tokens);
-	g_mime_stream_reset (stream);
+	if (propagate_probe_failure (&fault, error) || g_mime_stream_reset (stream, NULL, error) < 0) {
+		g_clear_error (&fault);
+		g_free (charset);
+		return NULL;
+	}
+	g_clear_error (&fault);
 
 	if (charset) {
 		GByteArray *data = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
-		char *check = _g_mime_iconv_convert (data->len ? (char *) data->data : "", data->len, "utf-8", charset, NULL, NULL);
+		char *check = _g_mime_iconv_convert (data->len ? (char *) data->data : "", data->len, "utf-8", charset, NULL, &fault);
 
 		if (check)
 			g_free (check);
-		else
+		else {
 			g_clear_pointer (&charset, g_free);
+			propagate_probe_failure (&fault, error);
+			g_clear_error (&fault);
+		}
 	}
 
 	return charset;
@@ -1041,8 +1079,10 @@ set_body_content (Conversion *ctx, GMimePart *part, GMimeTnefMessageBody *body, 
 		if (!text)
 			return FALSE;
 
-		stream = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+		stream = g_mime_stream_mem_new_with_buffer (text, strlen (text), error);
 		g_free (text);
+		if (!stream)
+			return FALSE;
 		charset = "utf-8";
 	} else {
 		stream = copy_stream (g_mime_tnef_message_body_open_read (body), error);
@@ -1050,8 +1090,15 @@ set_body_content (Conversion *ctx, GMimePart *part, GMimeTnefMessageBody *body, 
 		if (!stream)
 			return FALSE;
 
-		if (format == GMIME_TNEF_MESSAGE_BODY_FORMAT_HTML && (detected = html_charset (stream)))
-			charset = detected;
+		if (format == GMIME_TNEF_MESSAGE_BODY_FORMAT_HTML) {
+			detected = html_charset (stream, error);
+			if (*error) {
+				g_object_unref (stream);
+				return FALSE;
+			}
+			if (detected)
+				charset = detected;
+		}
 	}
 
 	set_content (part, stream);
@@ -1070,6 +1117,8 @@ embedded_message (Conversion *ctx, GMimeTnefAttachment *attachment, GError **err
 	GMimeTnefMessage *embedded = g_mime_tnef_attachment_load_embedded_message (attachment, &fault);
 
 	if (!embedded) {
+		if (propagate_probe_failure (&fault, error))
+			return NULL;
 		add_loss (LOSS (INVALID_EMBEDDED_MESSAGE), fault ? fault->message : "Invalid embedded TNEF message.", ctx);
 		g_clear_error (&fault);
 		return NULL;
@@ -1349,11 +1398,14 @@ write_html_slot (int index, GMimeHtmlWriter *writer, gpointer data, GError **err
 static gboolean
 count_slots (GMimeStream *rtf, GMimeRtfToHtml *html, int *count, GError **error)
 {
-	GMimeFilter *latin1 = g_mime_filter_charset_new ("iso-8859-1", "utf-8");
+	GMimeFilter *latin1;
 	GMimeStreamFilter *decoded;
 	gboolean ok;
 
-	g_mime_stream_reset (rtf);
+	if (g_mime_stream_reset (rtf, NULL, error) < 0)
+		return FALSE;
+
+	latin1 = g_mime_filter_charset_new ("iso-8859-1", "utf-8");
 	decoded = g_mime_stream_filter_new (rtf);
 	g_mime_stream_filter_add (decoded, latin1);
 
@@ -1553,13 +1605,12 @@ render (Conversion *ctx, GMimeTextConverter *converter, const char *subtype, GEr
 	GMimeStream *stream = g_mime_stream_mem_new ();
 	GMimeTextPart *part = NULL;
 
-	g_mime_stream_reset (ctx->rtf);
 	g_mime_text_converter_set_write_bom (converter, FALSE);
 
-	if (g_mime_text_converter_set_output_charset (converter, "utf-8", error) &&
-	    g_mime_text_converter_convert (converter, ctx->rtf, stream, error)) {
-		g_mime_stream_reset (stream);
-
+	if (g_mime_stream_reset (ctx->rtf, NULL, error) >= 0 &&
+	    g_mime_text_converter_set_output_charset (converter, "utf-8", error) &&
+	    g_mime_text_converter_convert (converter, ctx->rtf, stream, error) &&
+	    g_mime_stream_reset (stream, NULL, error) >= 0) {
 		part = g_mime_text_part_new_with_subtype (subtype);
 		set_content ((GMimePart *) part, stream);
 
@@ -1582,8 +1633,8 @@ location_key (const char *base, const char *location)
 	return g_uri_resolve_relative (base, location, G_URI_FLAGS_NONE, NULL);
 }
 
-static void
-mark_html_references (Conversion *ctx, GMimeTextPart *html, GMimeEntity **entities, gboolean *is_inline)
+static gboolean
+mark_html_references (Conversion *ctx, GMimeTextPart *html, GMimeEntity **entities, gboolean *is_inline, GError **error)
 {
 	GHashTable *candidates = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 	guint i, n = g_mime_tnef_message_get_attachment_count (ctx->tnef);
@@ -1591,6 +1642,7 @@ mark_html_references (Conversion *ctx, GMimeTextPart *html, GMimeEntity **entiti
 	GMimeHtmlTokenizer *tokenizer;
 	GMimeHtmlToken *token;
 	GMimeStream *stream;
+	GError *fault = NULL;
 
 	for (i = 0; i < n; i++) {
 		GMimeTnefAttachment *attachment = g_mime_tnef_message_get_attachment (ctx->tnef, i);
@@ -1631,13 +1683,14 @@ mark_html_references (Conversion *ctx, GMimeTextPart *html, GMimeEntity **entiti
 		goto done;
 
 	stream = g_mime_content_get_stream (g_mime_part_get_content ((GMimePart *) html));
-	g_mime_stream_reset (stream);
+	if (g_mime_stream_reset (stream, NULL, error) < 0)
+		goto done;
 
 	tokenizer = g_mime_html_tokenizer_new_with_charset (stream, g_mime_entity_get_content_type_parameter ((GMimeEntity *) html, "charset"),
-							    FALSE, 4096, NULL);
+							    FALSE, 4096, &fault);
 
 	if (tokenizer) {
-		while (g_mime_html_tokenizer_read_next_token (tokenizer, &token, NULL) && token) {
+		while (g_mime_html_tokenizer_read_next_token (tokenizer, &token, &fault) && token) {
 			gsize j;
 
 			for (j = 0; j < g_mime_html_token_get_n_attributes (token); j++) {
@@ -1680,7 +1733,8 @@ mark_html_references (Conversion *ctx, GMimeTextPart *html, GMimeEntity **entiti
 		g_object_unref (tokenizer);
 	}
 
-	g_mime_stream_reset (stream);
+	if (propagate_probe_failure (&fault, error) || g_mime_stream_reset (stream, NULL, error) < 0)
+		goto done;
 
 	for (i = 0; i < keys->len; i++) {
 		char *s = g_ptr_array_index (keys, i);
@@ -1691,8 +1745,10 @@ mark_html_references (Conversion *ctx, GMimeTextPart *html, GMimeEntity **entiti
 
 done:
 
+	g_clear_error (&fault);
 	g_ptr_array_unref (keys);
 	g_hash_table_unref (candidates);
+	return !*error;
 }
 
 typedef struct {
@@ -1757,8 +1813,8 @@ fill_leaf (Conversion *ctx, Skeleton *sk, GMimeEntity *entity, const char *id, G
 	content = g_mime_part_get_content (GMIME_PART (entity));
 	stream = content ? g_mime_content_get_stream (content) : NULL;
 
-	if (stream && g_mime_stream_length (stream) != 0)
-		return TRUE;
+	if (stream && g_mime_stream_length (stream, NULL, error) != 0)
+		return !*error;
 
 	if (attachment) {
 		if (!g_mime_tnef_attachment_has_content (attachment)) {
@@ -1827,15 +1883,24 @@ fill_skeleton (Conversion *ctx, Skeleton *sk, GMimeEntity *entity, const char *r
 static GMimeMessage *
 restore_skeleton (Conversion *ctx, GBytes *bytes, GError **error)
 {
-	GMimeStream *stream = from_bytes (bytes);
-	GMimeParser *parser = g_mime_parser_new_with_stream (stream);
-	GMimeMessage *message = g_mime_parser_construct_message (parser, NULL, NULL);
+	GMimeStream *stream = from_bytes (bytes, error);
+	GMimeParser *parser;
+	GMimeMessage *message;
+	GError *fault = NULL;
 	guint i, n = g_mime_tnef_message_get_attachment_count (ctx->tnef), checkpoint = ctx->losses->len;
 	Skeleton sk = { 0 };
 	gboolean ok = FALSE;
 
+	if (!stream)
+		return NULL;
+
+	parser = g_mime_parser_new_with_stream (stream);
+	message = g_mime_parser_construct_message (parser, NULL, NULL, &fault);
 	g_object_unref (parser);
 	g_object_unref (stream);
+
+	if (propagate_probe_failure (&fault, error))
+		return NULL;
 
 	if (message && g_mime_message_get_mime_part (message)) {
 		char *root_id = take_id ((GMimeEntity *) message);
@@ -1878,9 +1943,12 @@ restore_skeleton (Conversion *ctx, GBytes *bytes, GError **error)
 	} else {
 		g_clear_object (&message);
 		g_ptr_array_set_size (ctx->losses, checkpoint);
-		add_loss (LOSS (INVALID_MIME_SKELETON), sk.failure ? sk.failure : "The MIME skeleton could not be parsed.", ctx);
+		g_prefix_error (&fault, "The MIME skeleton could not be parsed: ");
+		add_loss (LOSS (INVALID_MIME_SKELETON), fault ? fault->message :
+			  (sk.failure ? sk.failure : "The MIME skeleton could not be parsed."), ctx);
 	}
 
+	g_clear_error (&fault);
 	return message;
 }
 
@@ -1899,7 +1967,8 @@ convert_properties (Conversion *ctx, GError **error)
 	GBytes *calendar = NULL;
 	const char *method = NULL;
 
-	create_headers (ctx, message);
+	if (!create_headers (ctx, message, error))
+		goto done;
 
 	if (ctx->options->calendar)
 		calendar = _g_mime_tnef_calendar_export (ctx->tnef, ctx->charset, ctx->options->exceptions,
@@ -1952,7 +2021,10 @@ convert_properties (Conversion *ctx, GError **error)
 	}
 
 	if (calendar) {
-		GMimeStream *stream = from_bytes (calendar);
+		GMimeStream *stream = from_bytes (calendar, error);
+
+		if (!stream)
+			goto done;
 
 		parts[2] = g_mime_text_part_new_with_subtype ("calendar");
 
@@ -1965,8 +2037,8 @@ convert_properties (Conversion *ctx, GError **error)
 		g_object_unref (stream);
 	}
 
-	if (parts[1])
-		mark_html_references (ctx, parts[1], entities, is_inline);
+	if (parts[1] && !mark_html_references (ctx, parts[1], entities, is_inline, error))
+		goto done;
 
 	for (i = 0; i < G_N_ELEMENTS (parts); i++) {
 		if (!parts[i])

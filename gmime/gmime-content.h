@@ -62,8 +62,32 @@ G_DECLARE_DERIVABLE_TYPE (GMimeContent, g_mime_content, GMIME, CONTENT, GObject)
 struct _GMimeContentClass {
 	GObjectClass parent_class;
 
-	ssize_t (* write_to_stream) (GMimeContent *content, GMimeStream *stream);
-	ssize_t (* decode_to_stream) (GMimeContent *content, GMimeStream *stream);
+	/**
+	 * GMimeContentClass::write_to_stream:
+	 * @content: the content to copy
+	 * @stream: the destination
+	 * @cancellable: (nullable): cancellation token
+	 * @error: return location for a #GError, or %NULL
+	 *
+	 * Forward @cancellable to stream operations and set @error on failure.
+	 *
+	 * Returns: the number of encoded bytes written, or %-1 on failure.
+	 **/
+	ssize_t (* write_to_stream) (GMimeContent *content, GMimeStream *stream,
+				     GCancellable *cancellable, GError **error);
+	/**
+	 * GMimeContentClass::decode_to_stream:
+	 * @content: the content to decode
+	 * @stream: the destination
+	 * @cancellable: (nullable): cancellation token
+	 * @error: return location for a #GError, or %NULL
+	 *
+	 * Forward @cancellable to stream operations and set @error on failure.
+	 *
+	 * Returns: the number of decoded bytes written, or %-1 on failure.
+	 **/
+	ssize_t (* decode_to_stream) (GMimeContent *content, GMimeStream *stream,
+				      GCancellable *cancellable, GError **error);
 };
 
 
@@ -80,10 +104,10 @@ gboolean g_mime_content_get_newline_format (GMimeContent *content, GMimeNewLineF
 void g_mime_content_set_newline_format (GMimeContent *content, GMimeNewLineFormat format);
 void g_mime_content_clear_newline_format (GMimeContent *content);
 
-GMimeStream *g_mime_content_open (GMimeContent *content);
+GMimeStream *g_mime_content_open (GMimeContent *content, GError **error);
 
-ssize_t g_mime_content_write_to_stream (GMimeContent *content, GMimeStream *stream);
-ssize_t g_mime_content_decode_to_stream (GMimeContent *content, GMimeStream *stream);
+ssize_t g_mime_content_write_to_stream (GMimeContent *content, GMimeStream *stream, GCancellable *cancellable, GError **error);
+ssize_t g_mime_content_decode_to_stream (GMimeContent *content, GMimeStream *stream, GCancellable *cancellable, GError **error);
 
 G_END_DECLS
 

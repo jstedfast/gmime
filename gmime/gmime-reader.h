@@ -450,9 +450,9 @@ void g_mime_reader_set_compliance_logger (GMimeReader *reader, GMimeComplianceIs
 gint64 g_mime_reader_tell (GMimeReader *reader);
 gboolean g_mime_reader_eos (GMimeReader *reader);
 
-gboolean g_mime_reader_read_headers (GMimeReader *reader, GError **error);
-gboolean g_mime_reader_read_entity (GMimeReader *reader, GError **error);
-gboolean g_mime_reader_read_message (GMimeReader *reader, GError **error);
+gboolean g_mime_reader_read_headers (GMimeReader *reader, GCancellable *cancellable, GError **error);
+gboolean g_mime_reader_read_entity (GMimeReader *reader, GCancellable *cancellable, GError **error);
+gboolean g_mime_reader_read_message (GMimeReader *reader, GCancellable *cancellable, GError **error);
 
 G_END_DECLS
 

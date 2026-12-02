@@ -35,7 +35,6 @@
 
 #include "gmime-stream-mmap.h"
 #include "gmime-common.h"
-
 #include "gmime-object-private.h"
 
 /**
@@ -63,20 +62,19 @@ static void g_mime_stream_mmap_class_init (GMimeStreamMmapClass *klass);
 static void g_mime_stream_mmap_init (GMimeStreamMmap *stream);
 static void g_mime_stream_mmap_finalize (GObject *object);
 
-static ssize_t stream_read (GMimeStream *stream, char *buf, size_t len);
-static ssize_t stream_write (GMimeStream *stream, const char *buf, size_t len);
-static int stream_flush (GMimeStream *stream);
-static int stream_close (GMimeStream *stream);
+static ssize_t stream_read (GMimeStream *stream, char *buf, size_t len, GCancellable *cancellable, GError **error);
+static ssize_t stream_write (GMimeStream *stream, const char *buf, size_t len, GCancellable *cancellable, GError **error);
+static int stream_flush (GMimeStream *stream, GCancellable *cancellable, GError **error);
+static int stream_close (GMimeStream *stream, GCancellable *cancellable, GError **error);
 static gboolean stream_eos (GMimeStream *stream);
-static int stream_reset (GMimeStream *stream);
-static gint64 stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence);
-static gint64 stream_tell (GMimeStream *stream);
-static gint64 stream_length (GMimeStream *stream);
-static GMimeStream *stream_substream (GMimeStream *stream, gint64 start, gint64 end);
+static int stream_reset (GMimeStream *stream, GCancellable *cancellable, GError **error);
+static gint64 stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error);
+static gint64 stream_tell (GMimeStream *stream, GError **error);
+static gint64 stream_length (GMimeStream *stream, GCancellable *cancellable, GError **error);
+static GMimeStream *stream_substream (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error);
 
 
 static GMimeStreamClass *parent_class = NULL;
-
 
 
 G_DEFINE_TYPE_WITH_PRIVATE (GMimeStreamMmap, g_mime_stream_mmap, GMIME_TYPE_STREAM)
@@ -128,21 +126,21 @@ g_mime_stream_mmap_finalize (GObject *object)
 {
 	GMimeStream *stream = (GMimeStream *) object;
 	
-	stream_close (stream);
+	stream_close (stream, NULL, NULL);
 	
 	G_OBJECT_CLASS (parent_class)->finalize (object);
 }
 
 
 static gboolean
-check_open (GMimeStream *stream)
+check_open (GMimeStream *stream, GError **error)
 {
 	GMimeStreamMmap *mm = GMIME_STREAM_MMAP (stream);
 	GMimeStreamMmapPrivate *mm_priv = _g_mime_stream_mmap_get_private (mm);
 	GMimeStreamPrivate *stream_priv;
 
 	if (mm_priv->fd < 0) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return FALSE;
 	}
 
@@ -153,7 +151,7 @@ check_open (GMimeStream *stream)
 	    stream_priv->position < stream_priv->bound_start ||
 	    (stream_priv->bound_end != -1 && stream_priv->position > stream_priv->bound_end) ||
 	    mm_priv->maplen > (guint64) G_MAXINT64) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return FALSE;
 	}
 
@@ -180,17 +178,17 @@ bounded_count (GMimeStream *stream, size_t len)
 }
 
 static ssize_t
-stream_read (GMimeStream *stream, char *buf, size_t len)
+stream_read (GMimeStream *stream, char *buf, size_t len, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamMmap *mm = (GMimeStreamMmap *) stream;
 	GMimeStreamMmapPrivate *mm_priv;
 	size_t nread;
 	
-	if (!check_open (stream))
+	if (!check_open (stream, error))
 		return -1;
 
 	if (len > G_MAXSSIZE) {
-		errno = EOVERFLOW;
+		_g_mime_io_error (error, EOVERFLOW);
 		return -1;
 	}
 
@@ -198,7 +196,7 @@ stream_read (GMimeStream *stream, char *buf, size_t len)
 	mm_priv = _g_mime_stream_mmap_get_private (mm);
 
 	if (!(mm_priv->prot & PROT_READ)) {
-		errno = EACCES;
+		_g_mime_io_error (error, EACCES);
 		return -1;
 	}
 #endif
@@ -217,18 +215,18 @@ stream_read (GMimeStream *stream, char *buf, size_t len)
 }
 
 static ssize_t
-stream_write (GMimeStream *stream, const char *buf, size_t len)
+stream_write (GMimeStream *stream, const char *buf, size_t len, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamMmap *mm = (GMimeStreamMmap *) stream;
 	GMimeStreamMmapPrivate *mm_priv;
 	GMimeStreamPrivate *stream_priv;
 	size_t nwritten;
 	
-	if (!check_open (stream))
+	if (!check_open (stream, error))
 		return -1;
 
 	if (len > G_MAXSSIZE) {
-		errno = EOVERFLOW;
+		_g_mime_io_error (error, EOVERFLOW);
 		return -1;
 	}
 
@@ -236,7 +234,7 @@ stream_write (GMimeStream *stream, const char *buf, size_t len)
 	mm_priv = _g_mime_stream_mmap_get_private (mm);
 
 	if (!(mm_priv->prot & PROT_WRITE)) {
-		errno = EACCES;
+		_g_mime_io_error (error, EACCES);
 		return -1;
 	}
 #endif
@@ -244,7 +242,7 @@ stream_write (GMimeStream *stream, const char *buf, size_t len)
 	stream_priv = _g_mime_stream_get_private (stream);
 
 	if (stream_priv->bound_end != -1 && stream_priv->position >= stream_priv->bound_end) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 	
@@ -259,27 +257,29 @@ stream_write (GMimeStream *stream, const char *buf, size_t len)
 }
 
 static int
-stream_flush (GMimeStream *stream)
+stream_flush (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 #ifdef HAVE_MSYNC
 	GMimeStreamMmap *mm = (GMimeStreamMmap *) stream;
 	GMimeStreamMmapPrivate *priv;
 #endif
 	
-	if (!check_open (stream))
+	if (!check_open (stream, error))
 		return -1;
 	
 #ifdef HAVE_MSYNC
 	priv = _g_mime_stream_mmap_get_private (mm);
 
-	return msync (priv->map, priv->maplen, MS_SYNC /* | MS_INVALIDATE */);
-#else
-	return 0;
+	if (msync (priv->map, priv->maplen, MS_SYNC) == -1) {
+		_g_mime_io_error (error, errno);
+		return -1;
+	}
 #endif
+	return 0;
 }
 
 static int
-stream_close (GMimeStream *stream)
+stream_close (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamMmap *mm = (GMimeStreamMmap *) stream;
 	GMimeStreamMmapPrivate *priv = _g_mime_stream_mmap_get_private (mm);
@@ -292,9 +292,9 @@ stream_close (GMimeStream *stream)
 #endif
 	priv->map = NULL;
 	priv->maplen = 0;
-	rv = _g_mime_close_fd (&priv->fd, priv->owner);
+	rv = _g_mime_close_fd (&priv->fd, priv->owner, saved_errno ? NULL : error);
 	if (saved_errno) {
-		errno = saved_errno;
+		_g_mime_io_error (error, saved_errno);
 		return -1;
 	}
 
@@ -314,12 +314,12 @@ stream_eos (GMimeStream *stream)
 }
 
 static int
-stream_reset (GMimeStream *stream)
+stream_reset (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamMmapPrivate *priv;
 	GMimeStreamMmap *mm = (GMimeStreamMmap *) stream;
 	
-	if (!check_open (stream))
+	if (!check_open (stream, error))
 		return -1;
 	
 	priv = _g_mime_stream_mmap_get_private (mm);
@@ -330,14 +330,14 @@ stream_reset (GMimeStream *stream)
 }
 
 static gint64
-stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
+stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamMmap *mm = (GMimeStreamMmap *) stream;
 	GMimeStreamPrivate *stream_priv;
 	GMimeStreamMmapPrivate *mm_priv;
 	gint64 origin, real;
 	
-	if (!check_open (stream))
+	if (!check_open (stream, error))
 		return -1;
 	
 	stream_priv = _g_mime_stream_get_private (stream);
@@ -356,7 +356,7 @@ stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 			 * and negative targets before the view clamp to its start.
 			 * maplen is already an absolute extent, not a view length. */
 			if (offset > 0) {
-				errno = EINVAL;
+				_g_mime_io_error (error, EINVAL);
 				return -1;
 			}
 
@@ -366,13 +366,13 @@ stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 		}
 		break;
 	default:
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 
 	if ((offset > 0 && origin > G_MAXINT64 - offset) ||
 	    (offset < 0 && origin < G_MININT64 - offset)) {
-		errno = EOVERFLOW;
+		_g_mime_io_error (error, EOVERFLOW);
 		return -1;
 	}
 
@@ -383,12 +383,12 @@ stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 	
 	/* sanity check the resultant offset */
 	if (real < stream_priv->bound_start) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 	
 	if (stream_priv->bound_end != -1 && real > stream_priv->bound_end) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 
@@ -406,11 +406,11 @@ stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 }
 
 static gint64
-stream_tell (GMimeStream *stream)
+stream_tell (GMimeStream *stream, GError **error)
 {
 	GMimeStreamPrivate *priv;
 
-	if (!check_open (stream))
+	if (!check_open (stream, error))
 		return -1;
 	
 	priv = _g_mime_stream_get_private (stream);
@@ -419,13 +419,13 @@ stream_tell (GMimeStream *stream)
 }
 
 static gint64
-stream_length (GMimeStream *stream)
+stream_length (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamMmap *mm = (GMimeStreamMmap *) stream;
 	GMimeStreamPrivate *stream_priv;
 	GMimeStreamMmapPrivate *mm_priv;
 	
-	if (!check_open (stream))
+	if (!check_open (stream, error))
 		return -1;
 	
 	stream_priv = _g_mime_stream_get_private (stream);
@@ -439,13 +439,13 @@ stream_length (GMimeStream *stream)
 }
 
 static GMimeStream *
-stream_substream (GMimeStream *stream, gint64 start, gint64 end)
+stream_substream (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamMmapPrivate *stream_priv;
 	GMimeStreamMmapPrivate *priv;
 	GMimeStreamMmap *mm;
 
-	if (!check_open (stream))
+	if (!check_open (stream, error))
 		return NULL;
 	
 	mm = g_object_new (GMIME_TYPE_STREAM_MMAP, NULL);
@@ -469,24 +469,27 @@ stream_substream (GMimeStream *stream, gint64 start, gint64 end)
  * @fd: file descriptor
  * @prot: protection flags
  * @flags: map flags
+ * @error: return location for a #GError, or %NULL
  *
  * Creates a new #GMimeStreamMmap object around @fd.
  *
- * Returns: (nullable): a stream using @fd, or %NULL on error with errno set.
+ * Returns: (nullable): a stream using @fd, or %NULL with @error set.
  * Empty files cannot be mapped. On failure, @fd remains owned by the caller.
  **/
 GMimeStream *
-g_mime_stream_mmap_new (int fd, int prot, int flags)
+g_mime_stream_mmap_new (int fd, int prot, int flags, GError **error)
 {
 #ifdef HAVE_MMAP
 	gint64 start;
 	
-	if ((start = lseek (fd, 0, SEEK_CUR)) == -1)
+	if ((start = lseek (fd, 0, SEEK_CUR)) == -1) {
+		_g_mime_io_error (error, errno);
 		return NULL;
+	}
 	
-	return g_mime_stream_mmap_new_with_bounds (fd, prot, flags, start, -1);
+	return g_mime_stream_mmap_new_with_bounds (fd, prot, flags, start, -1, error);
 #else
-	errno = ENOSYS;
+	_g_mime_io_error (error, ENOSYS);
 	return NULL;
 #endif /* HAVE_MMAP */
 }
@@ -499,6 +502,7 @@ g_mime_stream_mmap_new (int fd, int prot, int flags)
  * @flags: map flags
  * @start: start boundary
  * @end: end boundary
+ * @error: return location for a #GError, or %NULL
  *
  * Creates a new #GMimeStreamMmap object around @fd with bounds @start
  * and @end.
@@ -507,12 +511,11 @@ g_mime_stream_mmap_new (int fd, int prot, int flags)
  * require PROT_READ and writes require PROT_WRITE in @prot.
  *
  * Returns: (nullable): a stream using @fd with bounds @start and @end,
- * or %NULL on error with errno set. Empty mappings fail with EINVAL;
- * unsupported platforms fail with ENOSYS. On failure, @fd remains owned
- * by the caller.
+ * or %NULL with @error set. Empty mappings are invalid. On failure, @fd
+ * remains owned by the caller.
  **/
 GMimeStream *
-g_mime_stream_mmap_new_with_bounds (int fd, int prot, int flags, gint64 start, gint64 end)
+g_mime_stream_mmap_new_with_bounds (int fd, int prot, int flags, gint64 start, gint64 end, GError **error)
 {
 	GMimeStreamMmapPrivate *priv;
 #ifdef HAVE_MMAP
@@ -523,38 +526,45 @@ g_mime_stream_mmap_new_with_bounds (int fd, int prot, int flags, gint64 start, g
 	char *map;
 	
 	if (start < 0 || end < -1 || (end != -1 && end < start)) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return NULL;
 	}
 
-	if (fstat (fd, &st) == -1)
+	if (fstat (fd, &st) == -1) {
+		_g_mime_io_error (error, errno);
 		return NULL;
+	}
 
 	if (st.st_size < 0 || (guint64) st.st_size > G_MAXINT64) {
-		errno = EOVERFLOW;
+		_g_mime_io_error (error, EOVERFLOW);
 		return NULL;
 	}
 
 	/* A declared view end is not permission to access bytes beyond EOF.
 	 * Retain the declared range, but map only actual file storage. */
 	extent = (guint64) st.st_size;
+
 	if (end != -1)
 		extent = MIN (extent, (guint64) end);
+
 	if (extent > G_MAXSIZE) {
-		errno = EOVERFLOW;
+		_g_mime_io_error (error, EOVERFLOW);
 		return NULL;
 	}
+
 	len = (size_t) extent;
 
 	/* Preserve mmap's rejection of an empty root mapping. Empty substreams
 	 * of a nonempty mapping remain valid and never form a data pointer. */
 	if (len == 0) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return NULL;
 	}
 	
-	if ((map = mmap (NULL, len, prot, flags, fd, 0)) == MAP_FAILED)
+	if ((map = mmap (NULL, len, prot, flags, fd, 0)) == MAP_FAILED) {
+		_g_mime_io_error (error, errno);
 		return NULL;
+	}
 	
 	mm = g_object_new (GMIME_TYPE_STREAM_MMAP, NULL);
 	g_mime_stream_construct ((GMimeStream *) mm, start, end);
@@ -569,7 +579,7 @@ g_mime_stream_mmap_new_with_bounds (int fd, int prot, int flags, gint64 start, g
 	
 	return (GMimeStream *) mm;
 #else
-	errno = ENOSYS;
+	_g_mime_io_error (error, ENOSYS);
 	return NULL;
 #endif /* HAVE_MMAP */
 }

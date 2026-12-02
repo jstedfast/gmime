@@ -52,7 +52,7 @@ parse_message (gpointer data)
 		if (test->compliance)
 			g_mime_reader_set_compliance_logger (reader, ignore_issue, NULL, NULL);
 		do {
-			benchmark_check (g_mime_reader_read_message (reader, &error), "reading message", &error);
+			benchmark_check (g_mime_reader_read_message (reader, NULL, &error), "reading message", &error);
 			count++;
 		} while (test->format == GMIME_FORMAT_MBOX && !g_mime_reader_eos (reader));
 
@@ -60,7 +60,7 @@ parse_message (gpointer data)
 		g_object_unref (reader);
 	} else {
 		GMimeParser *parser = g_mime_parser_new_with_stream_and_storage (stream, test->format,
-									     test->storage, &error);
+									     test->storage, NULL, &error);
 
 		benchmark_check (parser != NULL, "creating parser", &error);
 
@@ -68,7 +68,7 @@ parse_message (gpointer data)
 			g_mime_parser_set_compliance_logger (parser, ignore_issue, NULL, NULL);
 
 		do {
-			GMimeMessage *message = g_mime_parser_construct_message (parser, NULL, &error);
+			GMimeMessage *message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 
 			benchmark_check (message != NULL, "parsing message", &error);
 			g_object_unref (message);
@@ -246,9 +246,9 @@ parse_fixture (ValidationData *test, GMimeStream *stream, guint *issues, GError 
 	GMimeMessage *message;
 	GMimeComplianceOptions *options;
 
-	if (g_mime_stream_reset (stream) < 0)
-		g_error ("Cannot rewind memory stream");
-	parser = g_mime_parser_new_with_stream_and_storage (stream, GMIME_FORMAT_MESSAGE, test->storage, error);
+	if (g_mime_stream_reset (stream, NULL, error) < 0)
+		return NULL;
+	parser = g_mime_parser_new_with_stream_and_storage (stream, GMIME_FORMAT_MESSAGE, test->storage, NULL, error);
 	if (!parser)
 		return NULL;
 	options = g_mime_parser_get_compliance_options (parser);
@@ -257,7 +257,7 @@ parse_fixture (ValidationData *test, GMimeStream *stream, guint *issues, GError 
 							  GMIME_COMPLIANCE_VALIDATOR_NONE : GMIME_COMPLIANCE_VALIDATOR_ALL);
 	if (test->logging != LOG_OFF)
 		g_mime_parser_set_compliance_logger (parser, count_issue, issues, NULL);
-	message = g_mime_parser_construct_message (parser, NULL, error);
+	message = g_mime_parser_construct_message (parser, NULL, NULL, error);
 	g_object_unref (parser);
 	return message;
 }
@@ -285,7 +285,7 @@ static void
 add_fixture (ValidationData *test, GBytes *bytes)
 {
 	const char *data = g_bytes_get_data (bytes, NULL);
-	g_ptr_array_add (test->streams, g_mime_stream_mem_new_with_buffer (data, g_bytes_get_size (bytes)));
+	g_ptr_array_add (test->streams, g_mime_stream_mem_new_with_buffer (data, g_bytes_get_size (bytes), NULL));
 }
 
 /* MKCORP01: little-endian message count followed by length-prefixed messages. */
@@ -325,7 +325,7 @@ load_release_corpus (ValidationData *test, const char *dir, const char *file)
 
 		if (size > (gsize) (end - cursor))
 			g_error ("%s: truncated message %u", file, i);
-		stream = g_mime_stream_mem_new_with_buffer ((const char *) cursor, size);
+		stream = g_mime_stream_mem_new_with_buffer ((const char *) cursor, size, NULL);
 		cursor += size;
 		message = parse_fixture (test, stream, &issues, &error);
 		if (!message && (g_error_matches (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR) ||
@@ -458,10 +458,10 @@ setup_scanner (ScannerData *test, const char *datadir, const char *scenario)
 
 	if (!strcmp (scenario, "Corpus") || !strcmp (scenario, "HeaderStress")) {
 		GBytes *bytes = header_message (datadir, !strcmp (scenario, "Corpus") ? "StarTrek" : scenario);
-		GMimeStream *stream = g_mime_stream_mem_new_with_buffer (g_bytes_get_data (bytes, NULL), g_bytes_get_size (bytes));
+		GMimeStream *stream = g_mime_stream_mem_new_with_buffer (g_bytes_get_data (bytes, NULL), g_bytes_get_size (bytes), NULL);
 		GMimeParser *parser = g_mime_parser_new_with_stream (stream);
 		GError *error = NULL;
-		GMimeMessage *message = g_mime_parser_construct_message (parser, NULL, &error);
+		GMimeMessage *message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 		GMimeHeaderList *headers;
 		int h;
 
@@ -628,7 +628,7 @@ benchmark_prepare (const char *datadir, const char *testdatadir)
 		g_free (utf8);
 
 		test.attachment = g_mime_part_new_with_type ("application", "octet-stream");
-		stream = g_mime_stream_mem_new_with_buffer (g_bytes_get_data (image, NULL), g_bytes_get_size (image));
+		stream = g_mime_stream_mem_new_with_buffer (g_bytes_get_data (image, NULL), g_bytes_get_size (image), NULL);
 		content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 		g_mime_part_set_content (test.attachment, content);
 

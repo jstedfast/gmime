@@ -26,9 +26,8 @@
 #include <string.h>
 #include <errno.h>
 
+#include "gmime-common.h"
 #include "gmime-stream-mem.h"
-
-
 #include "gmime-object-private.h"
 
 /**
@@ -52,20 +51,19 @@ static void g_mime_stream_mem_class_init (GMimeStreamMemClass *klass);
 static void g_mime_stream_mem_init (GMimeStreamMem *stream);
 static void g_mime_stream_mem_finalize (GObject *object);
 
-static ssize_t stream_read (GMimeStream *stream, char *buf, size_t len);
-static ssize_t stream_write (GMimeStream *stream, const char *buf, size_t len);
-static int stream_flush (GMimeStream *stream);
-static int stream_close (GMimeStream *stream);
+static ssize_t stream_read (GMimeStream *stream, char *buf, size_t len, GCancellable *cancellable, GError **error);
+static ssize_t stream_write (GMimeStream *stream, const char *buf, size_t len, GCancellable *cancellable, GError **error);
+static int stream_flush (GMimeStream *stream, GCancellable *cancellable, GError **error);
+static int stream_close (GMimeStream *stream, GCancellable *cancellable, GError **error);
 static gboolean stream_eos (GMimeStream *stream);
-static int stream_reset (GMimeStream *stream);
-static gint64 stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence);
-static gint64 stream_tell (GMimeStream *stream);
-static gint64 stream_length (GMimeStream *stream);
-static GMimeStream *stream_substream (GMimeStream *stream, gint64 start, gint64 end);
+static int stream_reset (GMimeStream *stream, GCancellable *cancellable, GError **error);
+static gint64 stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error);
+static gint64 stream_tell (GMimeStream *stream, GError **error);
+static gint64 stream_length (GMimeStream *stream, GCancellable *cancellable, GError **error);
+static GMimeStream *stream_substream (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error);
 
 
 static GMimeStreamClass *parent_class = NULL;
-
 
 
 G_DEFINE_TYPE_WITH_PRIVATE (GMimeStreamMem, g_mime_stream_mem, GMIME_TYPE_STREAM)
@@ -114,14 +112,14 @@ g_mime_stream_mem_finalize (GObject *object)
 {
 	GMimeStream *stream = (GMimeStream *) object;
 	
-	stream_close (stream);
+	stream_close (stream, NULL, NULL);
 	
 	G_OBJECT_CLASS (parent_class)->finalize (object);
 }
 
 
 static ssize_t
-stream_read (GMimeStream *stream, char *buf, size_t len)
+stream_read (GMimeStream *stream, char *buf, size_t len, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamPrivate *stream_priv;
 	GMimeStreamMem *mem = (GMimeStreamMem *) stream;
@@ -130,7 +128,7 @@ stream_read (GMimeStream *stream, char *buf, size_t len)
 	size_t n;
 
 	if (mem_priv->buffer == NULL) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 	
@@ -139,7 +137,7 @@ stream_read (GMimeStream *stream, char *buf, size_t len)
 	if (stream_priv->bound_start < 0 || stream_priv->position < stream_priv->bound_start ||
 	    stream_priv->bound_end < -1 ||
 	    (stream_priv->bound_end != -1 && stream_priv->bound_end < stream_priv->bound_start)) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 
@@ -173,7 +171,7 @@ grow_buffer (GByteArray *buffer, guint length)
 }
 
 static ssize_t
-stream_write (GMimeStream *stream, const char *buf, size_t len)
+stream_write (GMimeStream *stream, const char *buf, size_t len, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamPrivate *stream_priv;
 	GMimeStreamMem *mem = (GMimeStreamMem *) stream;
@@ -181,7 +179,7 @@ stream_write (GMimeStream *stream, const char *buf, size_t len)
 	gint64 end;
 
 	if (mem_priv->buffer == NULL) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 	
@@ -190,18 +188,18 @@ stream_write (GMimeStream *stream, const char *buf, size_t len)
 	if (stream_priv->bound_start < 0 || stream_priv->position < stream_priv->bound_start ||
 	    stream_priv->bound_end < -1 ||
 	    (stream_priv->bound_end != -1 && stream_priv->bound_end < stream_priv->bound_start)) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 
 	if (len > G_MAXSSIZE) {
-		errno = EOVERFLOW;
+		_g_mime_io_error (error, EOVERFLOW);
 		return -1;
 	}
 
 	if (stream_priv->bound_end != -1) {
 		if (stream_priv->position > stream_priv->bound_end) {
-			errno = EINVAL;
+			_g_mime_io_error (error, EINVAL);
 			return -1;
 		}
 		if (stream_priv->position == stream_priv->bound_end)
@@ -211,7 +209,7 @@ stream_write (GMimeStream *stream, const char *buf, size_t len)
 
 	/* Check the accepted count before narrowing it to GByteArray's guint. */
 	if (stream_priv->position > G_MAXUINT || len > G_MAXUINT - (guint64) stream_priv->position) {
-		errno = EOVERFLOW;
+		_g_mime_io_error (error, EOVERFLOW);
 		return -1;
 	}
 
@@ -224,13 +222,13 @@ stream_write (GMimeStream *stream, const char *buf, size_t len)
 }
 
 static int
-stream_flush (GMimeStream *stream)
+stream_flush (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamMem *mem = (GMimeStreamMem *) stream;
 	GMimeStreamMemPrivate *priv = _g_mime_stream_mem_get_private (mem);
 
 	if (priv->buffer == NULL) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 	
@@ -238,7 +236,7 @@ stream_flush (GMimeStream *stream)
 }
 
 static int
-stream_close (GMimeStream *stream)
+stream_close (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamMem *mem = (GMimeStreamMem *) stream;
 	
@@ -276,13 +274,13 @@ stream_eos (GMimeStream *stream)
 }
 
 static int
-stream_reset (GMimeStream *stream)
+stream_reset (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamMem *mem = (GMimeStreamMem *) stream;
 	GMimeStreamMemPrivate *priv = _g_mime_stream_mem_get_private (mem);
 
 	if (priv->buffer == NULL) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 	
@@ -290,7 +288,7 @@ stream_reset (GMimeStream *stream)
 }
 
 static gint64
-stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
+stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamPrivate *stream_priv;
 	GMimeStreamMem *mem = (GMimeStreamMem *) stream;
@@ -298,7 +296,7 @@ stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 	gint64 origin, bound_end, real;
 
 	if (mem_priv->buffer == NULL) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 	
@@ -306,7 +304,7 @@ stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 
 	if (stream_priv->bound_start < 0 || stream_priv->bound_end < -1 ||
 	    (stream_priv->bound_end != -1 && stream_priv->bound_end < stream_priv->bound_start)) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 
@@ -323,25 +321,25 @@ stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 		origin = stream_priv->position;
 		break;
 	default:
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 
 	if ((offset > 0 && origin > G_MAXINT64 - offset) ||
 	    (offset < 0 && origin < G_MININT64 - offset)) {
-		errno = EOVERFLOW;
+		_g_mime_io_error (error, EOVERFLOW);
 		return -1;
 	}
 
 	real = origin + offset;
 
 	if (real < stream_priv->bound_start) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 	
 	if (stream_priv->bound_end != -1 && real > bound_end) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 	
@@ -351,7 +349,7 @@ stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 
 	if (stream_priv->bound_end == -1 && real > bound_end) {
 		if (real > G_MAXUINT) {
-			errno = EOVERFLOW;
+			_g_mime_io_error (error, EOVERFLOW);
 			return -1;
 		}
 
@@ -364,14 +362,14 @@ stream_seek (GMimeStream *stream, gint64 offset, GMimeSeekWhence whence)
 }
 
 static gint64
-stream_tell (GMimeStream *stream)
+stream_tell (GMimeStream *stream, GError **error)
 {
 	GMimeStreamMem *mem = (GMimeStreamMem *) stream;
 	GMimeStreamMemPrivate *mem_priv = _g_mime_stream_mem_get_private (mem);
 	GMimeStreamPrivate *stream_priv;
 
 	if (mem_priv->buffer == NULL) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 	
@@ -381,7 +379,7 @@ stream_tell (GMimeStream *stream)
 }
 
 static gint64
-stream_length (GMimeStream *stream)
+stream_length (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamMem *mem = GMIME_STREAM_MEM (stream);
 	GMimeStreamMemPrivate *mem_priv = _g_mime_stream_mem_get_private (mem);
@@ -389,7 +387,7 @@ stream_length (GMimeStream *stream)
 	gint64 bound_end;
 
 	if (mem_priv->buffer == NULL) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 
@@ -397,7 +395,7 @@ stream_length (GMimeStream *stream)
 
 	if (stream_priv->bound_start < 0 || stream_priv->bound_end < -1 ||
 	    (stream_priv->bound_end != -1 && stream_priv->bound_end < stream_priv->bound_start)) {
-		errno = EINVAL;
+		_g_mime_io_error (error, EINVAL);
 		return -1;
 	}
 
@@ -407,7 +405,7 @@ stream_length (GMimeStream *stream)
 }
 
 static GMimeStream *
-stream_substream (GMimeStream *stream, gint64 start, gint64 end)
+stream_substream (GMimeStream *stream, gint64 start, gint64 end, GCancellable *cancellable, GError **error)
 {
 	GMimeStreamMem *parent = GMIME_STREAM_MEM (stream);
 	GMimeStreamMemPrivate *parent_priv = _g_mime_stream_mem_get_private (parent);
@@ -415,7 +413,7 @@ stream_substream (GMimeStream *stream, gint64 start, gint64 end)
 	GMimeStreamMem *mem;
 
 	if (!parent_priv->buffer) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return NULL;
 	}
 
@@ -488,15 +486,16 @@ g_mime_stream_mem_new_with_byte_array (GByteArray *array)
  * g_mime_stream_mem_new_with_buffer:
  * @buffer: (array length=len) (element-type guint8): stream data
  * @len: buffer length
+ * @error: return location for a #GError, or %NULL
  *
  * Creates a new #GMimeStreamMem object and initializes the stream
  * contents with the first @len bytes of @buffer.
  *
  * Returns: (nullable): a new memory stream initialized with @buffer,
- * or %NULL with errno set to EOVERFLOW if @len exceeds G_MAXUINT.
+ * or %NULL with @error set if @len exceeds %G_MAXUINT.
  **/
 GMimeStream *
-g_mime_stream_mem_new_with_buffer (const char *buffer, size_t len)
+g_mime_stream_mem_new_with_buffer (const char *buffer, size_t len, GError **error)
 {
 	GMimeStreamMemPrivate *priv;
 	GMimeStreamMem *mem;
@@ -504,7 +503,7 @@ g_mime_stream_mem_new_with_buffer (const char *buffer, size_t len)
 	g_return_val_if_fail (buffer != NULL, NULL);
 
 	if (len > G_MAXUINT) {
-		errno = EOVERFLOW;
+		_g_mime_io_error (error, EOVERFLOW);
 		return NULL;
 	}
 
@@ -566,7 +565,7 @@ g_mime_stream_mem_set_byte_array (GMimeStreamMem *mem, GByteArray *array)
 	mem_priv = _g_mime_stream_mem_get_private (mem);
 
 	if (mem_priv->buffer != array)
-		stream_close (stream);
+		stream_close (stream, NULL, NULL);
 	
 	mem_priv->buffer = array;
 	mem_priv->owner = FALSE;

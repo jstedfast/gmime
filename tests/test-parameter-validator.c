@@ -53,7 +53,7 @@ count_issues (GArray *issues, GMimeComplianceViolation violation)
 static GMimeStream *
 new_input (const char *wire, gboolean chunked)
 {
-	GMimeStream *input = g_mime_stream_mem_new_with_buffer (wire, strlen (wire));
+	GMimeStream *input = g_mime_stream_mem_new_with_buffer (wire, strlen (wire), NULL);
 	GMimeStream *stream;
 
 	if (!chunked)
@@ -73,7 +73,7 @@ read_issues (const char *wire, gboolean chunked, GMimeComplianceOptions *options
 
 	g_mime_reader_set_compliance_options (reader, options);
 	g_mime_reader_set_compliance_logger (reader, collect_issue, issues, NULL);
-	g_assert_true (g_mime_reader_read_message (reader, &error));
+	g_assert_true (g_mime_reader_read_message (reader, NULL, &error));
 	g_assert_no_error (error);
 	g_object_unref (reader);
 	g_object_unref (stream);
@@ -881,7 +881,7 @@ test_resets_and_budgets (void)
 		g_array_set_size (issues, 0);
 		g_mime_reader_set_compliance_logger (reader, collect_issue, issues, NULL);
 		for (i = 0; i < 2; i++) {
-			g_assert_true (g_mime_reader_read_message (reader, &error));
+			g_assert_true (g_mime_reader_read_message (reader, NULL, &error));
 			g_assert_no_error (error);
 		}
 		assert_parameters (issues, NONE, 0);
@@ -900,11 +900,11 @@ test_resets_and_budgets (void)
 			g_mime_reader_set_compliance_options (reader, options);
 			g_mime_reader_set_compliance_logger (reader, collect_issue, issues, NULL);
 			if (operation == 0)
-				g_assert_true (g_mime_reader_read_headers (reader, &error));
+				g_assert_true (g_mime_reader_read_headers (reader, NULL, &error));
 			else if (operation == 1)
-				g_assert_true (g_mime_reader_read_entity (reader, &error));
+				g_assert_true (g_mime_reader_read_entity (reader, NULL, &error));
 			else
-				g_assert_true (g_mime_reader_read_message (reader, &error));
+				g_assert_true (g_mime_reader_read_message (reader, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_cmpuint (count_issues (issues, BOUNDARY), ==, 1);
 			g_assert_cmpuint (count_issues (issues, FILENAME), ==, 1);
@@ -1318,7 +1318,7 @@ test_header_limits_and_linearity (void)
 		g_mime_reader_set_compliance_logger (reader, collect_issue, issues, NULL);
 		start = g_get_monotonic_time ();
 		if (limit) {
-			g_assert_false (g_mime_reader_read_message (reader, &error));
+			g_assert_false (g_mime_reader_read_message (reader, NULL, &error));
 			g_assert_nonnull (error);
 			g_clear_error (&error);
 			assert_parameters (issues, NONE, 0);
@@ -1327,7 +1327,7 @@ test_header_limits_and_linearity (void)
 			assert_invalid_encoded_parameters (issues, 0);
 			assert_encoded_words (issues, 0);
 		} else {
-			g_assert_true (g_mime_reader_read_message (reader, &error));
+			g_assert_true (g_mime_reader_read_message (reader, NULL, &error));
 			g_assert_no_error (error);
 			g_assert_cmpint (g_get_monotonic_time () - start, <, 5 * G_USEC_PER_SEC);
 			assert_parameters (issues, PARAMETER, 16384);
@@ -1395,7 +1395,7 @@ test_model_preservation (guint scenario)
 			g_mime_parser_set_compliance_options (parser, options);
 			if (mode)
 				g_mime_parser_set_compliance_logger (parser, collect_issue, issues, NULL);
-			message = g_mime_parser_construct_message (parser, NULL, &error);
+			message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (message);
 			part = g_mime_message_get_mime_part (message);
@@ -1407,7 +1407,7 @@ test_model_preservation (guint scenario)
 			text = g_mime_text_part_get_text (GMIME_TEXT_PART (part));
 			g_assert_cmpstr (text, ==, "body\r\n");
 			g_free (text);
-			g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), NULL, output), >, 0);
+			g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), NULL, output, NULL, NULL), >, 0);
 			bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 			if (mode)
 				g_assert_cmpmem (bytes->data, bytes->len, baseline->data, baseline->len);
@@ -1495,7 +1495,7 @@ test_encoded_model_preservation (gboolean content_type)
 						g_mime_parser_set_compliance_options (parser, options);
 						if (logging)
 							g_mime_parser_set_compliance_logger (parser, collect_issue, issues, NULL);
-						message = g_mime_parser_construct_message (parser, parser_options, &error);
+						message = g_mime_parser_construct_message (parser, parser_options, NULL, &error);
 						g_assert_no_error (error);
 						g_assert_nonnull (message);
 						part = g_mime_message_get_mime_part (message);
@@ -1506,7 +1506,7 @@ test_encoded_model_preservation (gboolean content_type)
 						text = g_mime_text_part_get_text (GMIME_TEXT_PART (part));
 						g_assert_cmpstr (text, ==, "body\r\n");
 						g_free (text);
-						g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), NULL, output), >, 0);
+						g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), NULL, output, NULL, NULL), >, 0);
 						bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 						if (baseline)
 							g_assert_cmpmem (bytes->data, bytes->len, baseline->data, baseline->len);

@@ -26,7 +26,6 @@
 #include <config.h>
 #endif
 
-#include <errno.h>
 #include <string.h>
 
 #include "gmime-yenc.h"
@@ -131,15 +130,6 @@ static gboolean
 yenc_state_error (GError **error, const char *message)
 {
 	g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION, message);
-	return FALSE;
-}
-
-static gboolean
-yenc_io_error (GError **error, const char *operation)
-{
-	int saved_errno = errno ? errno : EIO;
-
-	g_set_error (error, GMIME_ERROR, saved_errno, "Could not %s yEnc stream: %s", operation, g_strerror (saved_errno));
 	return FALSE;
 }
 
@@ -698,10 +688,8 @@ yenc_read_line (GMimeYencReader *reader, GError **error)
 			if (reader->eof)
 				break;
 
-			if ((n = g_mime_stream_read (reader->stream, (char *) reader->input, sizeof reader->input)) < 0) {
-				yenc_io_error (error, "read");
+			if ((n = g_mime_stream_read (reader->stream, (char *) reader->input, sizeof reader->input, NULL, error)) < 0)
 				return -1;
-			}
 
 			reader->input_length = n;
 			reader->input_index = 0;
@@ -992,10 +980,8 @@ g_mime_yenc_reader_decode_to (GMimeYencReader *reader, GMimeStream *destination,
 			goto done;
 
 		if (reader->output->len &&
-		    _g_mime_stream_write_all (destination, (char *) reader->output->data, reader->output->len) < 0) {
-			yenc_io_error (error, "write");
+		    _g_mime_stream_write_all (destination, (char *) reader->output->data, reader->output->len, NULL, error) < 0)
 			goto done;
-		}
 	}
 
 	if (result == 0)
@@ -1245,10 +1231,7 @@ done:
 static gboolean
 yenc_write (GMimeStream *stream, const void *data, gsize length, GError **error)
 {
-	if (_g_mime_stream_write_all (stream, data, length) < 0)
-		return yenc_io_error (error, "write");
-
-	return TRUE;
+	return _g_mime_stream_write_all (stream, data, length, NULL, error) >= 0;
 }
 
 /**
@@ -1317,10 +1300,8 @@ g_mime_yenc_writer_write (GMimeYencWriter *writer, GMimeYencHeader *header, GMim
 	while (TRUE) {
 		count = remaining >= sizeof input ? sizeof input : (gsize) remaining + 1;
 
-		if ((n = g_mime_stream_read (source, (char *) input, count)) < 0) {
-			yenc_io_error (error, "read");
+		if ((n = g_mime_stream_read (source, (char *) input, count, NULL, error)) < 0)
 			goto done;
-		}
 
 		if (n == 0) {
 			if (remaining != 0) {

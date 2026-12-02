@@ -68,7 +68,7 @@ test_roundtrip (const char *path, const char *name)
 	g_mime_format_options_set_newline_format (format, detect_newline_format (data, length));
 
 	for (storage = GMIME_CONTENT_STORAGE_MEMORY; storage <= GMIME_CONTENT_STORAGE_SOURCE; storage++) {
-		GMimeStream *input = g_mime_stream_mem_new_with_buffer (data, length);
+		GMimeStream *input = g_mime_stream_mem_new_with_buffer (data, length, NULL);
 		GMimeStream *output = g_mime_stream_mem_new ();
 		GMimeParser *parser;
 		GMimeMessage *message;
@@ -77,10 +77,10 @@ test_roundtrip (const char *path, const char *name)
 
 		testsuite_check ("Round-trip %s (%s content)", name,
 				 storage == GMIME_CONTENT_STORAGE_MEMORY ? "memory" : "source");
-		parser = g_mime_parser_new_with_stream_and_storage (input, input_format, storage, &error);
+		parser = g_mime_parser_new_with_stream_and_storage (input, input_format, storage, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (parser);
-		message = g_mime_parser_construct_message (parser, options, &error);
+		message = g_mime_parser_construct_message (parser, options, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (message);
 		g_assert_true (g_mime_parser_eos (parser));
@@ -88,11 +88,11 @@ test_roundtrip (const char *path, const char *name)
 			char *marker = g_mime_parser_get_mbox_marker (parser);
 
 			g_assert_nonnull (marker);
-			g_assert_cmpint (g_mime_stream_printf (output, "%s%s", marker,
+			g_assert_cmpint (g_mime_stream_printf (output, NULL, NULL, "%s%s", marker,
 							     g_mime_format_options_get_newline (format)), >, 0);
 			g_free (marker);
 		}
-		if (g_mime_entity_write_to_stream (GMIME_ENTITY (message), format, output) < 0) {
+		if (g_mime_entity_write_to_stream (GMIME_ENTITY (message), format, output, NULL, NULL) < 0) {
 			g_printerr ("%s (%s content): serialization failed: %s\n", name,
 				    storage == GMIME_CONTENT_STORAGE_MEMORY ? "memory" : "source", g_strerror (errno));
 			testsuite_check_failed ("serialization failed: %s", g_strerror (errno));

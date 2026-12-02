@@ -27,7 +27,7 @@ test_overlong_control_words (void)
 {
 	char *word = g_strnfill (1000, 'a'), *digits = g_strnfill (1000, '9');
 	char *input = g_strconcat ("\\", word, "123 \\fs", digits, " \\fs-", digits, " x", NULL);
-	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (input, strlen (input));
+	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (input, strlen (input), NULL);
 	GMimeRtfTokenizer *lexer = _g_mime_rtf_tokenizer_new (stream);
 	GMimeRtfToken token;
 	GError *error = NULL;
@@ -69,7 +69,7 @@ test_tokens (void)
 	 * brace and LF, neither of which should be interpreted as syntax. */
 	char *spaces = g_strnfill (4095, ' ');
 	char *input = g_strconcat (spaces, "\\bin3 }{\n{\\x-2147483648\\'f!}", NULL);
-	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (input, strlen (input));
+	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (input, strlen (input), NULL);
 	GMimeRtfTokenizer *lexer = _g_mime_rtf_tokenizer_new (stream);
 	GMimeRtfToken token;
 	GError *error = NULL;

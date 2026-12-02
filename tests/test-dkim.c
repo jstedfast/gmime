@@ -704,7 +704,7 @@ test_google_message (gconstpointer path)
 {
 	GResolver *resolver = g_object_new (dkim_test_resolver_get_type (), NULL);
 	GError *error = NULL;
-	GMimeMessage *parsed = g_mime_message_load_from_file (NULL, path, &error);
+	GMimeMessage *parsed = g_mime_message_load_from_file (NULL, path, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (parsed);
 	GMimeDkimSignatureValidationResult *result = check_signature (parsed, signature_header (parsed, 0), resolver);

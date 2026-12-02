@@ -248,11 +248,11 @@ test_gpgme_handles (void)
 	gpgme_verify_result_t verified = NULL, decrypted_verify = NULL, invalid = NULL;
 	gpgme_encrypt_result_t encrypted_result = NULL;
 	gpgme_decrypt_result_t decrypted_result = NULL;
-	GMimeStream *input = g_mime_stream_mem_new_with_buffer ("backend handles", 15);
+	GMimeStream *input = g_mime_stream_mem_new_with_buffer ("backend handles", 15, NULL);
 	GMimeStream *signature = g_mime_stream_mem_new ();
 	GMimeStream *encrypted = g_mime_stream_mem_new ();
 	GMimeStream *output = g_mime_stream_mem_new ();
-	GMimeStream *bad = g_mime_stream_mem_new_with_buffer ("tampered", 8);
+	GMimeStream *bad = g_mime_stream_mem_new_with_buffer ("tampered", 8, NULL);
 	GMimeStream *owned, *weak;
 	gpgme_data_t data;
 	GError *error = NULL;
@@ -273,7 +273,7 @@ test_gpgme_handles (void)
 	g_assert_true (original && alternate && no_email);
 	g_assert_cmpuint (gpgme_signers_add (ctx, key), ==, 0);
 
-	owned = weak = g_mime_stream_mem_new_with_buffer ("adapter", 7);
+	owned = weak = g_mime_stream_mem_new_with_buffer ("adapter", 7, NULL);
 	g_object_add_weak_pointer (G_OBJECT (owned), (gpointer *) &weak);
 	g_assert_true (g_mime_gpgme_data_new (owned, &data, &error));
 	g_assert_no_error (error);
@@ -296,7 +296,7 @@ test_gpgme_handles (void)
 
 			gpgme_set_armor (ctx, armor);
 			gpgme_set_textmode (ctx, textmode);
-			g_mime_stream_reset (input);
+			g_mime_stream_reset (input, NULL, NULL);
 			g_assert_true (g_mime_gpgme_sign (ctx, GPGME_SIG_MODE_DETACH,
 							input, probe, &probe_result, &error));
 			g_assert_no_error (error);
@@ -312,7 +312,7 @@ test_gpgme_handles (void)
 	}
 	gpgme_set_armor (ctx, 0);
 	gpgme_set_textmode (ctx, 0);
-	g_mime_stream_reset (input);
+	g_mime_stream_reset (input, NULL, NULL);
 	g_assert_true (g_mime_gpgme_sign (ctx, GPGME_SIG_MODE_DETACH,
 					input, signature, &signed_result, &error));
 	g_assert_no_error (error);
@@ -321,14 +321,14 @@ test_gpgme_handles (void)
 	/* The API already returns a retained result; callers may take more refs. */
 	gpgme_result_ref (signed_result);
 	gpgme_result_unref (signed_result);
-	g_mime_stream_reset (input);
-	g_mime_stream_reset (signature);
+	g_mime_stream_reset (input, NULL, NULL);
+	g_mime_stream_reset (signature, NULL, NULL);
 	g_assert_true (g_mime_gpgme_verify (ctx, input, signature, NULL, &verified, &error));
 	g_assert_no_error (error);
 	g_assert_false (get_sig_status (verified) & GPGME_SIGSUM_RED);
 	g_assert_null (verified->signatures->next);
 
-	g_mime_stream_reset (signature);
+	g_mime_stream_reset (signature, NULL, NULL);
 	g_assert_true (g_mime_gpgme_verify (ctx, bad, signature, NULL, &invalid, &error));
 	g_assert_no_error (error);
 	g_assert_true (get_sig_status (invalid) & GPGME_SIGSUM_RED);
@@ -336,18 +336,18 @@ test_gpgme_handles (void)
 	gpgme_result_unref (invalid);
 	invalid = NULL;
 
-	g_mime_stream_reset (input);
+	g_mime_stream_reset (input, NULL, NULL);
 	g_assert_true (g_mime_gpgme_encrypt (ctx, TRUE, GPGME_ENCRYPT_ALWAYS_TRUST,
 					   recipients, NULL, input, encrypted, &encrypted_result, &encrypted_sign, &error));
 	g_assert_no_error (error);
-	g_mime_stream_reset (encrypted);
+	g_mime_stream_reset (encrypted, NULL, NULL);
 	g_assert_true (g_mime_gpgme_decrypt (ctx, TRUE, encrypted, output,
 					   &decrypted_result, &decrypted_verify, &error));
 	g_assert_no_error (error);
 	g_assert_false (get_sig_status (decrypted_verify) & GPGME_SIGSUM_RED);
 
 	/* Backend failure may return retained diagnostics, never authentication. */
-	g_mime_stream_reset (bad);
+	g_mime_stream_reset (bad, NULL, NULL);
 	invalid = (gpgme_verify_result_t) GINT_TO_POINTER (1);
 	g_assert_false (g_mime_gpgme_verify (ctx, bad, NULL, output, &invalid, &error));
 	g_assert_nonnull (error);
@@ -412,8 +412,8 @@ test_export (gpgme_ctx_t ctx, const char *path)
 	
 	ostream = g_mime_stream_fs_new (fd);
 	istream = g_mime_stream_mem_new ();
-	g_mime_stream_write_to_stream (ostream, istream);
-	g_mime_stream_reset (istream);
+	g_mime_stream_write_to_stream (ostream, istream, NULL, NULL);
+	g_mime_stream_reset (istream, NULL, NULL);
 	g_object_unref (ostream);
 	
 	keys[0] = "no.user@no.domain";
@@ -512,8 +512,8 @@ pump_data_through_filter (GMimeFilter *filter, const char *path, GMimeStream *os
 	g_object_unref (filtered);
 	
 	stream = g_mime_stream_fs_open (path, O_RDONLY, 0644, NULL);
-	g_mime_stream_write_to_stream (stream, onebyte);
-	g_mime_stream_flush (onebyte);
+	g_mime_stream_write_to_stream (stream, onebyte, NULL, NULL);
+	g_mime_stream_flush (onebyte, NULL, NULL);
 	g_object_unref (onebyte);
 	g_object_unref (stream);
 }
@@ -563,10 +563,10 @@ test_openpgp_filter (GMimeFilterOpenPGP *filter, const char *path, GMimeOpenPGPD
 	filename = g_strdup_printf ("%s.openpgp-block", path);
 	if (stat (filename, &st) == -1) {
 		stream = g_mime_stream_fs_open (filename, O_RDWR | O_CREAT, 0644, NULL);
-		g_mime_stream_reset (ostream);
-		g_mime_stream_write_to_stream (ostream, stream);
-		g_mime_stream_flush (stream);
-		g_mime_stream_reset (stream);
+		g_mime_stream_reset (ostream, NULL, NULL);
+		g_mime_stream_write_to_stream (ostream, stream, NULL, NULL);
+		g_mime_stream_flush (stream, NULL, NULL);
+		g_mime_stream_reset (stream, NULL, NULL);
 	} else {
 		stream = g_mime_stream_fs_open (filename, O_RDONLY, 0644, NULL);
 	}
@@ -579,8 +579,8 @@ test_openpgp_filter (GMimeFilterOpenPGP *filter, const char *path, GMimeOpenPGPD
 	g_mime_stream_filter_add (filtered, dos2unix);
 	g_object_unref (dos2unix);
 	
-	g_mime_stream_write_to_stream (stream, GMIME_STREAM (filtered));
-	g_mime_stream_flush (GMIME_STREAM (filtered));
+	g_mime_stream_write_to_stream (stream, GMIME_STREAM (filtered), NULL, NULL);
+	g_mime_stream_flush (GMIME_STREAM (filtered), NULL, NULL);
 	g_object_unref (filtered);
 	g_object_unref (stream);
 	
@@ -676,8 +676,8 @@ int main (int argc, char **argv)
 	istream = g_mime_stream_mem_new ();
 	ostream = g_mime_stream_mem_new ();
 	
-	g_mime_stream_write_string (istream, "this is some cleartext\r\n");
-	g_mime_stream_reset (istream);
+	g_mime_stream_write_string (istream, "this is some cleartext\r\n", NULL, NULL);
+	g_mime_stream_reset (istream, NULL, NULL);
 	
 	what = "GPGME OpenPGP::sign";
 	testsuite_check ("%s", what);
@@ -687,8 +687,8 @@ int main (int argc, char **argv)
 		
 		what = "GPGME OpenPGP::verify";
 		testsuite_check ("%s", what);
-		g_mime_stream_reset (istream);
-		g_mime_stream_reset (ostream);
+		g_mime_stream_reset (istream, NULL, NULL);
+		g_mime_stream_reset (ostream, NULL, NULL);
 		test_verify (ctx, istream, ostream);
 		testsuite_check_passed ();
 	} catch (ex) {
@@ -696,7 +696,7 @@ int main (int argc, char **argv)
 	} finally;
 	
 	g_object_unref (ostream);
-	g_mime_stream_reset (istream);
+	g_mime_stream_reset (istream, NULL, NULL);
 	ostream = g_mime_stream_mem_new ();
 	
 	what = "GPGME OpenPGP::sign (detached)";
@@ -707,8 +707,8 @@ int main (int argc, char **argv)
 		
 		what = "GPGME OpenPGP::verify (detached)";
 		testsuite_check ("%s", what);
-		g_mime_stream_reset (istream);
-		g_mime_stream_reset (ostream);
+		g_mime_stream_reset (istream, NULL, NULL);
+		g_mime_stream_reset (ostream, NULL, NULL);
 		test_verify_detached (ctx, istream, ostream);
 		testsuite_check_passed ();
 	} catch (ex) {
@@ -716,7 +716,7 @@ int main (int argc, char **argv)
 	} finally;
 	
 	g_object_unref (ostream);
-	g_mime_stream_reset (istream);
+	g_mime_stream_reset (istream, NULL, NULL);
 	ostream = g_mime_stream_mem_new ();
 	
 	what = "GPGME OpenPGP::encrypt";
@@ -727,8 +727,8 @@ int main (int argc, char **argv)
 		
 		what = "GPGME OpenPGP::decrypt";
 		testsuite_check ("%s", what);
-		g_mime_stream_reset (istream);
-		g_mime_stream_reset (ostream);
+		g_mime_stream_reset (istream, NULL, NULL);
+		g_mime_stream_reset (ostream, NULL, NULL);
 		test_decrypt (ctx, FALSE, istream, ostream);
 		testsuite_check_passed ();
 	} catch (ex) {
@@ -736,7 +736,7 @@ int main (int argc, char **argv)
 	} finally;
 	
 	g_object_unref (ostream);
-	g_mime_stream_reset (istream);
+	g_mime_stream_reset (istream, NULL, NULL);
 	ostream = g_mime_stream_mem_new ();
 	
 	what = "GPGME OpenPGP::encrypt+sign";
@@ -747,8 +747,8 @@ int main (int argc, char **argv)
 		
 		what = "GPGME OpenPGP::decrypt+verify";
 		testsuite_check ("%s", what);
-		g_mime_stream_reset (istream);
-		g_mime_stream_reset (ostream);
+		g_mime_stream_reset (istream, NULL, NULL);
+		g_mime_stream_reset (ostream, NULL, NULL);
 		test_decrypt (ctx, TRUE, istream, ostream);
 		testsuite_check_passed ();
 	} catch (ex) {

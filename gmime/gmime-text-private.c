@@ -25,29 +25,17 @@
 #include <errno.h>
 #include <string.h>
 
+#include "gmime-common.h"
 #include "gmime-text-private.h"
 #include "gmime-error.h"
 #include "gmime-iconv.h"
 #include "gmime-internal.h"
 #include "gmime-reader-simd-private.h"
 
-static gboolean
-text_io_error (GMimeStream *stream, GError **error, int code, const char *operation)
-{
-	if (!_g_mime_text_stream_propagate_error (stream, error))
-		g_set_error (error, GMIME_ERROR, code ? code : GMIME_ERROR_GENERAL, "Text conversion %s failed: %s",
-			     operation, code ? g_strerror (code) : "stream did not report an error");
-	return FALSE;
-}
-
 gboolean
 _g_mime_text_write (GMimeStream *stream, const char *text, gsize length, GError **error)
 {
-	errno = 0;
-	if (_g_mime_stream_write_all (stream, text, length) < 0)
-		return text_io_error (stream, error, errno, "write");
-
-	return TRUE;
+	return _g_mime_stream_write_all (stream, text, length, NULL, error) >= 0;
 }
 
 gboolean
@@ -65,13 +53,14 @@ _g_mime_text_reader_read (GMimeTextReader *reader, GError **error)
 	while (!reader->eof) {
 		ssize_t n;
 
-		errno = 0;
 		if ((n = g_mime_stream_read (reader->stream, reader->buffer + reader->length,
-					     sizeof (reader->buffer) - reader->length)) < 0) {
-			return text_io_error (reader->stream, error, errno, "read");
+					     sizeof (reader->buffer) - reader->length, NULL, error)) < 0) {
+			return FALSE;
 		} else if (n == 0) {
-			if (!g_mime_stream_eos (reader->stream))
-				return text_io_error (reader->stream, error, EIO, "read");
+			if (!g_mime_stream_eos (reader->stream)) {
+				_g_mime_io_error (error, EIO);
+				return FALSE;
+			}
 
 			reader->eof = TRUE;
 		}
@@ -209,22 +198,18 @@ text_stream_error (TextStream *stream, int code)
 }
 
 static gboolean
-text_stream_fill (TextStream *stream, gsize maximum)
+text_stream_fill (TextStream *stream, gsize maximum, GCancellable *cancellable)
 {
 	ssize_t n;
 
-	errno = 0;
 	n = g_mime_stream_read (stream->source, stream->buffer + stream->length,
-				MIN (maximum, stream->capacity - stream->length));
-	if (n < 0) {
-		text_io_error (stream->source, &stream->error, errno, "read");
+				MIN (maximum, stream->capacity - stream->length), cancellable, &stream->error);
+	if (n < 0)
 		return FALSE;
-	}
 
 	if (n == 0) {
 		if (!g_mime_stream_eos (stream->source)) {
-			text_io_error (stream->source, &stream->error, EIO, "read");
-			errno = EIO;
+			_g_mime_io_error (&stream->error, EIO);
 			return FALSE;
 		}
 
@@ -236,7 +221,7 @@ text_stream_fill (TextStream *stream, gsize maximum)
 }
 
 static gboolean
-text_stream_detect_bom (TextStream *stream)
+text_stream_detect_bom (TextStream *stream, GCancellable *cancellable)
 {
 	const char *charset = NULL;
 	gsize skip = 0;
@@ -245,7 +230,7 @@ text_stream_detect_bom (TextStream *stream)
 
 	/* StreamReader recognizes UTF-32 before UTF-16, unlike MIME charset detection. */
 	while (stream->length < 4 && !stream->eof) {
-		if (!text_stream_fill (stream, 4 - stream->length))
+		if (!text_stream_fill (stream, 4 - stream->length, cancellable))
 			return FALSE;
 	}
 
@@ -281,25 +266,31 @@ text_stream_detect_bom (TextStream *stream)
 	return TRUE;
 }
 
+static int
+text_stream_failure (TextStream *stream, GError **error)
+{
+	if (error)
+		*error = g_error_copy (stream->error);
+	return -1;
+}
+
 static ssize_t
-text_stream_read (GMimeStream *base, char *buffer, size_t length)
+text_stream_read (GMimeStream *base, char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	TextStream *stream = (TextStream *) base;
 
 	if (!stream->decoding) {
-		errno = EBADF;
+		_g_mime_io_error (error, EBADF);
 		return -1;
 	}
 
-	if (stream->error) {
-		errno = EIO;
-		return -1;
-	}
+	if (stream->error)
+		return text_stream_failure (stream, error);
 
 	if (!stream->initialized) {
 		stream->initialized = TRUE;
-		if (stream->detect_bom && !text_stream_detect_bom (stream))
-			return -1;
+		if (stream->detect_bom && !text_stream_detect_bom (stream, cancellable))
+			return text_stream_failure (stream, error);
 	}
 
 	while (stream->position == stream->available && !stream->finished) {
@@ -310,8 +301,8 @@ text_stream_read (GMimeStream *base, char *buffer, size_t length)
 
 		stream->position = stream->available = 0;
 		if (stream->length == 0 && !stream->eof) {
-			if (!text_stream_fill (stream, stream->read_size))
-				return -1;
+			if (!text_stream_fill (stream, stream->read_size, cancellable))
+				return text_stream_failure (stream, error);
 
 			inleft = stream->length;
 		}
@@ -329,22 +320,22 @@ text_stream_read (GMimeStream *base, char *buffer, size_t length)
 
 		if (result != (gsize) -1 && result > 0) {
 			text_stream_error (stream, EILSEQ);
-			return -1;
+			return text_stream_failure (stream, error);
 		}
 
 		if (result == (gsize) -1 && code != E2BIG) {
 			if (code != EINVAL || stream->eof) {
 				text_stream_error (stream, code);
-				return -1;
+				return text_stream_failure (stream, error);
 			}
 
 			if (stream->length == stream->capacity) {
 				text_stream_error (stream, EILSEQ);
-				return -1;
+				return text_stream_failure (stream, error);
 			}
 
-			if (!text_stream_fill (stream, stream->read_size))
-				return -1;
+			if (!text_stream_fill (stream, stream->read_size, cancellable))
+				return text_stream_failure (stream, error);
 		} else if (result != (gsize) -1 && stream->eof && stream->length == 0) {
 			/* Flush decoder state in a separate call after the last input bytes. */
 			if (inbuf == stream->buffer)
@@ -360,7 +351,7 @@ text_stream_read (GMimeStream *base, char *buffer, size_t length)
 }
 
 static gboolean
-text_stream_preamble (TextStream *stream)
+text_stream_preamble (TextStream *stream, GCancellable *cancellable)
 {
 	if (stream->initialized)
 		return TRUE;
@@ -368,11 +359,11 @@ text_stream_preamble (TextStream *stream)
 	stream->initialized = TRUE;
 
 	return !stream->preamble_length ||
-	       _g_mime_text_write (stream->source, stream->preamble, stream->preamble_length, &stream->error);
+	       _g_mime_stream_write_all (stream->source, stream->preamble, stream->preamble_length, cancellable, &stream->error) >= 0;
 }
 
 static gboolean
-text_stream_encode (TextStream *stream, gboolean flush)
+text_stream_encode (TextStream *stream, gboolean flush, GCancellable *cancellable)
 {
 	for (;;) {
 		char *inbuf = stream->buffer, *outbuf = stream->converted;
@@ -395,8 +386,8 @@ text_stream_encode (TextStream *stream, gboolean flush)
 		if (result == (gsize) -1 && code != E2BIG && (code != EINVAL || flush))
 			return text_stream_error (stream, code);
 
-		if (!_g_mime_text_write (stream->source, stream->converted, sizeof (stream->converted) - outleft,
-					 &stream->error))
+		if (_g_mime_stream_write_all (stream->source, stream->converted, sizeof (stream->converted) - outleft,
+					      cancellable, &stream->error) < 0)
 			return FALSE;
 
 		if (result != (gsize) -1 || code == EINVAL)
@@ -405,27 +396,25 @@ text_stream_encode (TextStream *stream, gboolean flush)
 }
 
 static ssize_t
-text_stream_write (GMimeStream *base, const char *buffer, size_t length)
+text_stream_write (GMimeStream *base, const char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	TextStream *stream = (TextStream *) base;
 	gsize total = length;
 
 	if (stream->decoding || stream->finished || length > G_MAXSSIZE) {
-		errno = stream->decoding || stream->finished ? EBADF : EOVERFLOW;
+		_g_mime_io_error (error, stream->decoding || stream->finished ? EBADF : EOVERFLOW);
 		return -1;
 	}
 
-	if (stream->error || !text_stream_preamble (stream)) {
-		errno = EIO;
-		return -1;
-	}
+	if (stream->error || !text_stream_preamble (stream, cancellable))
+		return text_stream_failure (stream, error);
 
 	while (length > 0) {
 		gsize n = MIN (length, stream->capacity - stream->length);
 
 		if (n == 0) {
 			text_stream_error (stream, EILSEQ);
-			return -1;
+			return text_stream_failure (stream, error);
 		}
 
 		memcpy (stream->buffer + stream->length, buffer, n);
@@ -433,43 +422,38 @@ text_stream_write (GMimeStream *base, const char *buffer, size_t length)
 		buffer += n;
 		length -= n;
 
-		if (!text_stream_encode (stream, FALSE))
-			return -1;
+		if (!text_stream_encode (stream, FALSE, cancellable))
+			return text_stream_failure (stream, error);
 	}
 
 	return total;
 }
 
 static int
-text_stream_flush (GMimeStream *base)
+text_stream_flush (GMimeStream *base, GCancellable *cancellable, GError **error)
 {
 	TextStream *stream = (TextStream *) base;
 
 	if (stream->decoding)
 		return 0;
 
-	if (stream->error || !text_stream_preamble (stream))
-		return -1;
+	if (stream->error || !text_stream_preamble (stream, cancellable))
+		return text_stream_failure (stream, error);
 
 	if (stream->length) {
 		text_stream_error (stream, EINVAL);
-		return -1;
+		return text_stream_failure (stream, error);
 	}
 
-	if (!text_stream_encode (stream, TRUE))
-		return -1;
-
-	errno = 0;
-	if (g_mime_stream_flush (stream->source) < 0) {
-		text_io_error (stream->source, &stream->error, errno, "flush");
-		return -1;
-	}
+	if (!text_stream_encode (stream, TRUE, cancellable) ||
+	    g_mime_stream_flush (stream->source, cancellable, &stream->error) < 0)
+		return text_stream_failure (stream, error);
 
 	return 0;
 }
 
 static int
-text_stream_close (GMimeStream *base)
+text_stream_close (GMimeStream *base, GCancellable *cancellable, GError **error)
 {
 	/* The wrapper never closes or flushes a caller-owned stream on disposal. */
 	((TextStream *) base)->finished = TRUE;
@@ -516,24 +500,6 @@ text_stream_init (TextStream *stream)
 {
 	stream->cd = (iconv_t) -1;
 	g_mime_stream_construct ((GMimeStream *) stream, 0, -1);
-}
-
-gboolean
-_g_mime_text_stream_propagate_error (GMimeStream *base, GError **error)
-{
-	TextStream *stream;
-
-	if (!G_TYPE_CHECK_INSTANCE_TYPE (base, text_stream_get_type ()))
-		return FALSE;
-
-	stream = (TextStream *) base;
-	if (!stream->error)
-		return FALSE;
-
-	g_clear_error (error);
-	g_propagate_error (error, g_error_copy (stream->error));
-
-	return TRUE;
 }
 
 GMimeStream *

@@ -78,13 +78,13 @@ g_mime_entity_get_autocrypt_headers (GMimeEntity *mime_part, GDateTime *effectiv
 
 /* GMimeWriter */
 G_GNUC_INTERNAL ssize_t _g_mime_writer_write (GMimeEntity *entity, GMimeFormatOptions *options,
-					    gboolean content_only, GMimeStream *stream);
+					    gboolean content_only, GMimeStream *stream, GCancellable *cancellable, GError **error);
 G_GNUC_INTERNAL ssize_t _g_mime_writer_write_for_signature (GMimeEntity *entity, GMimeFormatOptions *options,
-							  GMimeStream *stream);
+							  GMimeStream *stream, GCancellable *cancellable, GError **error);
 G_GNUC_INTERNAL ssize_t _g_mime_part_write_content (GMimePart *part, GMimeFormatOptions *options,
-						  GMimeStream *stream, gboolean ensure_newline);
+						  GMimeStream *stream, gboolean ensure_newline, GCancellable *cancellable, GError **error);
 G_GNUC_INTERNAL ssize_t _g_mime_message_write_headers (GMimeEntity *message, GMimeFormatOptions *options,
-						    GMimeStream *stream);
+						    GMimeStream *stream, GCancellable *cancellable, GError **error);
 G_GNUC_INTERNAL GPtrArray *_g_mime_message_merge_headers (GMimeMessage *message);
 G_GNUC_INTERNAL gboolean _g_mime_entity_ends_with_delimiter_newline (GMimeEntity *entity, gboolean anonymize);
 
@@ -98,15 +98,15 @@ G_GNUC_INTERNAL void _g_mime_parser_options_warn (GMimeParserOptions *options, g
 
 /* GMimeParser */
 G_GNUC_INTERNAL GMimeEntity *_g_mime_entity_new_for_parser (const char *type, const char *subtype);
-G_GNUC_INTERNAL GMimeStream *_g_mime_parser_read_to_eos (GMimeParser *parser, GError **error);
+G_GNUC_INTERNAL GMimeStream *_g_mime_parser_read_to_eos (GMimeParser *parser, GCancellable *cancellable, GError **error);
 G_GNUC_INTERNAL GMimeEntity *_g_mime_parser_load (GMimeParserOptions *options, GMimeStream *stream,
-						GMimeContentStorage storage, gboolean message, GError **error);
+						GMimeContentStorage storage, gboolean message, GCancellable *cancellable, GError **error);
 G_GNUC_INTERNAL GMimeEntity *_g_mime_parser_load_from_file (GMimeParserOptions *options, const char *filename,
-							  gboolean message, GError **error);
+							  gboolean message, GCancellable *cancellable, GError **error);
 
 /* GMimeHeader */
 G_GNUC_INTERNAL char *_g_mime_header_dup_raw_value (GMimeHeader *header);
-G_GNUC_INTERNAL GBytes *_g_mime_header_get_formatted_value (GMimeHeader *header, GMimeFormatOptions *options);
+G_GNUC_INTERNAL GBytes *_g_mime_header_get_formatted_value (GMimeHeader *header, GMimeFormatOptions *options, GError **error);
 G_GNUC_INTERNAL GMimeContentEncoding _g_mime_header_get_content_encoding (GMimeHeader *header);
 /* Takes ownership of options. */
 G_GNUC_INTERNAL GMimeHeader *_g_mime_header_new_from_reader (GMimeParserOptions *options, const guint8 *buffer,
@@ -124,7 +124,7 @@ G_GNUC_INTERNAL void _g_mime_header_list_append (GMimeHeaderList *headers, const
 						 const char *raw_value, gint64 offset);
 G_GNUC_INTERNAL void _g_mime_header_list_set (GMimeHeaderList *headers, const char *name, const char *raw_value);
 G_GNUC_INTERNAL ssize_t _g_mime_header_list_write_to_stream (GMimeHeaderList *headers, GMimeFormatOptions *options,
-							  GMimeStream *stream);
+							  GMimeStream *stream, GCancellable *cancellable, GError **error);
 
 /* GMimeContentEncoding */
 G_GNUC_INTERNAL GMimeContentEncoding _g_mime_content_encoding_parse (const char *text, gsize length);
@@ -133,7 +133,7 @@ G_GNUC_INTERNAL GMimeContentEncoding _g_mime_content_encoding_parse (const char 
 G_GNUC_INTERNAL GMimeContent *_g_mime_content_new_take_stream (GMimeStream *stream, GMimeContentEncoding encoding);
 
 /* GMimeStream */
-G_GNUC_INTERNAL ssize_t _g_mime_stream_write_all (GMimeStream *stream, const char *buffer, size_t len);
+G_GNUC_INTERNAL ssize_t _g_mime_stream_write_all (GMimeStream *stream, const char *buffer, size_t len, GCancellable *cancellable, GError **error);
 
 /* GMimeStreamFilter */
 G_GNUC_INTERNAL ssize_t _g_mime_stream_filter_get_written (GMimeStreamFilter *stream);

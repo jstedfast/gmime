@@ -61,7 +61,8 @@ struct _GMimeEntityClass {
 	char *       (* get_headers)   (GMimeEntity *object, GMimeFormatOptions *options);
 
 	ssize_t      (* write_to_stream) (GMimeEntity *object, GMimeFormatOptions *options,
-					  gboolean content_only, GMimeStream *stream);
+					  gboolean content_only, GMimeStream *stream,
+					  GCancellable *cancellable, GError **error);
 
 	void         (* accept) (GMimeEntity *object, GMimeVisitor *visitor);
 
@@ -87,12 +88,14 @@ void g_mime_entity_register_type (const char *type, const char *subtype, GType o
 GMimeEntity *g_mime_entity_new (GMimeParserOptions *options, GMimeContentType *content_type);
 GMimeEntity *g_mime_entity_new_type (GMimeParserOptions *options, const char *type, const char *subtype);
 
-GMimeEntity *g_mime_entity_load (GMimeParserOptions *options, GMimeStream *stream, GError **error);
+GMimeEntity *g_mime_entity_load (GMimeParserOptions *options, GMimeStream *stream,
+				 GCancellable *cancellable, GError **error);
 GMimeEntity *g_mime_entity_load_with_storage (GMimeParserOptions *options, GMimeStream *stream,
-					    GMimeContentStorage storage, GError **error);
-GMimeEntity *g_mime_entity_load_from_file (GMimeParserOptions *options, const char *filename, GError **error);
+					    GMimeContentStorage storage, GCancellable *cancellable, GError **error);
+GMimeEntity *g_mime_entity_load_from_file (GMimeParserOptions *options, const char *filename,
+					   GCancellable *cancellable, GError **error);
 GMimeEntity *g_mime_entity_load_with_content_type (GMimeParserOptions *options, GMimeContentType *content_type,
-						 GMimeStream *content, GError **error);
+						 GMimeStream *content, GCancellable *cancellable, GError **error);
 
 void g_mime_entity_set_content_type (GMimeEntity *object, GMimeContentType *content_type);
 GMimeContentType *g_mime_entity_get_content_type (GMimeEntity *object);
@@ -130,12 +133,12 @@ GMimeHeaderList *g_mime_entity_get_header_list (GMimeEntity *object);
 
 char *g_mime_entity_get_headers (GMimeEntity *object, GMimeFormatOptions *options);
 
-ssize_t g_mime_entity_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options, GMimeStream *stream);
-ssize_t g_mime_entity_write_content_to_stream (GMimeEntity *object, GMimeFormatOptions *options, GMimeStream *stream);
+ssize_t g_mime_entity_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options, GMimeStream *stream, GCancellable *cancellable, GError **error);
+ssize_t g_mime_entity_write_content_to_stream (GMimeEntity *object, GMimeFormatOptions *options, GMimeStream *stream, GCancellable *cancellable, GError **error);
 gboolean g_mime_entity_write_to_file (GMimeEntity *object, GMimeFormatOptions *options,
-				    const char *filename, GError **error);
+				    const char *filename, GCancellable *cancellable, GError **error);
 gboolean g_mime_entity_write_content_to_file (GMimeEntity *object, GMimeFormatOptions *options,
-					    const char *filename, GError **error);
+					    const char *filename, GCancellable *cancellable, GError **error);
 char *g_mime_entity_to_string (GMimeEntity *object, GMimeFormatOptions *options);
 
 gboolean g_mime_entity_prepare (GMimeEntity *object, GMimeEncodingConstraint constraint, GError **error);

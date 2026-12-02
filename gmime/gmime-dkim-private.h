@@ -30,7 +30,7 @@ G_GNUC_INTERNAL GMimeHeader *_g_mime_dkim_create_header (const char *field, GErr
 G_GNUC_INTERNAL GHashTable *_g_mime_dkim_parse_tags (const char *raw, GError **error);
 G_GNUC_INTERNAL GBytes *_g_mime_dkim_decode_base64 (const char *text);
 G_GNUC_INTERNAL gboolean _g_mime_dkim_valid_domain (const char *text, gboolean selector);
-G_GNUC_INTERNAL char *_g_mime_dkim_strip_b (const char *raw);
+G_GNUC_INTERNAL char *_g_mime_dkim_strip_b (const char *raw, GError **error);
 G_GNUC_INTERNAL void _g_mime_dkim_hash_header (GChecksum *sum, const char *raw, gboolean relaxed, gboolean crlf);
 
 /* Write body chunks, then finish the digest once. */

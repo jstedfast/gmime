@@ -19,6 +19,7 @@
  */
 
 #include <config.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <gmime/gmime.h>
@@ -82,20 +83,28 @@ attachment (Fixture *f, int method, const char *name)
 }
 
 /* Deliberately destroy the input before inspecting the converted message. */
-static GMimeTnefConversionResult *
-finish (Fixture *f, GMimeTnefConversionOptions *opts)
+static GMimeTnefMessage *
+load_fixture (Fixture *f)
 {
 	GError *error = NULL;
 	GMimeTnefMessage *source;
-	GMimeTnefConversionResult *result;
 	g_assert_true (g_mime_tnef_writer_close (f->writer, &error));
 	g_assert_no_error (error);
 	g_object_unref (f->writer);
-	g_mime_stream_reset (f->stream);
+	g_mime_stream_reset (f->stream, NULL, NULL);
 	source = g_mime_tnef_message_load (f->stream, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (source);
 	g_object_unref (f->stream);
+	return source;
+}
+
+static GMimeTnefConversionResult *
+finish (Fixture *f, GMimeTnefConversionOptions *opts)
+{
+	GError *error = NULL;
+	GMimeTnefMessage *source = load_fixture (f);
+	GMimeTnefConversionResult *result;
 	result = g_mime_tnef_message_convert_to_mime (source, opts, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (result);
@@ -117,7 +126,7 @@ assert_content (GMimeEntity *entity, const char *expected, gsize n)
 	GMimeStream *stream = g_mime_stream_mem_new ();
 	GMimeContent *content = g_mime_part_get_content (GMIME_PART (entity));
 	GByteArray *bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
-	g_assert_cmpint (g_mime_content_write_to_stream (content, stream), ==, n);
+	g_assert_cmpint (g_mime_content_write_to_stream (content, stream, NULL, NULL), ==, n);
 	g_assert_cmpmem (bytes->data, bytes->len, expected, n);
 	g_object_unref (stream);
 }
@@ -542,10 +551,10 @@ static GMimeStream *
 ole_image (GMimeTnefAttachment *a, gpointer data)
 {
 	Callbacks *calls = data;
-	GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("xxGIF89a", 8);
+	GMimeStream *stream = g_mime_stream_mem_new_with_buffer ("xxGIF89a", 8, NULL);
 	g_assert_cmpint (g_mime_tnef_attachment_get_method (a), ==, GMIME_TNEF_ATTACH_METHOD_OLE);
 	calls->renders++;
-	g_mime_stream_seek (stream, 2, GMIME_STREAM_SEEK_SET);
+	g_mime_stream_seek (stream, 2, GMIME_STREAM_SEEK_SET, NULL, NULL);
 	return stream;
 }
 
@@ -553,6 +562,36 @@ static void
 count_destroy (gpointer data)
 {
 	((Callbacks *) data)->destroyed++;
+}
+
+static GMimeStream *
+closed_image (GMimeTnefAttachment *attachment, gpointer data)
+{
+	GMimeStream *stream = g_mime_stream_mem_new ();
+	g_mime_stream_close (stream, NULL, NULL);
+	return stream;
+}
+
+static void
+test_ole_stream_error (void)
+{
+	Fixture f;
+	GMimeTnefPropertyWriter *pw;
+	GMimeTnefMessage *source;
+	GMimeTnefConversionOptions *options = g_mime_tnef_conversion_options_new ();
+	GError *error = NULL;
+
+	start (&f);
+	pw = attachment (&f, 6, "object");
+	binary (pw, TAG (ATTACH_DATA_BIN), "OLE", 3);
+	end_props (pw);
+	source = load_fixture (&f);
+	g_mime_tnef_conversion_options_set_ole_object_converter (options, closed_image, NULL, NULL);
+	g_assert_null (g_mime_tnef_message_convert_to_mime (source, options, &error));
+	g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EBADF));
+	g_clear_error (&error);
+	g_mime_tnef_conversion_options_unref (options);
+	g_object_unref (source);
 }
 
 static void
@@ -571,8 +610,8 @@ test_rtf_callbacks (void)
 	pw = g_mime_tnef_writer_open_property_writer (f.writer, ATTR (MAPI_PROPERTIES), NULL);
 	g_assert_true (g_mime_tnef_property_writer_write_property_tag (pw, TAG (RTF_COMPRESSED), NULL));
 	rtf = g_mime_tnef_property_writer_open_rtf_compressed_stream (pw, TRUE, NULL);
-	g_assert_cmpint (g_mime_stream_write_string (rtf, "{\\rtf1\\ansi A\\objattph B\\objattph C}"), >, 0);
-	g_assert_cmpint (g_mime_stream_close (rtf), ==, 0);
+	g_assert_cmpint (g_mime_stream_write_string (rtf, "{\\rtf1\\ansi A\\objattph B\\objattph C}", NULL, NULL), >, 0);
+	g_assert_cmpint (g_mime_stream_close (rtf, NULL, NULL), ==, 0);
 	g_object_unref (rtf);
 	end_props (pw);
 	pw = attachment (&f, 6, "object");
@@ -741,8 +780,8 @@ test_body_precedence (void)
 		g_assert_true (g_mime_tnef_property_writer_write_value_boolean (properties, cases[index].sync, NULL));
 		g_assert_true (g_mime_tnef_property_writer_write_property_tag (properties, TAG (RTF_COMPRESSED), NULL));
 		rtf = g_mime_tnef_property_writer_open_rtf_compressed_stream (properties, index % 2, NULL);
-		g_assert_cmpint (g_mime_stream_write_string (rtf, "{\\rtf1\\ansi RTF property}"), >, 0);
-		g_assert_cmpint (g_mime_stream_close (rtf), ==, 0);
+		g_assert_cmpint (g_mime_stream_write_string (rtf, "{\\rtf1\\ansi RTF property}", NULL, NULL), >, 0);
+		g_assert_cmpint (g_mime_stream_close (rtf, NULL, NULL), ==, 0);
 		g_object_unref (rtf);
 		end_props (properties);
 
@@ -995,8 +1034,8 @@ describe_entity (GString *description, GMimeEntity *entity, guint depth, const c
 		}
 
 		g_assert_nonnull (content);
-		g_assert_cmpint (g_mime_content_write_to_stream (content, GMIME_STREAM (output)), >=, 0);
-		g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (output)), ==, 0);
+		g_assert_cmpint (g_mime_content_write_to_stream (content, GMIME_STREAM (output), NULL, NULL), >=, 0);
+		g_assert_cmpint (g_mime_stream_flush (GMIME_STREAM (output), NULL, NULL), ==, 0);
 		bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (memory));
 		if (g_mime_content_type_is_type (g_mime_entity_get_content_type (entity), "text", "calendar")) {
 			normalized = normalize_calendar (bytes);
@@ -1119,6 +1158,7 @@ main (int argc, char **argv)
 	g_test_add_func ("/tnef/conversion/inline-and-headers", test_inline_and_headers);
 	g_test_add_func ("/tnef/conversion/losses", test_losses);
 	g_test_add_func ("/tnef/conversion/rtf-callbacks", test_rtf_callbacks);
+	g_test_add_func ("/tnef/conversion/ole-stream-error", test_ole_stream_error);
 	result = g_test_run ();
 	g_mime_shutdown ();
 	return result;

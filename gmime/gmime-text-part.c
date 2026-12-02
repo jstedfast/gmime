@@ -24,7 +24,6 @@
 #endif
 
 #include <stdio.h>
-#include <errno.h>
 #include <sys/types.h>
 #include <string.h>
 
@@ -454,10 +453,11 @@ g_mime_text_part_set_text (GMimeTextPart *mime_part, const char *text)
 	default: charset = "utf-8"; break;
 	}
 	
+	if (!(stream = g_mime_stream_mem_new_with_buffer (text, len, NULL)))
+		return;
+
 	content_type = g_mime_entity_get_content_type ((GMimeEntity *) mime_part);
 	g_mime_content_type_set_parameter (content_type, "charset", charset);
-	
-	stream = g_mime_stream_mem_new_with_buffer (text, len);
 	
 	if (mask.level == 1) {
 		filtered = g_mime_stream_filter_new (stream);
@@ -508,8 +508,7 @@ g_mime_text_part_set_text (GMimeTextPart *mime_part, const char *text)
  * the requested charset. Unsupported charsets, invalid UTF-8, and text that
  * cannot be represented return a %G_CONVERT_ERROR without changing the part.
  * Managed custom encoders and replacement fallbacks are not supported.
- * Converted content exceeding the #GMimeStreamMem limit reports %GMIME_ERROR
- * with EOVERFLOW.
+ * Converted content exceeding the #GMimeStreamMem limit reports %G_IO_ERROR.
  *
  * Returns: %TRUE on success, or %FALSE on failure.
  **/
@@ -530,17 +529,15 @@ g_mime_text_part_set_text_with_charset (GMimeTextPart *mime_part, const char *ch
 	if (!(bytes = _g_mime_charset_encode_text (charset, text, &length, &name, error)))
 		return FALSE;
 
-	if (length > G_MAXUINT) {
-		g_set_error_literal (error, GMIME_ERROR, EOVERFLOW, "Text content exceeds the native memory stream limit");
-		g_free (bytes);
+	/* Prepare owned bytes before publishing either change: inputs may be
+	 * borrowed from the part, and conversion failures must leave it intact. */
+	stream = g_mime_stream_mem_new_with_buffer (bytes, length, error);
+	g_free (bytes);
+
+	if (!stream) {
 		g_free (name);
 		return FALSE;
 	}
-
-	/* Prepare owned bytes before publishing either change: inputs may be
-	 * borrowed from the part, and conversion failures must leave it intact. */
-	stream = g_mime_stream_mem_new_with_buffer (bytes, length);
-	g_free (bytes);
 
 	content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	g_object_unref (stream);
@@ -560,7 +557,6 @@ text_part_decode_content (GMimeTextPart *mime_part, GError **error)
 {
 	GMimeContent *content;
 	GMimeStream *stream;
-	int errsv;
 
 	if (!(content = g_mime_part_get_content ((GMimePart *) mime_part)))
 		return g_mime_stream_mem_new ();
@@ -573,15 +569,10 @@ text_part_decode_content (GMimeTextPart *mime_part, GError **error)
 
 	g_object_ref (content);
 	stream = g_mime_stream_mem_new ();
-	errno = 0;
 
-	if (g_mime_content_decode_to_stream (content, stream) == -1) {
-		errsv = errno;
+	if (g_mime_content_decode_to_stream (content, stream, NULL, error) == -1) {
 		g_object_unref (content);
 		g_object_unref (stream);
-		g_set_error (error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-			     "Failed to decode text content: %s",
-			     errsv ? g_strerror (errsv) : "unknown I/O error");
 		return NULL;
 	}
 
@@ -635,32 +626,6 @@ text_part_decode_text (GByteArray *buffer, iconv_t decoder, const char *fallback
 	g_free (text);
 
 	return normalized;
-}
-
-static GMimeStream *
-text_part_open_content (GMimeContent *content, GError **error)
-{
-	GMimeStream *stream;
-	int errsv;
-
-	if (!g_mime_content_get_stream (content)) {
-		g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION,
-				     "Cannot detect text encoding without a backing stream");
-		return NULL;
-	}
-
-	errno = 0;
-	stream = g_mime_content_open (content);
-	errsv = errno;
-
-	if (!stream) {
-		g_set_error (error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-			     "Failed to open text content: %s",
-			     errsv ? g_strerror (errsv) : "unknown I/O error");
-		return NULL;
-	}
-
-	return stream;
 }
 
 static char *
@@ -770,7 +735,10 @@ text_part_detect_html_charset (const char *bytes, gsize length, gboolean *replac
 
 	/* Limit processing to the first 1024 transfer-decoded bytes. Latin-1
 	 * keeps the prescan independent of the charset it is trying to find. */
-	stream = g_mime_stream_mem_new_with_buffer (length ? bytes : "", MIN (length, HTML_CHARSET_SCAN_LENGTH));
+	stream = g_mime_stream_mem_new_with_buffer (length ? bytes : "", MIN (length, HTML_CHARSET_SCAN_LENGTH), error);
+	if (!stream)
+		return NULL;
+
 	tokenizer = g_mime_html_tokenizer_new_with_charset (stream, "iso-8859-1", FALSE,
 							 HTML_CHARSET_SCAN_LENGTH, error);
 	g_object_unref (stream);
@@ -850,7 +818,7 @@ text_part_detect_html_charset (const char *bytes, gsize length, gboolean *replac
  * stream, not the content's decode-to-stream override. Source-backed content
  * must remain open and unchanged.
  *
- * Stream failures report %GMIME_ERROR; operational charset resolution
+ * Stream failures propagate the stream's error; operational charset resolution
  * failures report %G_CONVERT_ERROR. Both outputs are cleared on failure.
  * Neither headers nor content bytes are modified. Free @charset with g_free().
  *
@@ -868,7 +836,6 @@ g_mime_text_part_try_detect_encoding (GMimeTextPart *mime_part, char **charset,
 	const char *bom;
 	gsize length = 0;
 	ssize_t nread;
-	int errsv;
 
 	g_return_val_if_fail (charset != NULL, FALSE);
 
@@ -906,7 +873,7 @@ g_mime_text_part_try_detect_encoding (GMimeTextPart *mime_part, char **charset,
 
 	g_object_ref (content);
 
-	if (!(stream = text_part_open_content (content, error))) {
+	if (!(stream = g_mime_content_open (content, error))) {
 		g_object_unref (content);
 		return FALSE;
 	}
@@ -920,20 +887,10 @@ g_mime_text_part_try_detect_encoding (GMimeTextPart *mime_part, char **charset,
 		if (confidence)
 			*confidence = GMIME_TEXT_ENCODING_CONFIDENCE_CERTAIN;
 	} else if (!local_error && g_mime_text_part_is_html (mime_part) &&
-		   (stream = text_part_open_content (content, &local_error))) {
+		   (stream = g_mime_content_open (content, &local_error))) {
 		while (length < sizeof (buffer)) {
-			errno = 0;
-			nread = g_mime_stream_read (stream, buffer + length, sizeof (buffer) - length);
-
-			if (nread == -1) {
-				errsv = errno;
-				g_set_error (&local_error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-					     "Failed to read HTML text content: %s",
-					     errsv ? g_strerror (errsv) : "unknown I/O error");
-				break;
-			}
-
-			if (!nread)
+			nread = g_mime_stream_read (stream, buffer + length, sizeof (buffer) - length, NULL, &local_error);
+			if (nread <= 0)
 				break;
 
 			length += nread;
@@ -977,7 +934,7 @@ g_mime_text_part_try_detect_encoding (GMimeTextPart *mime_part, char **charset,
  * of replacing or dropping bytes. Embedded NUL characters cannot be returned
  * by this native string API and report %G_CONVERT_ERROR_EMBEDDED_NUL.
  * Missing backing streams report %GMIME_ERROR_INVALID_OPERATION; I/O failures
- * report %GMIME_ERROR with the stream's errno or %GMIME_ERROR_GENERAL.
+ * propagate the content or stream error.
  * No failure returns partial text.
  *
  * Headers and content are unchanged. Decoding honors content stream-copy
@@ -1169,14 +1126,17 @@ g_mime_text_part_get_text (GMimeTextPart *mime_part)
 		g_mime_stream_filter_add (filtered, filter);
 		g_object_unref (filter);
 		
-		g_mime_content_decode_to_stream (content, (GMimeStream *) filtered);
-		g_mime_stream_flush ((GMimeStream *) filtered);
+		g_mime_content_decode_to_stream (content, (GMimeStream *) filtered, NULL, NULL);
+		g_mime_stream_flush ((GMimeStream *) filtered, NULL, NULL);
 		g_object_unref (filtered);
 	} else {
-		g_mime_content_decode_to_stream (content, stream);
+		g_mime_content_decode_to_stream (content, stream, NULL, NULL);
 	}
 	
-	g_mime_stream_write (stream, "", 1);
+	if (g_mime_stream_write (stream, "", 1, NULL, NULL) != 1) {
+		g_object_unref (stream);
+		return NULL;
+	}
 	
 	buf = g_mime_stream_mem_get_byte_array ((GMimeStreamMem *) stream);
 	g_mime_stream_mem_set_owner ((GMimeStreamMem *) stream, FALSE);

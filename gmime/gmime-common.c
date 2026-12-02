@@ -29,34 +29,171 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <limits.h>
 
 #include "gmime-table-private.h"
 #include "gmime-common.h"
 
-int
-_g_mime_close_fd (int *fd, gboolean owner)
+gboolean
+_g_mime_io_cancelled (GCancellable *cancellable, GError **error)
 {
-	int descriptor = *fd;
+	if (!g_cancellable_set_error_if_cancelled (cancellable, error))
+		return FALSE;
+
+#ifdef ECANCELED
+	errno = ECANCELED;
+#else
+	errno = EINTR;
+#endif
+	return TRUE;
+}
+
+void
+_g_mime_io_error (GError **error, int errsv)
+{
+	if (error && !*error)
+		g_set_error_literal (error, G_IO_ERROR, g_io_error_from_errno (errsv), g_strerror (errsv));
+	errno = errsv;
+}
+
+static gboolean
+wait_fd (int fd, gushort events, GCancellable *cancellable, GError **error)
+{
+	if (!cancellable)
+		return TRUE;
+
+	if (_g_mime_io_cancelled (cancellable, error))
+		return FALSE;
+
+#ifdef G_OS_UNIX
+	GPollFD fds[2] = { { fd, events, 0 } };
+	int flags, ret, saved_errno;
+	gboolean have_cancel_fd;
+
+	do {
+		flags = fcntl (fd, F_GETFL);
+	} while (flags == -1 && errno == EINTR && !_g_mime_io_cancelled (cancellable, error));
+
+	if (flags == -1) {
+		_g_mime_io_error (error, errno);
+		return FALSE;
+	}
+
+	/* A nonblocking caller expects EAGAIN immediately. Also let read/write
+	 * report EBADF for a wrong-direction descriptor instead of waiting. */
+	if ((flags & O_NONBLOCK) ||
+	    (events == G_IO_IN && (flags & O_ACCMODE) == O_WRONLY) ||
+	    (events == G_IO_OUT && (flags & O_ACCMODE) == O_RDONLY))
+		return TRUE;
+
+	have_cancel_fd = g_cancellable_make_pollfd (cancellable, &fds[1]);
+
+	do {
+		/* If no descriptor is available, check cancellation periodically. */
+		ret = g_poll (fds, have_cancel_fd ? 2 : 1, have_cancel_fd ? -1 : 100);
+		saved_errno = errno;
+
+		if (_g_mime_io_cancelled (cancellable, error)) {
+			ret = -1;
+			saved_errno = errno;
+			break;
+		}
+	} while (ret == 0 || (ret == -1 && saved_errno == EINTR));
+
+	if (have_cancel_fd)
+		g_cancellable_release_fd (cancellable);
+
+	if (ret < 0)
+		_g_mime_io_error (error, saved_errno);
+
+	return ret >= 0;
+#else
+	/* CRT descriptors are not pollable Windows handles. */
+	return TRUE;
+#endif
+}
+
+ssize_t
+_g_mime_read_fd (int fd, char *buf, size_t len, GCancellable *cancellable, GError **error)
+{
+	ssize_t n;
+
+	do {
+		if (len && !wait_fd (fd, G_IO_IN, cancellable, error))
+			return -1;
+		n = read (fd, buf, len);
+	} while (n == -1 && errno == EINTR);
+
+	if (n < 0)
+		_g_mime_io_error (error, errno);
+
+	return n;
+}
+
+ssize_t
+_g_mime_write_fd (int fd, const char *buf, size_t len, GCancellable *cancellable, GError **error)
+{
+	size_t written = 0, chunk = len;
+	ssize_t n;
+
+#ifdef G_OS_UNIX
+	struct stat st;
+
+	/* Poll guarantees readiness, not room for an arbitrarily large write.
+	 * Don't enter an uninterruptible large write on a pipe or socket. */
+	if (cancellable && (fstat (fd, &st) < 0 || !S_ISREG (st.st_mode)))
+		chunk = MIN (chunk, _POSIX_PIPE_BUF);
+#endif
+
+	do {
+		if (len && !wait_fd (fd, G_IO_OUT, cancellable, written ? NULL : error))
+			return written ? (ssize_t) written : -1;
+
+		if ((n = write (fd, buf + written, MIN (len - written, chunk))) < 0) {
+			if (errno == EINTR)
+				continue;
+
+			_g_mime_io_error (written ? NULL : error, errno);
+			return written ? (ssize_t) written : -1;
+		}
+
+		if (!n && len) {
+			_g_mime_io_error (written ? NULL : error, EIO);
+			return written ? (ssize_t) written : -1;
+		}
+
+		written += n;
+	} while (written < len);
+
+	return (ssize_t) written;
+}
+
+int
+_g_mime_close_fd (int *fd, gboolean owner, GError **error)
+{
+	int descriptor = *fd, rv;
 
 	*fd = -1;
+
 	if (descriptor == -1 || !owner)
 		return 0;
 
 #ifdef POSIX_CLOSE_RESTART
-	return posix_close (descriptor, 0);
+	rv = posix_close (descriptor, 0);
 #elif defined (__hpux)
 	/* HP-UX leaves the descriptor open on EINTR. */
-	int rv;
-
 	do {
 		rv = close (descriptor);
 	} while (rv == -1 && errno == EINTR);
-
-	return rv;
 #else
 	/* On Linux the number can already have been reused after EINTR. */
-	return close (descriptor);
+	rv = close (descriptor);
 #endif
+
+	if (rv < 0)
+		_g_mime_io_error (error, errno);
+
+	return rv;
 }
 
 void

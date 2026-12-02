@@ -338,7 +338,9 @@ _g_mime_html_output_header_footer (GMimeHtmlWriter *writer, const char *text, GM
 	if (format == GMIME_HEADER_FOOTER_FORMAT_HTML)
 		return g_mime_html_writer_write_markup_text (writer, text, -1, error);
 
-	input = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+	if (!(input = g_mime_stream_mem_new_with_buffer (text, strlen (text), error)))
+		return FALSE;
+
 	result = convert_body (input, writer, FALSE, FALSE, preserve_whitespace, NULL, NULL, error);
 	g_object_unref (input);
 

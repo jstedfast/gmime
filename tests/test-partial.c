@@ -52,7 +52,7 @@ streams_match (GMimeStream *expected, GMimeStream *actual)
 
 	if (priv->bound_end != -1) {
 		totalsize = priv->bound_end - priv->position;
-	} else if ((len = g_mime_stream_length (expected)) == -1) {
+	} else if ((len = g_mime_stream_length (expected, NULL, NULL)) == -1) {
 		sprintf (errstr, "Error: Unable to get length of expected stream\n");
 		goto fail;
 	} else if (len < (priv->position - priv->bound_start)) {
@@ -63,7 +63,7 @@ streams_match (GMimeStream *expected, GMimeStream *actual)
 	}
 	
 	while (totalread < totalsize) {
-		if ((n = g_mime_stream_read (expected, buf, sizeof (buf))) <= 0)
+		if ((n = g_mime_stream_read (expected, buf, sizeof (buf), NULL, NULL)) <= 0)
 			break;
 		
 		size = n;
@@ -73,7 +73,7 @@ streams_match (GMimeStream *expected, GMimeStream *actual)
 		d(fprintf (stderr, "read %zu bytes from expected stream\n", size));
 		
 		do {
-			if ((n = g_mime_stream_read (actual, dbuf + nread, size - nread)) <= 0) {
+			if ((n = g_mime_stream_read (actual, dbuf + nread, size - nread, NULL, NULL)) <= 0) {
 				fprintf (stderr, "actual stream's read(%p, dbuf + %zu, %zu) returned %zd, EOF\n", actual, nread, size - nread, n);
 				break;
 			}
@@ -117,7 +117,7 @@ streams_match (GMimeStream *expected, GMimeStream *actual)
 		goto fail;
 	}
 	
-	if ((n = g_mime_stream_read (actual, buf, sizeof (buf))) > 0) {
+	if ((n = g_mime_stream_read (actual, buf, sizeof (buf), NULL, NULL)) > 0) {
 		strcpy (errstr, "Error: actual stream appears to contain extra content\n");
 		goto fail;
 	}
@@ -261,7 +261,7 @@ test_parsed_partial_parameters (void)
 		"Content-Type: message/partial;\r\n"
 		"\tid=\"parsed id\"; number=\" 0002 \"; total=\"2147483648\"\r\n"
 		"\r\nfragment";
-	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (wire, sizeof (wire) - 1);
+	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (wire, sizeof (wire) - 1, NULL);
 	GMimeParser *parser = g_mime_parser_new_with_stream (stream);
 	GMimeEntity *entity;
 	GMimeHeader *header;
@@ -269,7 +269,7 @@ test_parsed_partial_parameters (void)
 	GError *error = NULL;
 
 	testsuite_check ("parsed message/partial properties preserve raw headers");
-	entity = g_mime_parser_construct_part (parser, NULL, &error);
+	entity = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_true (GMIME_IS_MESSAGE_PARTIAL (entity));
 	header = g_mime_header_list_get_header (g_mime_entity_get_header_list (entity), "Content-Type");
@@ -384,12 +384,12 @@ test_split_arguments (void)
 static GMimeMessage *
 parse_split_message (const char *wire, size_t length, GMimeParserOptions *options)
 {
-	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (wire, length);
+	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (wire, length, NULL);
 	GMimeParser *parser = g_mime_parser_new_with_stream (stream);
 	GMimeMessage *message;
 	GError *error = NULL;
 
-	message = g_mime_parser_construct_message (parser, options, &error);
+	message = g_mime_parser_construct_message (parser, options, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (message);
 	g_object_unref (parser);
@@ -405,7 +405,7 @@ split_message_bytes (GMimeMessage *message)
 	GByteArray *buffer;
 	GBytes *bytes;
 
-	g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), NULL, stream), >=, 0);
+	g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), NULL, stream, NULL, NULL), >=, 0);
 	buffer = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
 	bytes = g_bytes_new (buffer->data, buffer->len);
 	g_object_unref (stream);
@@ -437,9 +437,9 @@ set_reconstruction_content (GMimeMessagePartial *partial, const char *data, size
 		encoded = g_string_free (quoted, FALSE);
 	}
 
-	stream = g_mime_stream_mem_new_with_buffer (encoded ? encoded : data, length);
+	stream = g_mime_stream_mem_new_with_buffer (encoded ? encoded : data, length, NULL);
 	if (length > 1)
-		g_assert_cmpint (g_mime_stream_seek (stream, 1, GMIME_STREAM_SEEK_SET), ==, 1);
+		g_assert_cmpint (g_mime_stream_seek (stream, 1, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 1);
 	content = g_mime_content_new_with_stream (stream, encoding);
 	g_mime_part_set_content (GMIME_PART (partial), content);
 	g_object_unref (content);
@@ -506,7 +506,7 @@ test_reconstruction_content (void)
 				priv = _g_mime_message_get_private (message);
 
 				g_assert_cmpint (g_mime_content_decode_to_stream (
-					g_mime_part_get_content (GMIME_PART (priv->mime_part)), output), ==, sizeof (body) - 1);
+					g_mime_part_get_content (GMIME_PART (priv->mime_part)), output, NULL, NULL), ==, sizeof (body) - 1);
 				buffer = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 				g_assert_cmpmem (buffer->data, buffer->len, body, sizeof (body) - 1);
 				g_object_unref (output);
@@ -572,7 +572,7 @@ test_reconstruction_failures (void)
 	g_object_unref (content);
 	errno = 0;
 	g_assert_null (g_mime_message_partial_join (NULL, envelope, input, G_N_ELEMENTS (input), &error));
-	g_assert_error (error, GMIME_ERROR, EBADF);
+	g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EBADF));
 	g_clear_error (&error);
 	g_assert_true (input[0] == last && input[1] == first);
 	content = g_mime_content_new ();
@@ -594,7 +594,7 @@ test_reconstruction_failures (void)
 	priv = _g_mime_message_get_private (message);
 
 	g_assert_cmpint (g_mime_content_decode_to_stream (
-		g_mime_part_get_content (GMIME_PART (priv->mime_part)), stream), ==, 4);
+		g_mime_part_get_content (GMIME_PART (priv->mime_part)), stream, NULL, NULL), ==, 4);
 	buffer = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
 	g_assert_cmpmem (buffer->data, buffer->len, "body", 4);
 	g_object_unref (stream);
@@ -617,7 +617,7 @@ test_split_failures (void)
 	g_mime_part_set_content (part, content);
 	g_mime_message_set_mime_part (message, GMIME_ENTITY (part));
 	g_assert_null (g_mime_message_partial_split (message, 1, &count, &error));
-	g_assert_error (error, GMIME_ERROR, EBADF);
+	g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EBADF));
 	g_assert_cmpuint (count, ==, 0);
 	g_clear_error (&error);
 	g_object_unref (message);
@@ -767,7 +767,7 @@ test_split_sizes (void)
 				partials[i] = GMIME_MESSAGE_PARTIAL (priv->mime_part);
 				assert_partial_parameters (partials[i], "sizes@example.com", i + 1, count);
 				size = g_mime_content_write_to_stream (
-					g_mime_part_get_content (GMIME_PART (partials[i])), combined);
+					g_mime_part_get_content (GMIME_PART (partials[i])), combined, NULL, NULL);
 				g_assert_cmpint (size, >, 0);
 				g_assert_cmpuint (size, <=, limit + 1);
 				if ((size_t) size == limit + 1) {
@@ -830,7 +830,7 @@ test_split_raw_headers (void)
 		g_assert_true (g_bytes_equal (result, bytes));
 		g_bytes_unref (result);
 		stream = g_mime_stream_mem_new ();
-		g_assert_cmpint (g_mime_header_write_to_stream (header, NULL, stream), ==, sizeof (wire) - 1);
+		g_assert_cmpint (g_mime_header_write_to_stream (header, NULL, stream, NULL, NULL), ==, sizeof (wire) - 1);
 		output = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
 		g_assert_cmpmem (output->data, output->len, wire, sizeof (wire) - 1);
 		g_object_unref (stream);
@@ -927,7 +927,7 @@ test_join_headers (void)
 	g_object_unref (envelope);
 	g_mime_parser_options_unref (options);
 	output = g_mime_stream_mem_new ();
-	g_assert_cmpint (g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (priv->mime_part)), output), ==, 13);
+	g_assert_cmpint (g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (priv->mime_part)), output, NULL, NULL), ==, 13);
 	buffer = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 	g_assert_cmpmem (buffer->data, buffer->len, "before\0after\377", 13);
 	g_object_unref (output);
@@ -1019,7 +1019,7 @@ test_split_header_policy (void)
 
 			partials[i] = GMIME_MESSAGE_PARTIAL (messages_priv->mime_part);
 			g_assert_cmpint (g_mime_content_write_to_stream (
-				g_mime_part_get_content (GMIME_PART (partials[i])), combined), >, 0);
+				g_mime_part_get_content (GMIME_PART (partials[i])), combined, NULL, NULL), >, 0);
 		}
 		buffer = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (combined));
 		g_assert_cmpint (g_strstr_len ((char *) buffer->data, buffer->len, "From:") != NULL,
@@ -1140,7 +1140,7 @@ int main (int argc, char **argv)
 				g_mime_parser_init_with_stream (parser, stream);
 				g_object_unref (stream);
 				
-				if (!(message = g_mime_parser_construct_message (parser, NULL, NULL)))
+				if (!(message = g_mime_parser_construct_message (parser, NULL, NULL, NULL)))
 					throw (exception_new ("Failed to parse `%s'", path));
 				
 				priv = _g_mime_message_get_private (message);
@@ -1169,13 +1169,13 @@ int main (int argc, char **argv)
 			g_ptr_array_set_size (partials, 0);
 			
 			combined = g_mime_stream_mem_new ();
-			g_mime_entity_write_to_stream (GMIME_ENTITY (message), format, combined);
-			g_mime_stream_reset (combined);
+			g_mime_entity_write_to_stream (GMIME_ENTITY (message), format, combined, NULL, NULL);
+			g_mime_stream_reset (combined, NULL, NULL);
 			
 			if (!(expected = g_mime_stream_file_open (output->str, "r", NULL))) {
 				expected = g_mime_stream_file_open (output->str, "w", NULL);
-				g_mime_stream_write_to_stream (combined, expected);
-				g_mime_stream_flush (expected);
+				g_mime_stream_write_to_stream (combined, expected, NULL, NULL);
+				g_mime_stream_flush (expected, NULL, NULL);
 				g_object_unref (expected);
 				g_object_unref (combined);
 				g_object_unref (message);
@@ -1225,9 +1225,9 @@ int main (int argc, char **argv)
 			g_ptr_array_set_size (partials, 0);
 			
 			combined = g_mime_stream_mem_new ();
-			g_mime_entity_write_to_stream (GMIME_ENTITY (message), format, combined);
-			g_mime_stream_reset (combined);
-			g_mime_stream_reset (expected);
+			g_mime_entity_write_to_stream (GMIME_ENTITY (message), format, combined, NULL, NULL);
+			g_mime_stream_reset (combined, NULL, NULL);
+			g_mime_stream_reset (expected, NULL, NULL);
 			g_object_unref (message);
 			
 			if (!streams_match (expected, combined)) {

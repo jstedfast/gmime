@@ -55,7 +55,7 @@ parse_message (int fd)
 	g_object_unref (stream);
 	
 	/* parse the message from the stream */
-	message = g_mime_parser_construct_message (parser, NULL, &error);
+	message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 	if (error != NULL) {
 		fprintf (stderr, "Failed to parse message: %s\n", error->message);
 		g_error_free (error);
@@ -202,16 +202,17 @@ static void
 write_message_to_screen (GMimeMessage *message)
 {
 	GMimeStream *stream;
+	GError *error = NULL;
 	
 	/* create a new stream for writing to stdout */
 	stream = g_mime_stream_pipe_new (STDOUT_FILENO);
 	g_mime_stream_pipe_set_owner ((GMimeStreamPipe *) stream, FALSE);
 	
-	/* write the message to the stream */
-	g_mime_entity_write_to_stream ((GMimeEntity *) message, NULL, stream);
-	
-	/* flush the stream (kinda like fflush() in libc's stdio) */
-	g_mime_stream_flush (stream);
+	if (g_mime_entity_write_to_stream ((GMimeEntity *) message, NULL, stream, NULL, &error) < 0 ||
+	    g_mime_stream_flush (stream, NULL, &error) < 0) {
+		fprintf (stderr, "Could not write message: %s\n", error->message);
+		g_error_free (error);
+	}
 	
 	/* free the output stream */
 	g_object_unref (stream);

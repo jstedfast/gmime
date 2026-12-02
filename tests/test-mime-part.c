@@ -66,8 +66,8 @@ read_all_bytes (const char *path, gboolean is_text)
 		filtered = mem;
 	}
 	
-	g_mime_stream_write_to_stream (stream, filtered);
-	g_mime_stream_flush (filtered);
+	g_mime_stream_write_to_stream (stream, filtered, NULL, NULL);
+	g_mime_stream_flush (filtered, NULL, NULL);
 	g_object_unref (filtered);
 	g_object_unref (stream);
 	
@@ -511,7 +511,7 @@ test_content_md5_vectors (void)
 		for (onebyte = 0; onebyte < 2; onebyte++) {
 			part = g_mime_part_new_with_type (cases[i].text ? "text" : "application",
 							 cases[i].text ? "plain" : "octet-stream");
-			stream = g_mime_stream_mem_new_with_buffer (cases[i].input, cases[i].length);
+			stream = g_mime_stream_mem_new_with_buffer (cases[i].input, cases[i].length, NULL);
 			input = onebyte ? test_stream_onebyte_new (stream) : g_object_ref (stream);
 			content = g_mime_content_new_with_stream (input, cases[i].encoding);
 			g_mime_part_set_content (part, content);
@@ -526,7 +526,7 @@ test_content_md5_vectors (void)
 			g_assert_null (g_mime_entity_get_header (GMIME_ENTITY (part), "Content-Md5"));
 			g_assert_true (g_mime_part_get_content (part) == content);
 			g_assert_cmpint (g_mime_content_get_encoding (content), ==, cases[i].encoding);
-			g_assert_cmpint (g_mime_stream_tell (stream), ==, cases[i].length);
+			g_assert_cmpint (g_mime_stream_tell (stream, NULL), ==, cases[i].length);
 			g_mime_part_set_content_md5 (part, digest);
 			g_free (digest);
 			test_content_md5 (part, cases[i].md5);
@@ -684,7 +684,7 @@ test_content_md5_lazy_verification (void)
 	static const char digest[] = "kAFQmDzST7DWlj99KOF/cg==";
 	GMimePart *part = g_mime_part_new ();
 	GMimeHeaderList *headers = g_mime_entity_get_header_list (GMIME_ENTITY (part));
-	GMimeStream *source = g_mime_stream_mem_new_with_buffer ("abc", 3);
+	GMimeStream *source = g_mime_stream_mem_new_with_buffer ("abc", 3, NULL);
 	GMimeContent *content = g_mime_content_new_with_stream (source, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	GMimeHeader *header, *duplicate;
 	GError *error = NULL;
@@ -709,20 +709,20 @@ test_content_md5_lazy_verification (void)
 	g_assert_false (g_mime_part_verify_content_md5 (part, &error));
 	g_assert_no_error (error);
 	g_mime_header_list_prepend (headers, "Content-Md5", "", NULL);
-	g_assert_cmpint (g_mime_stream_seek (source, 1, GMIME_STREAM_SEEK_SET), ==, 1);
+	g_assert_cmpint (g_mime_stream_seek (source, 1, GMIME_STREAM_SEEK_SET, NULL, NULL), ==, 1);
 	g_assert_false (g_mime_part_verify_content_md5 (part, &error));
 	g_assert_no_error (error);
-	g_assert_cmpint (g_mime_stream_tell (source), ==, 1);
+	g_assert_cmpint (g_mime_stream_tell (source, NULL), ==, 1);
 	header = g_mime_header_list_get_header (headers, "Content-Md5");
 	testsuite_header_set_raw_text (header, " \t\r\n");
 	g_assert_false (g_mime_part_verify_content_md5 (part, &error));
 	g_assert_no_error (error);
-	g_assert_cmpint (g_mime_stream_tell (source), ==, 1);
+	g_assert_cmpint (g_mime_stream_tell (source, NULL), ==, 1);
 	testsuite_header_set_raw_text (header, " \302\205\343\200\200\n");
 	g_assert_cmpstr (g_mime_part_get_content_md5 (part), ==, "\302\205\343\200\200");
 	g_assert_false (g_mime_part_verify_content_md5 (part, &error));
 	g_assert_no_error (error);
-	g_assert_cmpint (g_mime_stream_tell (source), ==, 3);
+	g_assert_cmpint (g_mime_stream_tell (source, NULL), ==, 3);
 	g_mime_header_set_value (header, NULL, digest, NULL);
 	g_assert_true (g_mime_part_verify_content_md5 (part, &error));
 	g_assert_no_error (error);
@@ -854,7 +854,7 @@ test_content_assignment (void)
 		g_mime_part_set_content (part, NULL);
 		g_assert_null (g_mime_part_get_content (part));
 
-		stream = g_mime_stream_mem_new_with_buffer ("first", 5);
+		stream = g_mime_stream_mem_new_with_buffer ("first", 5, NULL);
 		first = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 		first_alive = G_OBJECT (first);
 		g_object_add_weak_pointer (G_OBJECT (first), (gpointer *) &first_alive);
@@ -876,7 +876,7 @@ test_content_assignment (void)
 		g_assert_true (G_OBJECT (g_mime_part_get_content (part)) == first_alive);
 		g_assert_cmpint (g_mime_part_get_openpgp_data (part), ==, GMIME_OPENPGP_DATA_ENCRYPTED);
 
-		stream = g_mime_stream_mem_new_with_buffer ("second", 6);
+		stream = g_mime_stream_mem_new_with_buffer ("second", 6, NULL);
 		second = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 		second_alive = G_OBJECT (second);
 		stream_alive = G_OBJECT (stream);
@@ -907,7 +907,7 @@ test_content_assignment (void)
 		g_assert_true (g_mime_part_prepare (part, GMIME_ENCODING_CONSTRAINT_7BIT, &error));
 		g_assert_no_error (error);
 		output = g_mime_stream_mem_new ();
-		g_assert_cmpint (g_mime_entity_write_content_to_stream (GMIME_ENTITY (part), NULL, output), ==, 0);
+		g_assert_cmpint (g_mime_entity_write_content_to_stream (GMIME_ENTITY (part), NULL, output, NULL, NULL), ==, 0);
 		g_assert_cmpuint (g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output))->len, ==, 0);
 		g_object_unref (output);
 		after = g_mime_entity_get_headers (GMIME_ENTITY (part), NULL);
@@ -1023,7 +1023,7 @@ test_content_encoding_consumers (void)
 	GMimeEntity *entity = GMIME_ENTITY (part);
 	GMimeHeaderList *headers = g_mime_entity_get_header_list (entity);
 	GMimeFormatOptions *options = g_mime_format_options_new ();
-	GMimeStream *source = g_mime_stream_mem_new_with_buffer ("Hello", 5);
+	GMimeStream *source = g_mime_stream_mem_new_with_buffer ("Hello", 5, NULL);
 	GMimeContent *content = g_mime_content_new_with_stream (source, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	GMimeStream *output = g_mime_stream_mem_new ();
 	GByteArray *bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
@@ -1038,7 +1038,7 @@ test_content_encoding_consumers (void)
 	header = g_mime_header_list_get_header (headers, "Content-Transfer-Encoding");
 	raw = g_strdup (testsuite_header_raw_text (header));
 	g_mime_format_options_set_newline_format (options, GMIME_NEWLINE_FORMAT_UNIX);
-	g_assert_cmpint (g_mime_entity_write_content_to_stream (entity, options, output), >=, 0);
+	g_assert_cmpint (g_mime_entity_write_content_to_stream (entity, options, output, NULL, NULL), >=, 0);
 	g_assert_cmpmem (bytes->data, bytes->len, "SGVsbG8=\n", 9);
 	g_assert_cmpstr (testsuite_header_raw_text (header), ==, raw);
 	testsuite_header_set_raw_text (header, raw);
@@ -1097,9 +1097,9 @@ test_generated_boundaries (void)
 	g_mime_multipart_add (multipart, (GMimeEntity *) part);
 	g_object_unref (part);
 	text = g_mime_entity_to_string ((GMimeEntity *) multipart, NULL);
-	stream = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+	stream = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 	parser = g_mime_parser_new_with_stream (stream);
-	parsed = g_mime_parser_construct_part (parser, NULL, &error);
+	parsed = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 
 	testsuite_check ("Generated boundary survives multipart serialization and parsing");
 	if (parsed && !error && GMIME_IS_MULTIPART (parsed) &&
@@ -1391,7 +1391,7 @@ test_write_to_stream (const char *datadir, const char *output, GMimeContentEncod
 	actual = g_byte_array_new ();
 	stream = g_mime_stream_mem_new ();
 	g_mime_stream_mem_set_byte_array ((GMimeStreamMem *) stream, actual);
-	g_mime_entity_write_to_stream ((GMimeEntity *) mime_part, options, stream);
+	g_mime_entity_write_to_stream ((GMimeEntity *) mime_part, options, stream, NULL, NULL);
 	g_object_unref (mime_part);
 	g_object_unref (stream);
 	
@@ -1399,8 +1399,8 @@ test_write_to_stream (const char *datadir, const char *output, GMimeContentEncod
 		testsuite_check_failed ("%s failed: lengths did not match (%u vs %u)", what, actual->len, expected->len);
 		if (expected->len == 0) {
 			stream = g_mime_stream_fs_open (path, O_WRONLY | O_CREAT, 0644, NULL);
-			g_mime_stream_write (stream, (const char *) actual->data, actual->len);
-			g_mime_stream_flush (stream);
+			g_mime_stream_write (stream, (const char *) actual->data, actual->len, NULL, NULL);
+			g_mime_stream_flush (stream, NULL, NULL);
 			g_object_unref (stream);
 		}
 		goto error;
@@ -1516,7 +1516,7 @@ test_text_with_charset (void)
 			g_assert_nonnull (content);
 			g_assert_cmpint (g_mime_content_get_encoding (content), ==, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 			stream = g_mime_content_get_stream (content);
-			g_assert_cmpint (g_mime_stream_tell (stream), ==, 0);
+			g_assert_cmpint (g_mime_stream_tell (stream, NULL), ==, 0);
 			buffer = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
 			g_assert_cmpmem (buffer->data, buffer->len, cases[i].bytes, cases[i].length);
 		}
@@ -1651,10 +1651,10 @@ test_text_decode_with_charset (void)
 		for (encoding = GMIME_CONTENT_ENCODING_UNSPECIFIED; encoding <= GMIME_CONTENT_ENCODING_BASE64; encoding++) {
 			if (encoding == GMIME_CONTENT_ENCODING_BASE64) {
 				encoded = g_base64_encode ((const guchar *) cases[i].bytes, cases[i].length);
-				stream = g_mime_stream_mem_new_with_buffer (encoded, strlen (encoded));
+				stream = g_mime_stream_mem_new_with_buffer (encoded, strlen (encoded), NULL);
 				g_free (encoded);
 			} else {
-				stream = g_mime_stream_mem_new_with_buffer (cases[i].bytes, cases[i].length);
+				stream = g_mime_stream_mem_new_with_buffer (cases[i].bytes, cases[i].length, NULL);
 			}
 			content = g_mime_content_new_with_stream (stream, encoding);
 			g_mime_part_set_content (GMIME_PART (part), content);
@@ -1663,7 +1663,7 @@ test_text_decode_with_charset (void)
 			g_assert_no_error (error);
 			g_assert_cmpstr (text, ==, cases[i].expected);
 			g_free (text);
-			g_assert_cmpint (g_mime_stream_tell (stream), ==, 0);
+			g_assert_cmpint (g_mime_stream_tell (stream, NULL), ==, 0);
 			text = g_mime_text_part_get_text_with_charset (part, cases[i].charset, &error);
 			g_assert_no_error (error);
 			g_assert_cmpstr (text, ==, cases[i].expected);
@@ -1678,14 +1678,14 @@ test_text_decode_with_charset (void)
 
 	testsuite_check ("Explicit text decoding handles quoted-printable binary bytes and uuencoded content");
 	for (i = 0; i < G_N_ELEMENTS (encoded_cases); i++) {
-		stream = g_mime_stream_mem_new_with_buffer (encoded_cases[i].bytes, strlen (encoded_cases[i].bytes));
+		stream = g_mime_stream_mem_new_with_buffer (encoded_cases[i].bytes, strlen (encoded_cases[i].bytes), NULL);
 		content = g_mime_content_new_with_stream (stream, encoded_cases[i].encoding);
 		g_mime_part_set_content (GMIME_PART (part), content);
 		g_object_unref (content);
 		text = g_mime_text_part_get_text_with_charset (part, encoded_cases[i].charset, &error);
 		g_assert_no_error (error);
 		g_assert_cmpstr (text, ==, encoded_cases[i].expected);
-		g_assert_cmpint (g_mime_stream_tell (stream), ==, 0);
+		g_assert_cmpint (g_mime_stream_tell (stream, NULL), ==, 0);
 		g_free (text);
 		g_object_unref (stream);
 	}
@@ -1693,7 +1693,7 @@ test_text_decode_with_charset (void)
 
 	testsuite_check ("Explicit text decoding rejects malformed or NUL-containing text without partial results");
 	for (i = 0; i < G_N_ELEMENTS (invalid); i++) {
-		stream = g_mime_stream_mem_new_with_buffer (invalid[i].bytes, invalid[i].length);
+		stream = g_mime_stream_mem_new_with_buffer (invalid[i].bytes, invalid[i].length, NULL);
 		content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 		g_mime_part_set_content (GMIME_PART (part), content);
 		g_object_unref (stream);
@@ -1782,10 +1782,10 @@ test_text_encoding_detection (void)
 		for (encoding = GMIME_CONTENT_ENCODING_UNSPECIFIED; encoding <= GMIME_CONTENT_ENCODING_BASE64; encoding++) {
 			if (encoding == GMIME_CONTENT_ENCODING_BASE64) {
 				base64 = g_base64_encode ((const guchar *) cases[i].bytes, cases[i].length);
-				stream = g_mime_stream_mem_new_with_buffer (base64, strlen (base64));
+				stream = g_mime_stream_mem_new_with_buffer (base64, strlen (base64), NULL);
 				g_free (base64);
 			} else {
-				stream = g_mime_stream_mem_new_with_buffer (cases[i].bytes, cases[i].length);
+				stream = g_mime_stream_mem_new_with_buffer (cases[i].bytes, cases[i].length, NULL);
 			}
 			content = g_mime_content_new_with_stream (stream, encoding);
 			g_mime_part_set_content (GMIME_PART (part), content);
@@ -1803,7 +1803,7 @@ test_text_encoding_detection (void)
 			g_assert_no_error (error);
 			g_assert_cmpstr (text, ==, cases[i].text);
 			g_assert_cmpstr (used, ==, cases[i].used);
-			g_assert_cmpint (g_mime_stream_tell (stream), ==, 0);
+			g_assert_cmpint (g_mime_stream_tell (stream, NULL), ==, 0);
 			g_free (text);
 			g_free (used);
 			text = g_mime_text_part_get_text_with_encoding (part, NULL, NULL);
@@ -1821,7 +1821,7 @@ test_text_encoding_detection (void)
 	testsuite_check ("Detection inspects decoded BOM bytes for each transfer encoding");
 	g_mime_content_type_set_charset (type, NULL);
 	for (i = 0; i < G_N_ELEMENTS (encoded); i++) {
-		stream = g_mime_stream_mem_new_with_buffer (encoded[i].bytes, strlen (encoded[i].bytes));
+		stream = g_mime_stream_mem_new_with_buffer (encoded[i].bytes, strlen (encoded[i].bytes), NULL);
 		content = g_mime_content_new_with_stream (stream, encoded[i].encoding);
 		g_mime_part_set_content (GMIME_PART (part), content);
 		g_object_unref (content);
@@ -1840,7 +1840,7 @@ test_text_encoding_detection (void)
 	testsuite_check_passed ();
 
 	testsuite_check ("Encoding outputs are cleared on decoding failure, while detection does not validate text");
-	stream = g_mime_stream_mem_new_with_buffer ("\377\376\0\0", 4);
+	stream = g_mime_stream_mem_new_with_buffer ("\377\376\0\0", 4, NULL);
 	content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_BINARY);
 	g_mime_part_set_content (GMIME_PART (part), content);
 	g_object_unref (content);
@@ -1926,7 +1926,7 @@ test_html_encoding_detection (void)
 
 	testsuite_check ("HTML meta detection handles attributes, aliases, unsupported names and document context");
 	for (i = 0; i < G_N_ELEMENTS (cases); i++) {
-		stream = g_mime_stream_mem_new_with_buffer (cases[i].html, strlen (cases[i].html));
+		stream = g_mime_stream_mem_new_with_buffer (cases[i].html, strlen (cases[i].html), NULL);
 		content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_BINARY);
 		g_mime_part_set_content (GMIME_PART (part), content);
 		g_object_unref (content);
@@ -1963,7 +1963,7 @@ test_html_encoding_detection (void)
 							  *decoding[i].bom ? "=EF=BB=BF" : "", decoding[i].meta);
 			else
 				base64 = encoding ? g_base64_encode ((const guchar *) html, strlen (html)) : g_strdup (html);
-			stream = g_mime_stream_mem_new_with_buffer (base64, strlen (base64));
+			stream = g_mime_stream_mem_new_with_buffer (base64, strlen (base64), NULL);
 			g_free (base64);
 			content = g_mime_content_new_with_stream (stream, encoding == 2 ? GMIME_CONTENT_ENCODING_QUOTEDPRINTABLE :
 								 encoding == 1 ? GMIME_CONTENT_ENCODING_BASE64 : GMIME_CONTENT_ENCODING_BINARY);
@@ -1980,7 +1980,7 @@ test_html_encoding_detection (void)
 			g_assert_no_error (error);
 			g_assert_cmpstr (used, ==, decoding[i].used);
 			g_assert_cmpstr (text, ==, expected);
-			g_assert_cmpint (g_mime_stream_tell (stream), ==, 0);
+			g_assert_cmpint (g_mime_stream_tell (stream, NULL), ==, 0);
 			g_free (used);
 			g_free (text);
 			text = g_mime_message_get_html_body (message, &error);
@@ -2006,7 +2006,7 @@ test_html_encoding_detection (void)
 		offset = i == 0 ? 1024 - (sizeof (meta) - 1) : i == 1 ? 1024 : 1024 - 10;
 		memcpy (buffer + offset, meta, sizeof (meta) - 1);
 		base64 = g_base64_encode ((const guchar *) buffer, sizeof (buffer));
-		stream = g_mime_stream_mem_new_with_buffer (base64, strlen (base64));
+		stream = g_mime_stream_mem_new_with_buffer (base64, strlen (base64), NULL);
 		g_free (base64);
 		content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_BASE64);
 		g_mime_part_set_content (GMIME_PART (part), content);
@@ -2028,7 +2028,7 @@ test_html_encoding_detection (void)
 
 	testsuite_check ("Plain text never treats HTML markup as a charset declaration");
 	g_mime_content_type_set_media_subtype (type, "plain");
-	stream = g_mime_stream_mem_new_with_buffer (cases[0].html, strlen (cases[0].html));
+	stream = g_mime_stream_mem_new_with_buffer (cases[0].html, strlen (cases[0].html), NULL);
 	content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_BINARY);
 	g_mime_part_set_content (GMIME_PART (part), content);
 	g_object_unref (content);
@@ -2062,7 +2062,7 @@ test_part_prepare (void)
 
 	testsuite_check ("Preparing unspecified 7bit content preserves raw transfer headers and duplicates");
 	part = g_mime_part_new_with_type ("text", "plain");
-	source = g_mime_stream_mem_new_with_buffer ("ASCII\n", 6);
+	source = g_mime_stream_mem_new_with_buffer ("ASCII\n", 6, NULL);
 	content = g_mime_content_new_with_stream (source, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	g_mime_part_set_content (part, content);
 	g_object_unref (content);
@@ -2090,7 +2090,7 @@ test_part_prepare (void)
 				GMimePartPrivate *priv;
 
 				part = g_mime_part_new_with_type (kind ? "application" : "text", kind ? "octet-stream" : "plain");
-				source = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+				source = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 				content = g_mime_content_new_with_stream (source, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 				g_mime_part_set_content (part, content);
 				g_assert_true (g_mime_part_prepare_with_max_line_length (part, GMIME_ENCODING_CONSTRAINT_7BIT,
@@ -2102,7 +2102,7 @@ test_part_prepare (void)
 				g_assert_cmpint (g_mime_content_get_encoding (content), ==, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 				g_mime_format_options_set_newline_format (options, newline);
 				output = g_mime_stream_mem_new ();
-				g_assert_cmpint (g_mime_entity_write_content_to_stream (GMIME_ENTITY (part), options, output), >=, 0);
+				g_assert_cmpint (g_mime_entity_write_content_to_stream (GMIME_ENTITY (part), options, output, NULL, NULL), >=, 0);
 				buffer = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 				cap = MIN (limits[i], 76);
 				length = 0;

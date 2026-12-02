@@ -307,7 +307,7 @@ read_input (const guint8 *data, gsize length, GMimeFormat format, gsize chunk, F
 
 		if (checker)
 			fuzz_compliance_begin (checker);
-		success = g_mime_reader_read_message (base, &error);
+		success = g_mime_reader_read_message (base, NULL, &error);
 		if (checker)
 			fuzz_compliance_end (checker);
 		flush_reads (reader);

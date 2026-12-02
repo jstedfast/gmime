@@ -71,7 +71,7 @@ static void mime_part_header_removed  (GMimeEntity *object, GMimeHeader *header)
 static void mime_part_headers_cleared (GMimeEntity *object);
 
 static ssize_t mime_part_write_to_stream (GMimeEntity *object, GMimeFormatOptions *options,
-					  gboolean content_only, GMimeStream *stream);
+					  gboolean content_only, GMimeStream *stream, GCancellable *cancellable, GError **error);
 static gboolean mime_part_prepare (GMimeEntity *object, GMimeEncodingConstraint constraint,
 				   guint max_line_length, GError **error);
 
@@ -301,7 +301,7 @@ mime_part_headers_cleared (GMimeEntity *entity)
 
 
 ssize_t
-_g_mime_part_write_content (GMimePart *part, GMimeFormatOptions *options, GMimeStream *stream, gboolean ensure_newline)
+_g_mime_part_write_content (GMimePart *part, GMimeFormatOptions *options, GMimeStream *stream, gboolean ensure_newline, GCancellable *cancellable, GError **error)
 {
 	GMimePartPrivate *priv = _g_mime_part_get_private (part);
 	ssize_t nwritten, total = 0;
@@ -332,8 +332,10 @@ _g_mime_part_write_content (GMimePart *part, GMimeFormatOptions *options, GMimeS
 			if (!(filename = g_mime_part_get_filename (part)))
 				filename = "unknown";
 			
-			if ((nwritten = g_mime_stream_printf (stream, "begin 0644 %s%s", filename, newline)) == -1)
+			if ((nwritten = g_mime_stream_printf (stream, cancellable, error, "begin 0644 %s%s", filename, newline)) == -1) {
+				g_object_unref (filtered);
 				return -1;
+			}
 			
 			total += nwritten;
 			
@@ -364,9 +366,9 @@ _g_mime_part_write_content (GMimePart *part, GMimeFormatOptions *options, GMimeS
 			g_object_unref (filter);
 		}
 		
-		nwritten = g_mime_content_decode_to_stream (priv->content, (GMimeStream *) filtered);
+		nwritten = g_mime_content_decode_to_stream (priv->content, (GMimeStream *) filtered, cancellable, error);
 
-		if (nwritten >= 0 && g_mime_stream_flush ((GMimeStream *) filtered) < 0)
+		if (nwritten >= 0 && g_mime_stream_flush ((GMimeStream *) filtered, cancellable, error) < 0)
 			nwritten = -1;
 
 		if (nwritten >= 0)
@@ -377,12 +379,20 @@ _g_mime_part_write_content (GMimePart *part, GMimeFormatOptions *options, GMimeS
 		if (nwritten == -1)
 			return -1;
 		
+		if (nwritten > G_MAXSSIZE - total) {
+			_g_mime_io_error (error, EOVERFLOW);
+			return -1;
+		}
 		total += nwritten;
 		
 		if (priv->encoding == GMIME_CONTENT_ENCODING_UUENCODE) {
-			if ((nwritten = g_mime_stream_printf (stream, "end%s", newline)) == -1)
+			if ((nwritten = g_mime_stream_printf (stream, cancellable, error, "end%s", newline)) == -1)
 				return -1;
 			
+			if (nwritten > G_MAXSSIZE - total) {
+				_g_mime_io_error (error, EOVERFLOW);
+				return -1;
+			}
 			total += nwritten;
 		}
 	} else {
@@ -390,7 +400,11 @@ _g_mime_part_write_content (GMimePart *part, GMimeFormatOptions *options, GMimeS
 		int errsv;
 		
 		content = g_mime_content_get_stream (priv->content);
-		if (g_mime_stream_reset (content) < 0)
+		if (!content) {
+			g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION, "Content has no backing stream");
+			return -1;
+		}
+		if (g_mime_stream_reset (content, cancellable, error) < 0)
 			return -1;
 		
 		filtered = g_mime_stream_filter_new (stream);
@@ -402,16 +416,16 @@ _g_mime_part_write_content (GMimePart *part, GMimeFormatOptions *options, GMimeS
 			g_object_unref (filter);
 		}
 		
-		nwritten = g_mime_stream_write_to_stream (content, (GMimeStream *) filtered);
+		nwritten = g_mime_stream_write_to_stream (content, (GMimeStream *) filtered, cancellable, error);
 
-		if (nwritten >= 0 && g_mime_stream_flush ((GMimeStream *) filtered) < 0)
+		if (nwritten >= 0 && g_mime_stream_flush ((GMimeStream *) filtered, cancellable, error) < 0)
 			nwritten = -1;
 
 		if (nwritten >= 0)
 			nwritten = _g_mime_stream_filter_get_written (filtered);
 
 		errsv = errno;
-		if (g_mime_stream_reset (content) < 0 && nwritten >= 0) {
+		if (g_mime_stream_reset (content, nwritten < 0 ? NULL : cancellable, nwritten < 0 ? NULL : error) < 0 && nwritten >= 0) {
 			errsv = errno;
 			nwritten = -1;
 		}
@@ -431,9 +445,9 @@ _g_mime_part_write_content (GMimePart *part, GMimeFormatOptions *options, GMimeS
 }
 
 static ssize_t
-mime_part_write_to_stream (GMimeEntity *entity, GMimeFormatOptions *options, gboolean content_only, GMimeStream *stream)
+mime_part_write_to_stream (GMimeEntity *entity, GMimeFormatOptions *options, gboolean content_only, GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
-	return _g_mime_writer_write (entity, options, content_only, stream);
+	return _g_mime_writer_write (entity, options, content_only, stream, cancellable, error);
 }
 
 /**
@@ -829,9 +843,9 @@ g_mime_part_set_content_md5 (GMimePart *mime_part, const char *content_md5)
  * can interfere with reading, as described in g_mime_content_open().
  *
  * Missing content or a missing backing stream reports
- * %GMIME_ERROR_INVALID_OPERATION. Rewind and read failures report a
- * %GMIME_ERROR using errno, or %GMIME_ERROR_GENERAL if errno is unset.
- * A zero-byte read without EOF reports %EIO instead of a partial digest.
+ * %GMIME_ERROR_INVALID_OPERATION. Read and rewind failures propagate the
+ * stream's error. A zero-byte read without EOF reports %G_IO_ERROR_FAILED
+ * instead of a partial digest.
  *
  * Returns: (nullable) (transfer full): the digest, or %NULL on error.
  **/
@@ -848,7 +862,6 @@ g_mime_part_compute_content_md5 (GMimePart *mime_part, GError **error)
 	GMimeFilter *filter;
 	char buffer[4096];
 	ssize_t nread;
-	int errsv;
 
 	g_return_val_if_fail (GMIME_IS_PART (mime_part), NULL);
 	g_return_val_if_fail (error == NULL || *error == NULL, NULL);
@@ -863,14 +876,8 @@ g_mime_part_compute_content_md5 (GMimePart *mime_part, GError **error)
 
 	/* Hash a decoded reader, like MimeKit's Content.Open(), rather than a
 	 * write override or the transfer-encoded bytes stored in the source. */
-	errno = 0;
-	if (!(stream = g_mime_content_open (priv->content))) {
-		errsv = errno;
-		g_set_error (error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-			     "Failed to rewind Content-MD5 content: %s",
-			     errsv ? g_strerror (errsv) : "unknown I/O error");
+	if (!(stream = g_mime_content_open (priv->content, error)))
 		return NULL;
-	}
 
 	content_type = g_mime_entity_get_content_type ((GMimeEntity *) mime_part);
 	if (g_mime_content_type_is_type (content_type, "text", "*")) {
@@ -887,17 +894,14 @@ g_mime_part_compute_content_md5 (GMimePart *mime_part, GError **error)
 	checksum = g_checksum_new (G_CHECKSUM_MD5);
 
 	do {
-		errno = 0;
-		nread = g_mime_stream_read (stream, buffer, sizeof (buffer));
+		nread = g_mime_stream_read (stream, buffer, sizeof (buffer), NULL, error);
 		if (nread > 0)
 			g_checksum_update (checksum, (const guchar *) buffer, nread);
 	} while (nread > 0);
 
-	errsv = errno;
-
 	if (nread == 0 && !g_mime_stream_eos (stream)) {
 		nread = -1;
-		errsv = EIO;
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "Content-MD5 stream made no progress");
 	}
 
 	g_object_unref (stream);
@@ -906,9 +910,6 @@ g_mime_part_compute_content_md5 (GMimePart *mime_part, GError **error)
 		/* Never return a checksum of the prefix consumed before an I/O
 		 * failure, and do not mask that failure with a cleanup rewind. */
 		g_checksum_free (checksum);
-		g_set_error (error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-			     "Failed to read Content-MD5 content: %s",
-			     errsv ? g_strerror (errsv) : "unknown I/O error");
 		return NULL;
 	}
 
@@ -1154,8 +1155,8 @@ g_mime_part_get_best_content_encoding (GMimePart *mime_part, GMimeEncodingConstr
  * Analysis calls g_mime_content_decode_to_stream(), honoring content write
  * and decode overrides. The default content implementation rewinds its source
  * before reading and again on success, leaving it open. I/O failures preserve
- * the failure position and report a %GMIME_ERROR using errno, or
- * %GMIME_ERROR_GENERAL if errno is unset. A missing backing stream reports
+ * the failure position and propagate the content or stream error.
+ * A missing backing stream reports
  * %GMIME_ERROR_INVALID_OPERATION.
  *
  * The line limit and constraint are validated after successful analysis;
@@ -1175,7 +1176,6 @@ g_mime_part_get_best_content_encoding_with_max_line_length (GMimePart *mime_part
 	GMimePartPrivate *priv;
 	GMimeFilter *filter;
 	ssize_t written;
-	int errsv;
 	
 	g_return_val_if_fail (GMIME_IS_PART (mime_part), GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	g_return_val_if_fail (error == NULL || *error == NULL, GMIME_CONTENT_ENCODING_UNSPECIFIED);
@@ -1208,21 +1208,18 @@ g_mime_part_get_best_content_encoding_with_max_line_length (GMimePart *mime_part
 	/* Use DecodeTo, not Open: custom content writers participate in this
 	 * analysis. Never select an encoding from a partially written prefix. */
 	errno = 0;
-	written = g_mime_content_decode_to_stream (priv->content, (GMimeStream *) filtered);
+	written = g_mime_content_decode_to_stream (priv->content, (GMimeStream *) filtered, NULL, error);
 
 	if (written != -1) {
 		errno = 0;
-		if (g_mime_stream_flush ((GMimeStream *) filtered) == -1)
+		if (g_mime_stream_flush ((GMimeStream *) filtered, NULL, error) == -1)
 			written = -1;
 	}
 
-	errsv = errno;
 	g_object_unref (filtered);
 
 	if (written == -1) {
-		g_set_error (error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-			     "Failed to analyze content encoding: %s",
-			     errsv ? g_strerror (errsv) : "unknown I/O error");
+		g_prefix_error (error, "Failed to analyze content encoding: ");
 	} else if (max_line_length < 60 || max_line_length > 998) {
 		g_set_error_literal (error, GMIME_ERROR, EINVAL, "Maximum line length must be between 60 and 998");
 	} else if (constraint < GMIME_ENCODING_CONSTRAINT_7BIT || constraint > GMIME_ENCODING_CONSTRAINT_BINARY) {
@@ -1524,7 +1521,6 @@ _g_mime_part_load_fields (GMimePart *part, const char *name, GError **error)
 	GMimeContent *content = g_mime_part_get_content (part);
 	GMimeHeaderList *fields;
 	GMimeStream *stream;
-	int errsv;
 
 	if (content) {
 		if (!g_mime_content_get_stream (content)) {
@@ -1533,18 +1529,11 @@ _g_mime_part_load_fields (GMimePart *part, const char *name, GError **error)
 			return NULL;
 		}
 
-		errno = 0;
-		stream = g_mime_content_open (content);
-
-		if (!stream) {
-			errsv = errno;
-			g_set_error (error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-				     "Failed to rewind %s content: %s",
-				     name, errsv ? g_strerror (errsv) : "unknown I/O error");
+		stream = g_mime_content_open (content, error);
+		if (!stream)
 			return NULL;
-		}
 
-		fields = g_mime_header_list_load (NULL, stream, error);
+		fields = g_mime_header_list_load (NULL, stream, NULL, error);
 		g_object_unref (stream);
 
 		return fields;
@@ -1565,13 +1554,12 @@ _g_mime_part_serialize_fields (GMimePart *part, GMimeHeaderList *fields, const c
 {
 	GMimeStream *stream = g_mime_stream_mem_new ();
 	GMimeContent *content;
-	int errsv;
+	GError *error = NULL;
 
-	errno = 0;
-	if (g_mime_header_list_write_to_stream (fields, NULL, stream) == -1 || g_mime_stream_reset (stream) == -1) {
-		errsv = errno;
-		g_warning ("Failed to serialize %s fields: %s",
-			   name, errsv ? g_strerror (errsv) : "unknown I/O error");
+	if (g_mime_header_list_write_to_stream (fields, NULL, stream, NULL, &error) == -1 ||
+	    g_mime_stream_reset (stream, NULL, &error) == -1) {
+		g_warning ("Failed to serialize %s fields: %s", name, error->message);
+		g_error_free (error);
 		g_object_unref (stream);
 		return;
 	}
@@ -1612,7 +1600,8 @@ g_mime_part_set_openpgp_data (GMimePart *mime_part, GMimeOpenPGPData data)
  * Gets whether or not (and what type) of OpenPGP data is contained
  * within the #GMimePart.
  *
- * Returns: a #GMimeOpenPGPData.
+ * Returns: a #GMimeOpenPGPData, or %GMIME_OPENPGP_DATA_NONE if the
+ * content could not be read. A failed scan is not cached.
  **/
 GMimeOpenPGPData
 g_mime_part_get_openpgp_data (GMimePart *mime_part)
@@ -1630,6 +1619,7 @@ g_mime_part_get_openpgp_data (GMimePart *mime_part)
 		GMimeStreamFilter *filtered;
 		GMimeStream *stream;
 		GMimeFilterOpenPGP *openpgp;
+		gboolean success;
 		
 		stream = g_mime_stream_null_new ();
 		filtered = g_mime_stream_filter_new (stream);
@@ -1637,12 +1627,16 @@ g_mime_part_get_openpgp_data (GMimePart *mime_part)
 		
 		openpgp = (GMimeFilterOpenPGP *) g_mime_filter_openpgp_new ();
 		g_mime_stream_filter_add (filtered, (GMimeFilter *) openpgp);
-		g_mime_content_decode_to_stream (priv->content, (GMimeStream *) filtered);
-		g_mime_stream_flush ((GMimeStream *) filtered);
+		success = g_mime_content_decode_to_stream (priv->content, (GMimeStream *) filtered, NULL, NULL) >= 0 &&
+			g_mime_stream_flush ((GMimeStream *) filtered, NULL, NULL) >= 0;
 		g_object_unref (filtered);
 		
-		priv->openpgp = g_mime_filter_openpgp_get_data_type (openpgp);
+		if (success)
+			priv->openpgp = g_mime_filter_openpgp_get_data_type (openpgp);
 		g_object_unref (openpgp);
+
+		if (!success)
+			return GMIME_OPENPGP_DATA_NONE;
 	}
 	
 	return priv->openpgp;
@@ -1716,12 +1710,10 @@ g_mime_part_openpgp_encrypt (GMimePart *mime_part, gpgme_ctx_t ctx, gboolean sig
 
 	g_object_unref (istream);
 	
-	if (!success) {
+	if (!success || g_mime_stream_reset (encrypted, NULL, err) < 0) {
 		g_object_unref (encrypted);
 		return FALSE;
 	}
-	
-	g_mime_stream_reset (encrypted);
 	
 	g_mime_content_set_encoding (priv->content, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	g_mime_content_set_stream (priv->content, encrypted);
@@ -1777,12 +1769,10 @@ g_mime_part_openpgp_decrypt (GMimePart *mime_part, gpgme_ctx_t ctx,
 	success = g_mime_gpgme_decrypt (ctx, TRUE, istream, decrypted, decrypt_result, verify_result, err);
 	g_object_unref (istream);
 	
-	if (!success) {
+	if (!success || g_mime_stream_reset (decrypted, NULL, err) < 0) {
 		g_object_unref (decrypted);
 		return FALSE;
 	}
-	
-	g_mime_stream_reset (decrypted);
 	
 	g_mime_content_set_encoding (priv->content, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	g_mime_content_set_stream (priv->content, decrypted);
@@ -1845,12 +1835,10 @@ g_mime_part_openpgp_sign (GMimePart *mime_part, gpgme_ctx_t ctx, gpgme_sign_resu
 
 	g_object_unref (istream);
 	
-	if (!success) {
+	if (!success || g_mime_stream_reset (ostream, NULL, err) < 0) {
 		g_object_unref (ostream);
 		return FALSE;
 	}
-	
-	g_mime_stream_reset (ostream);
 	
 	g_mime_content_set_encoding (priv->content, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	g_mime_content_set_stream (priv->content, ostream);
@@ -1900,12 +1888,10 @@ g_mime_part_openpgp_verify (GMimePart *mime_part, gpgme_ctx_t ctx, gpgme_verify_
 	success = g_mime_gpgme_verify (ctx, istream, NULL, extracted, result, err);
 	g_object_unref (istream);
 	
-	if (!success) {
+	if (!success || g_mime_stream_reset (extracted, NULL, err) < 0) {
 		g_object_unref (extracted);
 		return FALSE;
 	}
-	
-	g_mime_stream_reset (extracted);
 	
 	g_mime_content_set_encoding (priv->content, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	g_mime_content_set_stream (priv->content, extracted);

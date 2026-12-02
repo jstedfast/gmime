@@ -336,10 +336,36 @@ to `g_mime_stream_filter_remove(stream, filter)`. This removes the first
 occurrence and returns `FALSE` if the filter was not found. It replaces both
 the old ID-based `remove()` and the object-based `remove_filter()`.
 
+Fallible stream operations and their virtual methods now report failures
+through `GError **`; callers do not need to inspect `errno`. Pass `NULL` if
+the failure sentinel alone is enough. Synchronous I/O takes an optional
+`GCancellable *` immediately before the error argument (both precede the
+format string in `g_mime_stream_printf()`). `tell()` takes only an error
+argument; `eos()`, bounds, and stored-position accessors are unchanged.
+Update stream subclasses as well as callers. Short positive reads and writes
+report progress, not an error. Cancellation does not roll back consumed or
+written bytes. Close still releases owned resources when cancelled.
+
+`g_mime_stream_buffer_readln()` returns a `gssize`. Loop while the result
+is positive (bytes consumed, including any newline), stop on `0` for clean
+EOF, and check for `-1` on error. A failed read can leave a partial line
+in the destination array. Passing `NULL` for the array skips the line and
+returns the same count.
+
+Higher-level operations that accept `GError **` propagate stream failures
+with their original domain and code. Handle a malformed MIME document
+separately from a failed read or write; do not assume every error is in
+`GMIME_ERROR`, or that every stream subclass uses `G_IO_ERROR`.
+
+GIO operations receive the token directly. On Unix, cancellable descriptor
+I/O can wait for readiness or cancellation without changing descriptor flags.
+This does not make every native system call interruptible; stdio in particular
+can block until an underlying operation returns.
+
 Streams retain reference-counted lifetime rules.
 `g_mime_stream_close()` does not unref the wrapper, and an extra
 reference does not prevent another caller from explicitly closing a shared
-resource. Flush and close explicitly, checking return values and `errno`;
+resource. Flush and close explicitly, checking return values and `GError`;
 finalization cannot report delayed I/O failures. A failed close may already
 have released its backend, so do not assume the resource is available to retry.
 For Fs, Pipe, and Mmap streams, even a failed close detaches the descriptor.
@@ -365,14 +391,14 @@ controls releasing that reference, not closing the wrapper's internal GIO
 streams, which are always closed and released. Changing owner to false transfers
 responsibility for the existing reference back to the caller; it does not
 change reference counts. Language bindings should retain default ownership.
-GIO close now returns -1 and sets `errno` on failure, preserving the first error
+GIO close now returns -1 on failure, preserving the first `GError`
 while closing and releasing both internal streams. The wrapper is closed even
 on failure, and a subsequent close does not retry its released resources.
 
 ### Stream bounds and storage
 
 Use `g_mime_stream_substream()` for bounded views. Negative starts, reversed ranges, and
-ranges outside the parent fail with `EINVAL`. An end of -1 inherits a finite
+ranges outside the parent fail with `G_IO_ERROR_INVALID_ARGUMENT`. An end of -1 inherits a finite
 parent's end. Bounds are absolute backend coordinates, not offsets from the
 parent's current position. Consult the backend's seek contract rather than
 assuming every stream uses identical coordinates or supports seeking.
@@ -388,7 +414,7 @@ other views' positions; contiguous copies are independent.
 
 `GMimeStreamNull` measures the highest written position, not cumulative bytes.
 Its written/newline statistics remain cumulative, including overwrites.
-Nonempty reads now fail with `EBADF`; reset clears measurement and statistics.
+Nonempty reads now fail; reset clears measurement and statistics.
 `GMimeStreamCat` reads across children at their current positions without
 requiring seeking, but explicit seek/reset operations require support from
 the affected children. Partial progress and subsequent I/O errors must still
@@ -397,7 +423,7 @@ be handled.
 Fs/File/Mmap views must not outlive an explicit close of their owning backend.
 Never truncate a file while its mapping is active. Nonempty mapped operations
 require the corresponding read/write protection. Stream limits depend on the
-backend and platform; check `EOVERFLOW` rather than assuming every stream can
+backend and platform; handle a stream error rather than assuming every stream can
 address every 64-bit offset or accept arbitrarily large counts.
 
 ## 3. Preserve decoded-content behavior explicitly
@@ -415,19 +441,22 @@ replace the old wrapper write with **decode**, not merely the renamed write:
 
 ```c
 GMimeContent *content = g_mime_part_get_content (part); /* borrowed */
+GError *error = NULL;
 
 if (content == NULL) {
     /* Handle missing content according to the application's policy. */
-} else if (g_mime_content_decode_to_stream (content, output) < 0) {
-    /* Handle the native stream error (errno); do not consume partial output. */
+} else if (g_mime_content_decode_to_stream (content, output, NULL, &error) < 0) {
+    /* Report the error; do not consume partial output. */
+    g_clear_error (&error);
 }
 ```
 
-Both stream-writing functions return `ssize_t`; they do not take a `GError **`.
+Both stream-writing functions return `ssize_t` and accept a cancellable and `GError **`.
 The part's content getter is borrowed. Content and stream constructors return
 owned references, and assigning content to a part retains a reference.
 
-`g_mime_content_open()` returns an owned decoded stream. Content may be
+`g_mime_content_open(content, &error)` returns an owned decoded stream, or
+`NULL` if there is no backing stream or rewinding it fails. Content may be
 memory-backed or source-backed. Retain the source for as long as its content
 views need it; do not read multiple views of a shared seekable source
 concurrently without synchronization. Rewinding/reading content can reposition
@@ -695,11 +724,11 @@ The basic stream constructor retains its existing automatic behavior:
 source-backed content for seekable streams, memory for nonseekable streams.
 
 `g_mime_parser_construct_part()` and `g_mime_parser_construct_message()` now
-take a final `GError **`. Do not treat every NULL result as clean EOF:
+take a cancellable and a final `GError **`. Do not treat every NULL result as clean EOF:
 
 ```c
 GError *error = NULL;
-GMimeMessage *message = g_mime_parser_construct_message (parser, options, &error);
+GMimeMessage *message = g_mime_parser_construct_message (parser, options, NULL, &error);
 
 if (message != NULL) {
     /* Process the message, then g_object_unref (message). */
@@ -712,9 +741,7 @@ if (message != NULL) {
 
 After a parser failure, reinitialize it with a stream before another read.
 Convenience APIs such as `g_mime_message_load()` and
-`g_mime_message_load_from_file()` also accept `GError **`. Native
-`write_to_stream()` APIs still use their documented return value and errno;
-do not mechanically add error arguments to all stream APIs.
+`g_mime_message_load_from_file()` also accept a cancellable and `GError **`.
 
 Move Content-Length handling from the parser to
 `g_mime_parser_options_set_respect_content_length()`. The default is FALSE.

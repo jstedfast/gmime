@@ -48,7 +48,7 @@ check_bytes (GMimeEntity *entity, const guint8 *expected, gsize length)
 	GMimeStream *output = g_mime_stream_mem_new ();
 	GByteArray *bytes;
 
-	g_assert_cmpint (g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (entity)), output), ==, length);
+	g_assert_cmpint (g_mime_content_decode_to_stream (g_mime_part_get_content (GMIME_PART (entity)), output, NULL, NULL), ==, length);
 	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 	g_assert_cmpuint (bytes->len, ==, length);
 	if (length)
@@ -422,10 +422,10 @@ test_roundtrip (void)
 	g_object_unref (builder);
 	g_assert_true (g_mime_entity_prepare (body, GMIME_ENCODING_CONSTRAINT_7BIT, &error));
 	g_assert_no_error (error);
-	g_assert_cmpint (g_mime_entity_write_to_stream (body, NULL, stream), >, 0);
-	g_assert_cmpint (g_mime_stream_reset (stream), ==, 0);
+	g_assert_cmpint (g_mime_entity_write_to_stream (body, NULL, stream, NULL, NULL), >, 0);
+	g_assert_cmpint (g_mime_stream_reset (stream, NULL, NULL), ==, 0);
 	parser = g_mime_parser_new_with_stream (stream);
-	parsed = g_mime_parser_construct_part (parser, NULL, &error);
+	parsed = g_mime_parser_construct_part (parser, NULL, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_true (GMIME_IS_MULTIPART (parsed));
 	mixed = GMIME_MULTIPART (parsed);

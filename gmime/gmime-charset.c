@@ -42,7 +42,6 @@
 #include "gmime-charset-map-private.h"
 #include "gmime-table-private.h"
 #include "gmime-charset.h"
-#include "gmime-error.h"
 #include "gmime-internal.h"
 #include "gmime-iconv.h"
 
@@ -763,8 +762,7 @@ g_mime_charset_try_get_bom_encoding (const guint8 *buffer, gsize length, const c
  * sought, or closed, and the inspected bytes remain consumed on either a
  * match or a nonmatch. A zero-byte read returns %FALSE without an error.
  *
- * A read failure returns %FALSE with %GMIME_ERROR using the stream's errno,
- * or %GMIME_ERROR_GENERAL if the stream did not set errno. No charset is
+ * A read failure returns %FALSE with the stream's error. No charset is
  * returned on failure.
  *
  * Returns: %TRUE if a supported mark was found, otherwise %FALSE.
@@ -774,7 +772,6 @@ g_mime_charset_try_get_bom_encoding_from_stream (GMimeStream *stream, const char
 {
 	guint8 buffer[3];
 	ssize_t nread;
-	int errsv;
 
 	g_return_val_if_fail (charset != NULL, FALSE);
 
@@ -784,14 +781,8 @@ g_mime_charset_try_get_bom_encoding_from_stream (GMimeStream *stream, const char
 
 	/* A short read is not filled by further reads: detection must consume
 	 * exactly what the single managed Stream.Read would have returned. */
-	errno = 0;
-	if ((nread = g_mime_stream_read (stream, (char *) buffer, sizeof (buffer))) == -1) {
-		errsv = errno;
-		g_set_error (error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-			     "Failed to read a text byte-order mark: %s",
-			     errsv ? g_strerror (errsv) : "unknown I/O error");
+	if ((nread = g_mime_stream_read (stream, (char *) buffer, sizeof (buffer), NULL, error)) < 0)
 		return FALSE;
-	}
 
 	return g_mime_charset_try_get_bom_encoding (buffer, (gsize) nread, charset);
 }

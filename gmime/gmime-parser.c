@@ -43,6 +43,10 @@
  * Optional compliance reporting is enabled with
  * g_mime_parser_set_compliance_logger(), independently of legacy parser
  * warnings. Diagnostic settings never change how input is parsed.
+ *
+ * A construction operation can be cancelled even while consuming buffered
+ * input. Cancellation discards partial models and reports %G_IO_ERROR_CANCELLED.
+ * Like a stream error, it remains sticky until the parser is given a new stream.
  **/
 
 struct _GMimeParser {
@@ -107,30 +111,32 @@ parser_propagate_error (GMimeParser *parser, GError *failure, GError **error)
 	if (!failure)
 		return;
 
-	if (_g_mime_reader_header_limit_exceeded (parser->reader))
+	if (g_error_matches (failure, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR) &&
+	    _g_mime_reader_header_limit_exceeded (parser->reader))
 		failure->code = GMIME_ERROR_HEADER_TOO_LONG;
 
 	g_propagate_error (error, failure);
 }
 
 static gboolean
-parser_check_source (GMimeStream *stream, GError **error)
+parser_check_source (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	gint64 position;
-	int errsv;
+	gint64 actual;
 
 	/* Native streams expose no CanSeek property. Probe without moving
 	 * the input before parsing, rather than silently copying content. */
-	errno = 0;
-	position = g_mime_stream_tell (stream);
-	if (position >= 0 && g_mime_stream_seek (stream, 0, GMIME_STREAM_SEEK_CUR) == position)
-		return TRUE;
+	position = g_mime_stream_tell (stream, error);
+	if (position < 0)
+		return FALSE;
+	actual = g_mime_stream_seek (stream, 0, GMIME_STREAM_SEEK_CUR, cancellable, error);
+	if (actual < 0)
+		return FALSE;
+	if (actual == position)
+		return !g_cancellable_set_error_if_cancelled (cancellable, error);
 
-	errsv = errno;
-	g_set_error (error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_NOT_SUPPORTED,
-		     "Source content storage requires a seekable stream: %s",
-		     errsv ? g_strerror (errsv) : "seeking is not supported");
-	errno = errsv;
+	g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_NOT_SUPPORTED,
+			     "Source content storage requires a seekable stream.");
 	return FALSE;
 }
 
@@ -177,6 +183,7 @@ g_mime_parser_new_with_stream (GMimeStream *stream)
  * @stream: input at the start of the entity, message or mailbox
  * @format: the input format
  * @storage: storage for parsed MIME part content
+ * @cancellable: (nullable): a #GCancellable, or %NULL
  * @error: return location for a #GError, or %NULL
  *
  * Creates a parser at the current position of @stream with explicit format
@@ -196,11 +203,11 @@ g_mime_parser_new_with_stream (GMimeStream *stream)
  **/
 GMimeParser *
 g_mime_parser_new_with_stream_and_storage (GMimeStream *stream, GMimeFormat format,
-					  GMimeContentStorage storage, GError **error)
+					  GMimeContentStorage storage, GCancellable *cancellable, GError **error)
 {
 	GMimeParser *parser = g_mime_parser_new ();
 
-	if (!g_mime_parser_init_with_stream_and_storage (parser, stream, format, storage, error)) {
+	if (!g_mime_parser_init_with_stream_and_storage (parser, stream, format, storage, cancellable, error)) {
 		int errsv = errno;
 
 		g_object_unref (parser);
@@ -244,6 +251,7 @@ g_mime_parser_init_with_stream (GMimeParser *parser, GMimeStream *stream)
  * @stream: replacement input at its current position
  * @format: the input format
  * @storage: storage for parsed MIME part content
+ * @cancellable: (nullable): a #GCancellable, or %NULL
  * @error: return location for a #GError, or %NULL
  *
  * Replaces the input, format and storage, discarding buffered data, metadata
@@ -265,7 +273,7 @@ g_mime_parser_init_with_stream (GMimeParser *parser, GMimeStream *stream)
  **/
 gboolean
 g_mime_parser_init_with_stream_and_storage (GMimeParser *parser, GMimeStream *stream,
-					   GMimeFormat format, GMimeContentStorage storage, GError **error)
+					   GMimeFormat format, GMimeContentStorage storage, GCancellable *cancellable, GError **error)
 {
 	g_return_val_if_fail (GMIME_IS_PARSER (parser), FALSE);
 	g_return_val_if_fail (GMIME_IS_STREAM (stream), FALSE);
@@ -274,12 +282,23 @@ g_mime_parser_init_with_stream_and_storage (GMimeParser *parser, GMimeStream *st
 	g_return_val_if_fail (error == NULL || *error == NULL, FALSE);
 	g_return_val_if_fail (!parser->reading, FALSE);
 
-	if (storage == GMIME_CONTENT_STORAGE_SOURCE && !parser_check_source (stream, error))
+	if (g_cancellable_set_error_if_cancelled (cancellable, error))
 		return FALSE;
+
+	g_object_ref (parser);
+	parser->reading = TRUE;
+	if (storage == GMIME_CONTENT_STORAGE_SOURCE && !parser_check_source (stream, cancellable, error)) {
+		parser->reading = FALSE;
+		g_object_unref (parser);
+		return FALSE;
+	}
 
 	parser->format = format;
 	parser->persist_stream = storage == GMIME_CONTENT_STORAGE_SOURCE;
-	g_mime_parser_init_with_stream (parser, stream);
+	_g_mime_parser_reader_set_stream (parser->reader, stream, parser->format);
+	_g_mime_parser_reader_set_persist (parser->reader, parser->persist_stream);
+	parser->reading = FALSE;
+	g_object_unref (parser);
 
 	return TRUE;
 }
@@ -391,6 +410,7 @@ g_mime_parser_set_compliance_logger (GMimeParser *parser, GMimeComplianceIssueFu
  * g_mime_parser_construct_headers:
  * @parser: a #GMimeParser context
  * @options: (nullable): parser options, or %NULL for defaults
+ * @cancellable: (nullable): a #GCancellable, or %NULL
  * @error: return location for a #GError, or %NULL
  *
  * Reads a header block directly at the current logical position, without
@@ -406,7 +426,8 @@ g_mime_parser_set_compliance_logger (GMimeParser *parser, GMimeComplianceIssueFu
  * Returns: (nullable) (transfer full): parsed headers, or %NULL on failure.
  **/
 GMimeHeaderList *
-g_mime_parser_construct_headers (GMimeParser *parser, GMimeParserOptions *options, GError **error)
+g_mime_parser_construct_headers (GMimeParser *parser, GMimeParserOptions *options,
+				 GCancellable *cancellable, GError **error)
 {
 	GMimeHeaderList *headers;
 	GError *failure = NULL;
@@ -419,7 +440,7 @@ g_mime_parser_construct_headers (GMimeParser *parser, GMimeParserOptions *option
 	g_object_ref (parser);
 	parser->reading = TRUE;
 	g_mime_reader_set_options (parser->reader, options);
-	headers = _g_mime_parser_reader_construct_headers (parser->reader, TRUE, &failure);
+	headers = _g_mime_parser_reader_construct_headers (parser->reader, TRUE, cancellable, &failure);
 	parser_propagate_error (parser, failure, error);
 
 	parser->reading = FALSE;
@@ -431,6 +452,7 @@ g_mime_parser_construct_headers (GMimeParser *parser, GMimeParserOptions *option
  * g_mime_parser_construct_part:
  * @parser: a #GMimeParser context
  * @options: (nullable): parser options, or %NULL for defaults
+ * @cancellable: (nullable): a #GCancellable, or %NULL
  * @error: return location for a #GError, or %NULL
  *
  * Constructs a MIME entity directly at the current logical position,
@@ -445,7 +467,8 @@ g_mime_parser_construct_headers (GMimeParser *parser, GMimeParserOptions *option
  * end of input. End of input does not set @error.
  **/
 GMimeEntity *
-g_mime_parser_construct_part (GMimeParser *parser, GMimeParserOptions *options, GError **error)
+g_mime_parser_construct_part (GMimeParser *parser, GMimeParserOptions *options,
+			      GCancellable *cancellable, GError **error)
 {
 	GMimeEntity *entity;
 	GError *failure = NULL;
@@ -458,7 +481,7 @@ g_mime_parser_construct_part (GMimeParser *parser, GMimeParserOptions *options, 
 	g_object_ref (parser);
 	parser->reading = TRUE;
 	g_mime_reader_set_options (parser->reader, options);
-	entity = _g_mime_parser_reader_construct_part (parser->reader, &failure);
+	entity = _g_mime_parser_reader_construct_part (parser->reader, cancellable, &failure);
 	parser_propagate_error (parser, failure, error);
 	parser->reading = FALSE;
 	g_object_unref (parser);
@@ -470,6 +493,7 @@ g_mime_parser_construct_part (GMimeParser *parser, GMimeParserOptions *options, 
  * g_mime_parser_construct_message:
  * @parser: a #GMimeParser context
  * @options: (nullable): parser options, or %NULL for defaults
+ * @cancellable: (nullable): a #GCancellable, or %NULL
  * @error: return location for a #GError, or %NULL
  *
  * Constructs a message through EOF or the next mailbox delimiter. The
@@ -485,7 +509,8 @@ g_mime_parser_construct_part (GMimeParser *parser, GMimeParserOptions *options, 
  * end of input. End of input does not set @error.
  **/
 GMimeMessage *
-g_mime_parser_construct_message (GMimeParser *parser, GMimeParserOptions *options, GError **error)
+g_mime_parser_construct_message (GMimeParser *parser, GMimeParserOptions *options,
+				 GCancellable *cancellable, GError **error)
 {
 	GMimeMessage *message;
 	GError *failure = NULL;
@@ -498,7 +523,7 @@ g_mime_parser_construct_message (GMimeParser *parser, GMimeParserOptions *option
 	g_object_ref (parser);
 	parser->reading = TRUE;
 	g_mime_reader_set_options (parser->reader, options);
-	message = _g_mime_parser_reader_construct_message (parser->reader, &failure);
+	message = _g_mime_parser_reader_construct_message (parser->reader, cancellable, &failure);
 	parser_propagate_error (parser, failure, error);
 	parser->reading = FALSE;
 	g_object_unref (parser);
@@ -508,19 +533,19 @@ g_mime_parser_construct_message (GMimeParser *parser, GMimeParserOptions *option
 
 GMimeEntity *
 _g_mime_parser_load (GMimeParserOptions *options, GMimeStream *stream, GMimeContentStorage storage,
-		     gboolean message, GError **error)
+		     gboolean message, GCancellable *cancellable, GError **error)
 {
 	GMimeParser *parser;
 	GMimeEntity *entity;
 	GError *failure = NULL;
 	int errsv;
 
-	if (!(parser = g_mime_parser_new_with_stream_and_storage (stream, GMIME_FORMAT_MESSAGE, storage, error)))
+	if (!(parser = g_mime_parser_new_with_stream_and_storage (stream, GMIME_FORMAT_MESSAGE, storage, cancellable, error)))
 		return NULL;
 
 	errno = 0;
-	entity = message ? (GMimeEntity *) g_mime_parser_construct_message (parser, options, &failure) :
-		g_mime_parser_construct_part (parser, options, &failure);
+	entity = message ? (GMimeEntity *) g_mime_parser_construct_message (parser, options, cancellable, &failure) :
+		g_mime_parser_construct_part (parser, options, cancellable, &failure);
 	errsv = errno;
 
 	g_object_unref (parser);
@@ -537,7 +562,8 @@ _g_mime_parser_load (GMimeParserOptions *options, GMimeStream *stream, GMimeCont
 }
 
 GMimeEntity *
-_g_mime_parser_load_from_file (GMimeParserOptions *options, const char *filename, gboolean message, GError **error)
+_g_mime_parser_load_from_file (GMimeParserOptions *options, const char *filename, gboolean message,
+			       GCancellable *cancellable, GError **error)
 {
 	GMimeStream *stream;
 	GMimeEntity *entity;
@@ -547,23 +573,26 @@ _g_mime_parser_load_from_file (GMimeParserOptions *options, const char *filename
 	g_return_val_if_fail (filename != NULL, NULL);
 	g_return_val_if_fail (error == NULL || *error == NULL, NULL);
 
+	if (g_cancellable_set_error_if_cancelled (cancellable, error))
+		return NULL;
+
 	if (!(stream = g_mime_stream_fs_open (filename, O_RDONLY, 0, error)))
 		return NULL;
 
-	entity = _g_mime_parser_load (options, stream, GMIME_CONTENT_STORAGE_MEMORY, message, &failure);
+	entity = _g_mime_parser_load (options, stream, GMIME_CONTENT_STORAGE_MEMORY, message, cancellable, &failure);
 	errsv = errno;
 
 	/* Closing must not replace an earlier parsing or read failure. */
 	errno = 0;
 
-	if (g_mime_stream_close (stream) < 0 && !failure) {
+	if (g_mime_stream_close (stream, NULL, failure ? NULL : &failure) < 0 && entity) {
 		errsv = errno;
-		g_set_error (&failure, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-			     "Failed to close `%s': %s", filename, errsv ? g_strerror (errsv) : "unknown I/O error");
 		g_clear_object (&entity);
 	}
 
 	g_object_unref (stream);
+	if (!failure && g_cancellable_set_error_if_cancelled (cancellable, &failure))
+		g_clear_object (&entity);
 
 	if (failure)
 		g_propagate_error (error, failure);
@@ -574,7 +603,7 @@ _g_mime_parser_load_from_file (GMimeParserOptions *options, const char *filename
 }
 
 GMimeStream *
-_g_mime_parser_read_to_eos (GMimeParser *parser, GError **error)
+_g_mime_parser_read_to_eos (GMimeParser *parser, GCancellable *cancellable, GError **error)
 {
 	GMimeStream *stream;
 
@@ -588,7 +617,7 @@ _g_mime_parser_read_to_eos (GMimeParser *parser, GError **error)
 
 	/* The Office365 status-group recovery must drain buffered bytes too;
 	 * a decoded, nonseekable source cannot be rewound to the logical offset. */
-	stream = _g_mime_reader_read_to_eos (parser->reader, error);
+	stream = _g_mime_reader_read_to_eos (parser->reader, cancellable, error);
 	parser->reading = FALSE;
 	g_object_unref (parser);
 

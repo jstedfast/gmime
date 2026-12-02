@@ -24,7 +24,6 @@
 #endif
 
 #include <stdio.h>
-#include <string.h>
 
 #include "gmime-common.h"
 #include "gmime-multipart-encrypted.h"
@@ -148,6 +147,7 @@ g_mime_multipart_encrypted_encrypt (gpgme_ctx_t ctx, GMimeEntity *entity, gboole
 				    gpgme_encrypt_result_t *encrypt_result, gpgme_sign_result_t *sign_result,
 				    GError **err)
 {
+	static const char version[] = "Version: 1\n";
 	const char *protocol = "application/pgp-encrypted";
 	GMimePart *version_part, *encrypted_part;
 	GMimeMultipartEncrypted *encrypted;
@@ -191,22 +191,25 @@ g_mime_multipart_encrypted_encrypt (gpgme_ctx_t ctx, GMimeEntity *entity, gboole
 	gpgme_set_textmode (ctx, textmode);
 	gpgme_set_armor (ctx, armor);
 
-	if (!success) {
+	if (!success || g_mime_stream_reset (ciphertext, NULL, err) < 0) {
 		g_object_unref (ciphertext);
 		g_object_unref (stream);
 		return NULL;
 	}
 	
 	g_object_unref (stream);
-	g_mime_stream_reset (ciphertext);
 	
 	/* construct the version part */
+	if (!(stream = g_mime_stream_mem_new_with_buffer (version, sizeof (version) - 1, err))) {
+		g_object_unref (ciphertext);
+		return NULL;
+	}
+
 	content_type = g_mime_content_type_parse (NULL, protocol);
 	version_part = g_mime_part_new_with_type (content_type->type, content_type->subtype);
 	g_object_unref (content_type);
 	
 	g_mime_part_set_content_encoding (version_part, GMIME_CONTENT_ENCODING_7BIT);
-	stream = g_mime_stream_mem_new_with_buffer ("Version: 1\n", strlen ("Version: 1\n"));
 	content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_7BIT);
 	g_mime_part_set_content (version_part, content);
 	g_object_unref (content);

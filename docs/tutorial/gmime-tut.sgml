@@ -164,10 +164,10 @@ int main (int argc, char **argv)
 	stream = g_mime_stream_file_new (stdout);
 	
 	/* 'printf' */
-	g_mime_stream_printf (stream, "Hello World!\n");
+	g_mime_stream_printf (stream, NULL, NULL, "Hello World!\n");
 	
 	/* flush stdout */
-	g_mime_stream_flush (stream);
+	g_mime_stream_flush (stream, NULL, NULL);
 	
 	/* free/close the stream */
 	g_object_unref (stream);
@@ -222,10 +222,10 @@ int main (int argc, char **argv)
 	stream = g_mime_stream_fs_new (dup (fileno (stdout)));
 	
 	/* 'printf' */
-	g_mime_stream_printf (stream, "Hello World!\n");
+	g_mime_stream_printf (stream, NULL, NULL, "Hello World!\n");
 	
 	/* flush stdout */
-	g_mime_stream_flush (stream);
+	g_mime_stream_flush (stream, NULL, NULL);
 	
 	/* free/close the stream */
 	g_object_unref (stream);
@@ -270,7 +270,7 @@ void g_mime_stream_mem_set_owner (GMimeStreamMem *stream, gboolean owner);
       to Standard C's <literal>feof()</literal> function.</para>
       
       <programlisting role="C">
-	g_mime_stream_reset (stream);
+	g_mime_stream_reset (stream, NULL, NULL);
       </programlisting>
       
       <para>This function will reset the state of a stream. Usually
@@ -280,7 +280,7 @@ void g_mime_stream_mem_set_owner (GMimeStreamMem *stream, gboolean owner);
       attached to it (more on this later).</para>
       
       <programlisting role="C">
-	g_mime_stream_length (stream);
+	g_mime_stream_length (stream, NULL, NULL);
       </programlisting>
       
       <para>This function will return the length of the stream if
@@ -292,7 +292,7 @@ void g_mime_stream_mem_set_owner (GMimeStreamMem *stream, gboolean owner);
       storage device.</para>
       
       <programlisting role="C">
-	g_mime_stream_substream (stream, start, end);
+	g_mime_stream_substream (stream, start, end, NULL, NULL);
       </programlisting>
       
       <para>This function will return a substream of the original
@@ -304,7 +304,7 @@ void g_mime_stream_mem_set_owner (GMimeStreamMem *stream, gboolean owner);
       stream.</para>
 
       <programlisting role="C">
-	g_mime_stream_read (stream, buf, n);
+	g_mime_stream_read (stream, buf, n, NULL, NULL);
       </programlisting>
 
       <para>Like POSIX <literal>read()</literal>, this function will
@@ -314,7 +314,7 @@ void g_mime_stream_mem_set_owner (GMimeStreamMem *stream, gboolean owner);
       data is not currently available.</para>
 
       <programlisting role="C">
-	g_mime_stream_write (stream, buf, n);
+	g_mime_stream_write (stream, buf, n, NULL, NULL);
       </programlisting>
 
       <para>Like POSIX <literal>write()</literal> and standard
@@ -326,9 +326,9 @@ void g_mime_stream_mem_set_owner (GMimeStreamMem *stream, gboolean owner);
       the entire buffer is written.</para>
 
       <programlisting role="C">
-	g_mime_stream_seek (stream, offset, GMIME_STREAM_SEEK_SET);
-	g_mime_stream_seek (stream, offset, GMIME_STREAM_SEEK_CUR);
-	g_mime_stream_seek (stream, offset, GMIME_STREAM_SEEK_END);
+	g_mime_stream_seek (stream, offset, GMIME_STREAM_SEEK_SET, NULL, NULL);
+	g_mime_stream_seek (stream, offset, GMIME_STREAM_SEEK_CUR, NULL, NULL);
+	g_mime_stream_seek (stream, offset, GMIME_STREAM_SEEK_END, NULL, NULL);
       </programlisting>
 
       <para>This function works exactly like the
@@ -429,9 +429,11 @@ void g_mime_stream_mem_set_owner (GMimeStreamMem *stream, gboolean owner);
       functions are:</para>
       
       <programlisting role="C">
-ssize_t g_mime_stream_buffer_gets (GMimeStream *stream, char *buf, size_t max);
+ssize_t g_mime_stream_buffer_gets (GMimeStream *stream, char *buf, size_t max,
+                                   GCancellable *cancellable, GError **error);
 
-void    g_mime_stream_buffer_readln (GMimeStream *stream, GByteArray *buffer);
+gssize  g_mime_stream_buffer_readln (GMimeStream *stream, GByteArray *buffer,
+                                     GCancellable *cancellable, GError **error);
       </programlisting>
       
       <para>The first function is similar to Standard C's
@@ -442,12 +444,10 @@ void    g_mime_stream_buffer_readln (GMimeStream *stream, GByteArray *buffer);
       will always be nul-terminated.</para>
       
       <para>The second function,
-      <literal>g_mime_stream_buffer_readln()</literal>, has no
-      Standard C equivalent that I am aware of, but you should get the
-      idea of what it does based on the function name (I hope). It
-      reads exactly one (1) line (including the <literal>\n</literal>
-      character) and appends it to the end of
-      <literal>buffer</literal>.</para>
+      <literal>g_mime_stream_buffer_readln()</literal>, appends a line to
+      <literal>buffer</literal> and returns the number of bytes consumed,
+      including the newline if present. It returns 0 at clean EOF when no
+      bytes were read, or -1 on error.</para>
       
       <para>The last stream class you really need to know (and the
       last one I have the patience to explain) is
@@ -473,12 +473,14 @@ void    g_mime_stream_buffer_readln (GMimeStream *stream, GByteArray *buffer);
 	GMimeStream *istream, *ostream;
 	GMimeStreamFilter *fstream;
 	GMimeFilter *filter;
+	GError *error = NULL;
 	int fd;
 	
 	...
 	
-	if (g_mime_stream_printf (ostream, "begin %.3o %s\n", st.st_mode & 0777, name) == -1) {
-		fprintf (stderr, "%s: %s\n", progname, strerror (errno));
+	if (g_mime_stream_printf (ostream, NULL, &amp;error, "begin %.3o %s\n", st.st_mode &amp; 0777, name) == -1) {
+		fprintf (stderr, "%s: %s\n", progname, error->message);
+		g_clear_error (&amp;error);
 		g_object_unref (ostream);
 		exit (1);
 	}
@@ -491,20 +493,22 @@ void    g_mime_stream_buffer_readln (GMimeStream *stream, GByteArray *buffer);
 	g_mime_stream_filter_add (fstream, filter);
 	g_object_unref (filter);
 	
-	if (g_mime_stream_write_to_stream (istream, GMIME_STREAM (fstream)) == -1) {
-		fprintf (stderr, "%s: %s\n", progname, strerror (errno));
+	if (g_mime_stream_write_to_stream (istream, GMIME_STREAM (fstream), NULL, &amp;error) == -1 ||
+	    g_mime_stream_flush (GMIME_STREAM (fstream), NULL, &amp;error) == -1) {
+		fprintf (stderr, "%s: %s\n", progname, error->message);
+		g_clear_error (&amp;error);
 		g_object_unref (fstream);
 		g_object_unref (istream);
 		g_object_unref (ostream);
 		exit (1);
 	}
 	
-	g_mime_stream_flush (GMIME_STREAM (fstream));
 	g_object_unref (fstream);
 	g_object_unref (istream);
 	
-	if (g_mime_stream_write_string (ostream, "end\n") == -1) {
-		fprintf (stderr, "%s: %s\n", progname, strerror (errno));
+	if (g_mime_stream_write_string (ostream, "end\n", NULL, &amp;error) == -1) {
+		fprintf (stderr, "%s: %s\n", progname, error->message);
+		g_clear_error (&amp;error);
 		g_object_unref (ostream);
 		exit (1);
 	}
@@ -657,9 +661,13 @@ save_attachment (GMimePart *part)
 	
 	stream = g_mime_stream_fs_new (fd);
 	
+	GError *error = NULL;
 	content = g_mime_part_get_content (part);
-	g_mime_content_decode_to_stream (content, stream);
-	g_mime_stream_flush (stream);
+	if (g_mime_content_decode_to_stream (content, stream, NULL, &amp;error) == -1 ||
+	    g_mime_stream_flush (stream, NULL, &amp;error) == -1) {
+		g_warning ("Could not save MIME part: %s", error->message);
+		g_error_free (error);
+	}
 	g_object_unref (stream);
 }
       </programlisting>
@@ -669,8 +677,11 @@ save_attachment (GMimePart *part)
       <literal>g_mime_part_get_content()</literal>. To decode
       the content into a stream, use
       <literal>g_mime_content_decode_to_stream()</literal>. On failure,
-      this function returns <literal>-1</literal> with errno set;
-      otherwise it returns the number of decoded bytes written, including
+      this function returns <literal>-1</literal> and sets the optional
+      <literal>GError</literal>. Pass a <literal>GCancellable</literal> to
+      allow the copy to be interrupted; cancellation may leave partial output.
+      On success,
+      it returns the number of decoded bytes written, including
       zero for empty content. To copy the original encoded bytes without
       decoding them, use <literal>g_mime_content_write_to_stream()</literal>.
       Neither method closes the streams or flushes the output stream.</para>

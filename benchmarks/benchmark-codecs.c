@@ -130,6 +130,7 @@ filter_transform (FilterData *test, GBytes **result)
 	GMimeStreamFilter *filtered = g_mime_stream_filter_new (output);
 	GMimeStream *input = g_mime_stream_mem_new_with_byte_array (test->array);
 	GMimeFilter *filter = new_filter (test);
+	GError *error = NULL;
 	char buffer[4096];
 	gsize written;
 	ssize_t n;
@@ -137,13 +138,13 @@ filter_transform (FilterData *test, GBytes **result)
 	g_mime_stream_mem_set_owner ((GMimeStreamMem *) input, FALSE);
 	g_mime_stream_filter_add (filtered, filter);
 
-	while ((n = g_mime_stream_read (input, buffer, test->chunk)) > 0) {
-		if (g_mime_stream_write ((GMimeStream *) filtered, buffer, n) != n)
-			g_error ("Filtered stream write failed: %s", g_strerror (errno));
+	while ((n = g_mime_stream_read (input, buffer, test->chunk, NULL, &error)) > 0) {
+		if (g_mime_stream_write ((GMimeStream *) filtered, buffer, n, NULL, &error) != n)
+			g_error ("Filtered stream write failed: %s", error ? error->message : "short write");
 	}
 
-	if (n < 0 || g_mime_stream_flush ((GMimeStream *) filtered) != 0)
-		g_error ("Filtered stream read/flush failed: %s", g_strerror (errno));
+	if (n < 0 || g_mime_stream_flush ((GMimeStream *) filtered, NULL, &error) != 0)
+		g_error ("Filtered stream read/flush failed: %s", error->message);
 
 	if (memory) {
 		GByteArray *array = g_mime_stream_mem_get_byte_array ((GMimeStreamMem *) output);

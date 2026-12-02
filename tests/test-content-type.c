@@ -114,9 +114,9 @@ static void
 test_charset_headers (void)
 {
 	const char wire[] = "Content-Type: text/plain;\r\n\tcharset=\"utf-8\"; format=flowed\r\n\r\nbody";
-	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (wire, sizeof (wire) - 1);
+	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (wire, sizeof (wire) - 1, NULL);
 	GError *error = NULL;
-	GMimeEntity *entity = g_mime_entity_load (NULL, stream, &error);
+	GMimeEntity *entity = g_mime_entity_load (NULL, stream, NULL, &error);
 	GMimeContentType *type;
 	GMimeHeader *header;
 	GMimeParam *param;

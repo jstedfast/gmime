@@ -983,9 +983,9 @@ test_header_recovery (void)
 			GMIME_RFC_COMPLIANCE_LOOSE : mode == 1 ? GMIME_RFC_COMPLIANCE_STRICT : GMIME_RFC_COMPLIANCE_LOOSER);
 		for (i = 0; i < G_N_ELEMENTS (cases); i++) {
 			text = g_strconcat ("To: ", cases[i].text, "\n\n", NULL);
-			stream = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+			stream = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 			parser = g_mime_parser_new_with_stream (stream);
-			message = g_mime_parser_construct_message (parser, options, &error);
+			message = g_mime_parser_construct_message (parser, options, NULL, &error);
 			check (message != NULL && error == NULL, "malformed address header preserves message parsing");
 			if (message) {
 				list = g_mime_message_get_to (message);
@@ -1044,9 +1044,9 @@ test_raw_address_tokens (void)
 		g_mime_parser_options_set_address_compliance_mode (options, mode == 0 ?
 			GMIME_RFC_COMPLIANCE_STRICT : mode == 1 ? GMIME_RFC_COMPLIANCE_LOOSE : GMIME_RFC_COMPLIANCE_LOOSER);
 		for (i = 0; i < G_N_ELEMENTS (cases); i++) {
-			stream = g_mime_stream_mem_new_with_buffer (cases[i].text, cases[i].length);
+			stream = g_mime_stream_mem_new_with_buffer (cases[i].text, cases[i].length, NULL);
 			parser = g_mime_parser_new_with_stream (stream);
-			message = g_mime_parser_construct_message (parser, options, &error);
+			message = g_mime_parser_construct_message (parser, options, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (message);
 			list = g_mime_message_get_to (message);
@@ -1062,7 +1062,7 @@ test_raw_address_tokens (void)
 						  cases[i].addrspec), "raw addr-spec decoding replaces NUL without truncation");
 			}
 			output = g_mime_stream_mem_new ();
-			g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), NULL, output), >=, 0);
+			g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), NULL, output, NULL, NULL), >=, 0);
 			bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 			g_assert_cmpmem (bytes->data, bytes->len, cases[i].text, cases[i].length);
 			g_object_unref (output);
@@ -1108,9 +1108,9 @@ test_raw_address_nuls (void)
 	for (mode = 0; mode < 3; mode++) {
 		g_mime_parser_options_set_address_compliance_mode (options, mode == 0 ?
 			GMIME_RFC_COMPLIANCE_STRICT : mode == 1 ? GMIME_RFC_COMPLIANCE_LOOSE : GMIME_RFC_COMPLIANCE_LOOSER);
-		stream = g_mime_stream_mem_new_with_buffer (input, sizeof (input) - 1);
+		stream = g_mime_stream_mem_new_with_buffer (input, sizeof (input) - 1, NULL);
 		parser = g_mime_parser_new_with_stream (stream);
-		message = g_mime_parser_construct_message (parser, options, &error);
+		message = g_mime_parser_construct_message (parser, options, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (message);
 		list = g_mime_message_get_to (message);
@@ -1131,7 +1131,7 @@ test_raw_address_nuls (void)
 				==, "\"qu\357\277\275oted\"@example.com");
 
 		output = g_mime_stream_mem_new ();
-		g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), format, output), >=, 0);
+		g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (message), format, output, NULL, NULL), >=, 0);
 		bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 		g_assert_cmpmem (bytes->data, bytes->len, input, sizeof (input) - 1);
 		g_object_unref (output);

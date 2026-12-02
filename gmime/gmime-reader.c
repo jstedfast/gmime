@@ -22,7 +22,6 @@
 #include <config.h>
 #endif
 
-#include <errno.h>
 #include <string.h>
 
 #include "gmime-reader.h"
@@ -103,6 +102,7 @@ struct _GMimeReaderPrivate {
 
 	GMimeParserOptions *options;
 	GMimeStream *stream;
+	GCancellable *cancellable;
 	GMimeFormat format;
 	gint64 position;
 
@@ -152,6 +152,7 @@ struct _GMimeReaderPrivate {
 	unsigned int complete_eos : 1;
 	unsigned int reading : 1;
 	unsigned int initial : 1;
+	unsigned int seekable : 1;
 };
 
 typedef struct _GMimeReaderPrivate GMimeReaderPrivate;
@@ -162,6 +163,45 @@ static GMimeReaderPrivate *
 _g_mime_reader_get_private (GMimeReader *object)
 {
 	return g_mime_reader_get_instance_private (object);
+}
+
+static void
+begin_read (GMimeReader *reader, GCancellable *cancellable)
+{
+	GMimeReaderPrivate *priv = _g_mime_reader_get_private (reader);
+
+	g_object_ref (reader);
+	priv->reading = TRUE;
+	g_set_object (&priv->cancellable, cancellable);
+}
+
+static void
+end_read (GMimeReader *reader)
+{
+	GMimeReaderPrivate *priv = _g_mime_reader_get_private (reader);
+
+	g_clear_object (&priv->cancellable);
+	priv->reading = FALSE;
+	g_object_unref (reader);
+}
+
+static gboolean
+can_continue (GMimeReaderPrivate *priv)
+{
+	return !priv->error && (!priv->cancellable ||
+				!g_cancellable_set_error_if_cancelled (priv->cancellable, &priv->error));
+}
+
+GCancellable *
+_g_mime_reader_get_cancellable (GMimeReader *reader)
+{
+	return _g_mime_reader_get_private (reader)->cancellable;
+}
+
+gboolean
+_g_mime_reader_is_seekable (GMimeReader *reader)
+{
+	return _g_mime_reader_get_private (reader)->seekable;
 }
 
 static void
@@ -212,7 +252,7 @@ report_issue (const GMimeComplianceIssue *issue, gpointer user_data)
 	GMimeComplianceIssue truncated;
 	guint index = (guint) issue->violation;
 
-	if (!priv->active_logger)
+	if (!priv->active_logger || !can_continue (priv))
 		return;
 
 	if (priv->issue_limit && index < G_N_ELEMENTS (priv->issue_counts)) {
@@ -243,6 +283,13 @@ report_at (GMimeReader *reader, GMimeComplianceViolation violation, gint64 offse
 	GMimeComplianceIssue issue = { priv->context, violation, offset, line, column, kind };
 
 	report_issue (&issue, reader);
+}
+
+static void
+report_warning (GMimeReaderPrivate *priv, gint64 offset, GMimeParserWarning code, const char *item)
+{
+	if (can_continue (priv))
+		_g_mime_parser_options_warn (priv->options, offset, code, item);
 }
 
 static gboolean
@@ -400,7 +447,8 @@ g_mime_reader_set_stream_with_format (GMimeReader *reader, GMimeStream *stream, 
 	g_object_ref (stream);
 	g_clear_object (&priv->stream);
 	priv->stream = stream;
-	position = g_mime_stream_tell (stream);
+	position = g_mime_stream_tell (stream, NULL);
+	priv->seekable = position >= 0;
 	priv->position = position >= 0 ? position : 0;
 	priv->input_index = READ_AHEAD_SIZE;
 	priv->input_end = READ_AHEAD_SIZE;
@@ -623,7 +671,9 @@ read_ahead (GMimeReader *reader, gsize atleast, gsize save)
 	gsize left = priv->input_end - priv->input_index;
 	gsize start = READ_AHEAD_SIZE;
 	ssize_t nread;
-	int err;
+
+	if (!can_continue (priv))
+		return 0;
 
 	if (left >= atleast || priv->input_eos)
 		return left;
@@ -659,17 +709,10 @@ read_ahead (GMimeReader *reader, gsize atleast, gsize save)
 	if (start == sizeof (priv->input) - PAD_SIZE)
 		return priv->input_end - priv->input_index;
 
-	errno = 0;
 	nread = g_mime_stream_read (priv->stream, (char *) priv->input + start,
-				   sizeof (priv->input) - PAD_SIZE - start);
-	err = errno;
-
-	if (nread < 0) {
-		g_set_error (&priv->error, GMIME_ERROR, err ? err : GMIME_ERROR_GENERAL,
-			     "Failed to read MIME input at offset %" G_GINT64_FORMAT ": %s",
-			     priv->position, err ? g_strerror (err) : "stream read failed");
+				   sizeof (priv->input) - PAD_SIZE - start, priv->cancellable, &priv->error);
+	if (nread < 0 || !can_continue (priv))
 		return 0;
-	}
 
 	if (nread > G_MAXINT64 - priv->position) {
 		g_set_error_literal (&priv->error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR,
@@ -709,20 +752,30 @@ callback_result (GMimeReader *reader, gboolean result)
 {
 	GMimeReaderPrivate *priv = _g_mime_reader_get_private (reader);
 
-	if (!result && !priv->error)
+	if (!can_continue (priv))
+		return FALSE;
+
+	if (!result)
 		g_set_error_literal (&priv->error, GMIME_ERROR, GMIME_ERROR_GENERAL,
 				     "MIME reader callback failed without an error.");
 
 	return priv->error == NULL;
 }
 
+/* Check before dispatch as well: compliance and warning callbacks can
+ * cancel the operation while we're preparing the next reader event. */
+#define READER_CALLBACK(reader, priv, name, ...) \
+	(can_continue (priv) && (!GMIME_READER_GET_CLASS (reader)->name || \
+	 callback_result ((reader), GMIME_READER_GET_CLASS (reader)->name ((reader), __VA_ARGS__, &(priv)->error))))
+
 static gboolean
 invalid_headers (GMimeReader *reader, gint64 offset)
 {
 	GMimeReaderPrivate *priv = _g_mime_reader_get_private (reader);
 
-	g_set_error (&priv->error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR,
-		     "Failed to parse headers at offset %" G_GINT64_FORMAT ".", offset);
+	if (can_continue (priv))
+		g_set_error (&priv->error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR,
+			     "Failed to parse headers at offset %" G_GINT64_FORMAT ".", offset);
 	return FALSE;
 }
 
@@ -734,6 +787,9 @@ append_header (GMimeReader *reader, const guint8 *buffer, gsize length, gint64 o
 
 	/* Check before allocating, including folds and line terminators in the
 	 * budget. A single unterminated header must not grow without bounds. */
+	if (!can_continue (priv))
+		return FALSE;
+
 	if (length > limit - priv->header->len) {
 		priv->header_limit_exceeded = TRUE;
 		g_set_error (&priv->error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR,
@@ -1439,7 +1495,6 @@ static gboolean
 step_headers (GMimeReader *reader, gboolean message)
 {
 	GMimeReaderPrivate *priv = _g_mime_reader_get_private (reader);
-	GMimeReaderClass *klass = GMIME_READER_GET_CLASS (reader);
 	guint64 begin_line_number = priv->line_number;
 	gint64 begin_offset = input_offset (priv);
 	gboolean have_valid_headers = FALSE;
@@ -1466,7 +1521,7 @@ step_headers (GMimeReader *reader, gboolean message)
 		priv->encoding = GMIME_CONTENT_ENCODING_UNSPECIFIED;
 	}
 
-	if (!callback_result (reader, klass->headers_begin (reader, begin_offset, begin_line_number, &priv->error)))
+	if (!READER_CALLBACK (reader, priv, headers_begin, begin_offset, begin_line_number))
 		return FALSE;
 
 	read_ahead (reader, priv->stop_at_separator ? 1 : READ_AHEAD_SIZE, 0);
@@ -1528,8 +1583,7 @@ step_headers (GMimeReader *reader, gboolean message)
 				priv->line_number++;
 			}
 
-			if (!callback_result (reader, klass->body_separator (reader, offset, line_number,
-									  input_offset (priv), &priv->error)))
+			if (!READER_CALLBACK (reader, priv, body_separator, offset, line_number, input_offset (priv)))
 				return FALSE;
 			break;
 		}
@@ -1575,7 +1629,7 @@ step_headers (GMimeReader *reader, gboolean message)
 
 		if (invalid) {
 			if (!field_prefix && boundary_in_headers (reader, FALSE)) {
-				_g_mime_parser_options_warn (priv->options, offset,
+				report_warning (priv, offset,
 							    have_headers ? GMIME_WARN_PART_WITHOUT_CONTENT :
 							    GMIME_CRIT_PART_WITHOUT_HEADERS_OR_CONTENT, NULL);
 				report_at (reader, GMIME_COMPLIANCE_MISSING_BODY_SEPARATOR, offset, line_number, 1,
@@ -1721,7 +1775,7 @@ step_headers (GMimeReader *reader, gboolean message)
 			check_header_semantics (reader, name_length, field_length, TRUE, offset, line_number,
 						column_number, detection.first_eight_bit);
 			name_length = field_length = priv->header->len;
-			_g_mime_parser_options_warn (priv->options, offset, GMIME_CRIT_INVALID_HEADER_NAME, NULL);
+			report_warning (priv, offset, GMIME_CRIT_INVALID_HEADER_NAME, NULL);
 		} else {
 			have_valid_headers = TRUE;
 			if (field_prefix) {
@@ -1732,14 +1786,15 @@ step_headers (GMimeReader *reader, gboolean message)
 			field_length += field_prefix;
 			check_header_semantics (reader, name_length, field_length, FALSE, offset, line_number,
 						column_number, detection.first_eight_bit);
+			if (!can_continue (priv))
+				return FALSE;
 			update_header_state (reader, name_length, field_length, offset, line_number);
 		}
 
 		have_headers = TRUE;
 
-		if (!callback_result (reader, klass->header_read (reader, priv->header->data, priv->header->len,
-								 name_length, field_length, invalid, offset,
-								 line_number, &priv->error)))
+		if (!READER_CALLBACK (reader, priv, header_read, priv->header->data, priv->header->len,
+				      name_length, field_length, invalid, offset, line_number))
 			return FALSE;
 	} while (!eof);
 
@@ -1748,8 +1803,8 @@ step_headers (GMimeReader *reader, gboolean message)
 
 	priv->headers_complete = TRUE;
 
-	if (!callback_result (reader, klass->headers_end (reader, begin_offset, begin_line_number,
-							input_offset (priv), priv->line_number, &priv->error)))
+	if (!READER_CALLBACK (reader, priv, headers_end, begin_offset, begin_line_number,
+			      input_offset (priv), priv->line_number))
 		return FALSE;
 
 	/* MimeReader completes the empty header-block notification before
@@ -1757,30 +1812,8 @@ step_headers (GMimeReader *reader, gboolean message)
 	return !invalid_initial_from || invalid_headers (reader, input_offset (priv));
 }
 
-/**
- * g_mime_reader_read_headers:
- * @reader: a #GMimeReader with an input stream
- * @error: return location for a #GError, or %NULL
- *
- * Reads one header block at the current logical position. A terminating
- * blank line is consumed and reported before headers_end. Input may be read
- * ahead; use g_mime_reader_tell(), not the underlying stream position.
- * Folded headers, original bytes, offsets and 1-based line numbers are
- * preserved. Invalid trailing headers are delivered with the invalid flag set in the
- * header_read callback. Invalid initial headers and header length violations
- * fail with %GMIME_ERROR_PARSE_ERROR. I/O failures use errno, or
- * %GMIME_ERROR_GENERAL when the stream provides none.
- *
- * Empty input succeeds with only a headers_begin callback. A callback failure
- * aborts without further callbacks; earlier callbacks are not rolled back.
- * Errors are sticky until g_mime_reader_set_stream() is called.
- * This operation neither scans for mailbox markers nor skips a UTF-8 BOM.
- * Reentrant or concurrent operations on the same reader are not supported.
- *
- * Returns: %TRUE on success, or %FALSE on failure.
- **/
-gboolean
-g_mime_reader_read_headers (GMimeReader *reader, GError **error)
+static gboolean
+read_headers (GMimeReader *reader, gboolean stop_at_separator, GCancellable *cancellable, GError **error)
 {
 	struct _GMimeReaderPrivate *priv;
 	gboolean result = FALSE;
@@ -1795,12 +1828,12 @@ g_mime_reader_read_headers (GMimeReader *reader, GError **error)
 
 	/* Keep the reader and its borrowed callback buffers alive even if a
 	 * callback releases the caller's last reference. */
-	g_object_ref (reader);
-	priv->reading = TRUE;
+	begin_read (reader, cancellable);
 	priv->toplevel = TRUE;
+	priv->stop_at_separator = stop_at_separator;
 	begin_compliance (reader);
 
-	if (!priv->error) {
+	if (can_continue (priv)) {
 		priv->initial = FALSE;
 		result = step_headers (reader, FALSE);
 
@@ -1808,37 +1841,54 @@ g_mime_reader_read_headers (GMimeReader *reader, GError **error)
 			priv->complete_eos = priv->input_eos && priv->input_index == priv->input_end;
 	}
 
-	if (priv->error)
-		g_propagate_error (error, g_error_copy (priv->error));
-
 	end_compliance (reader);
-	priv->reading = FALSE;
-	g_object_unref (reader);
+	if (!can_continue (priv)) {
+		g_propagate_error (error, g_error_copy (priv->error));
+		result = FALSE;
+	}
+
+	priv->stop_at_separator = FALSE;
+	end_read (reader);
 
 	return result;
+}
+
+/**
+ * g_mime_reader_read_headers:
+ * @reader: a #GMimeReader with an input stream
+ * @cancellable: (nullable): a #GCancellable, or %NULL
+ * @error: return location for a #GError, or %NULL
+ *
+ * Reads one header block at the current logical position. A terminating
+ * blank line is consumed and reported before headers_end. Input may be read
+ * ahead; use g_mime_reader_tell(), not the underlying stream position.
+ * Folded headers, original bytes, offsets and 1-based line numbers are
+ * preserved. Invalid trailing headers are delivered with the invalid flag set in the
+ * header_read callback. Invalid initial headers and header length violations
+ * fail with %GMIME_ERROR_PARSE_ERROR. Stream errors propagate unchanged.
+ * Cancellation fails with %G_IO_ERROR_CANCELLED, even on buffered input.
+ *
+ * Empty input succeeds with only a headers_begin callback. A callback failure
+ * aborts without further callbacks; earlier callbacks are not rolled back.
+ * Errors are sticky until g_mime_reader_set_stream() is called.
+ * This operation neither scans for mailbox markers nor skips a UTF-8 BOM.
+ * Reentrant or concurrent operations on the same reader are not supported.
+ *
+ * Returns: %TRUE on success, or %FALSE on failure.
+ **/
+gboolean
+g_mime_reader_read_headers (GMimeReader *reader, GCancellable *cancellable, GError **error)
+{
+	return read_headers (reader, FALSE, cancellable, error);
 }
 
 /* The public parser's header-loading contract must not probe for a body
  * byte merely to distinguish a final LF separator from EOF. */
 gboolean
-_g_mime_reader_read_headers_to_separator (GMimeReader *reader, GError **error)
+_g_mime_reader_read_headers_to_separator (GMimeReader *reader, GCancellable *cancellable, GError **error)
 {
-	gboolean result;
-	GMimeReaderPrivate *priv = _g_mime_reader_get_private (reader);
-
-	g_return_val_if_fail (!priv->reading, FALSE);
-
-	priv->stop_at_separator = TRUE;
-	result = g_mime_reader_read_headers (reader, error);
-	priv->stop_at_separator = FALSE;
-	return result;
+	return read_headers (reader, TRUE, cancellable, error);
 }
-
-/* A callback may either return FALSE or set an error. Both abort traversal,
- * including callbacks whose implementation accidentally returns TRUE. */
-#define READER_CALLBACK(reader, priv, name, ...) \
-	(!(GMIME_READER_GET_CLASS (reader)->name) || \
-	 callback_result ((reader), GMIME_READER_GET_CLASS (reader)->name ((reader), __VA_ARGS__, &(priv)->error)))
 
 static gint64
 entity_end_offset (GMimeReader *reader, gint64 begin)
@@ -2349,7 +2399,7 @@ push_entity (GMimeReader *reader, EntityFrame *parent, gint64 begin, guint64 lin
 	    (g_mime_content_type_is_type (frame->content_type, "multipart", "*") ||
 	     (!encoded && is_message_type (frame->content_type)))) {
 		priv->reported_depth = TRUE;
-		_g_mime_parser_options_warn (priv->options, priv->header_begin, GMIME_CRIT_NESTING_OVERFLOW, NULL);
+		report_warning (priv, priv->header_begin, GMIME_CRIT_NESTING_OVERFLOW, NULL);
 		report_at (reader, GMIME_COMPLIANCE_MIME_DEPTH_LIMIT_EXCEEDED,
 			   priv->type_offset < 0 ? priv->header_begin : priv->type_offset,
 			   priv->type_offset < 0 ? priv->header_line : priv->type_line, 1,
@@ -2562,11 +2612,11 @@ step_entity (GMimeReader *reader, gboolean message)
 						return FALSE;
 				} else {
 					if (priv->boundary || priv->mailbox_boundary)
-						_g_mime_parser_options_warn (priv->options, frame->type_offset,
+						report_warning (priv, frame->type_offset,
 									    GMIME_WARN_MALFORMED_MULTIPART,
 									    frame->content_type->subtype);
 					else if (priv->boundary_eos)
-						_g_mime_parser_options_warn (priv->options, -1, GMIME_WARN_TRUNCATED_MESSAGE, NULL);
+						report_warning (priv, -1, GMIME_WARN_TRUNCATED_MESSAGE, NULL);
 					report_at (reader, priv->boundary_eos ? GMIME_COMPLIANCE_MESSAGE_TRUNCATED :
 						   GMIME_COMPLIANCE_MISSING_MULTIPART_BOUNDARY,
 						   input_offset (priv), priv->line_number,
@@ -2724,7 +2774,7 @@ step_byte_order_mark (GMimeReader *reader)
 }
 
 static gboolean
-read_entity_or_message (GMimeReader *reader, gboolean message, GError **error)
+read_entity_or_message (GMimeReader *reader, gboolean message, GCancellable *cancellable, GError **error)
 {
 	GMimeReaderPrivate *priv;
 	gboolean result = FALSE;
@@ -2736,11 +2786,10 @@ read_entity_or_message (GMimeReader *reader, gboolean message, GError **error)
 	g_return_val_if_fail (!priv->reading, FALSE);
 	g_return_val_if_fail (error == NULL || *error == NULL, FALSE);
 
-	g_object_ref (reader);
-	priv->reading = TRUE;
+	begin_read (reader, cancellable);
 	begin_compliance (reader);
 
-	if (!priv->error) {
+	if (can_continue (priv)) {
 		gboolean initial = priv->initial;
 
 		priv->initial = FALSE;
@@ -2767,13 +2816,10 @@ read_entity_or_message (GMimeReader *reader, gboolean message, GError **error)
 				priv->complete_eos = !message || (priv->input_eos && priv->input_index == priv->input_end);
 
 				if (message && priv->incomplete_child_headers)
-					_g_mime_parser_options_warn (priv->options, -1, GMIME_WARN_MALFORMED_MESSAGE, NULL);
+					report_warning (priv, -1, GMIME_WARN_MALFORMED_MESSAGE, NULL);
 			}
 		}
 	}
-
-	if (priv->error)
-		g_propagate_error (error, g_error_copy (priv->error));
 
 	priv->boundary = NULL;
 	priv->active_boundary = NULL;
@@ -2785,8 +2831,11 @@ read_entity_or_message (GMimeReader *reader, gboolean message, GError **error)
 	g_clear_object (&priv->content_type);
 	priv->entity_read = FALSE;
 	end_compliance (reader);
-	priv->reading = FALSE;
-	g_object_unref (reader);
+	if (!can_continue (priv)) {
+		g_propagate_error (error, g_error_copy (priv->error));
+		result = FALSE;
+	}
+	end_read (reader);
 
 	return result;
 }
@@ -2794,6 +2843,7 @@ read_entity_or_message (GMimeReader *reader, gboolean message, GError **error)
 /**
  * g_mime_reader_read_entity:
  * @reader: a #GMimeReader with an input stream
+ * @cancellable: (nullable): a #GCancellable, or %NULL
  * @error: return location for a #GError, or %NULL
  *
  * Reads one MIME entity through end of input, without constructing a MIME
@@ -2820,14 +2870,15 @@ read_entity_or_message (GMimeReader *reader, gboolean message, GError **error)
  * Returns: %TRUE on success, or %FALSE on failure.
  **/
 gboolean
-g_mime_reader_read_entity (GMimeReader *reader, GError **error)
+g_mime_reader_read_entity (GMimeReader *reader, GCancellable *cancellable, GError **error)
 {
-	return read_entity_or_message (reader, FALSE, error);
+	return read_entity_or_message (reader, FALSE, cancellable, error);
 }
 
 /**
  * g_mime_reader_read_message:
  * @reader: a #GMimeReader with an input stream
+ * @cancellable: (nullable): a #GCancellable, or %NULL
  * @error: return location for a #GError, or %NULL
  *
  * Reads a top-level message through end of input or the next mailbox marker. Message headers are
@@ -2852,9 +2903,9 @@ g_mime_reader_read_entity (GMimeReader *reader, GError **error)
  * Returns: %TRUE on success, or %FALSE on failure.
  **/
 gboolean
-g_mime_reader_read_message (GMimeReader *reader, GError **error)
+g_mime_reader_read_message (GMimeReader *reader, GCancellable *cancellable, GError **error)
 {
-	return read_entity_or_message (reader, TRUE, error);
+	return read_entity_or_message (reader, TRUE, cancellable, error);
 }
 
 GMimeStream *
@@ -2905,7 +2956,7 @@ _g_mime_reader_set_content_scan_backend (GMimeReader *reader, GMimeReaderScanBac
 /* Public model construction returns NULL without an error at EOF, unlike
  * MimeReader's lower-level traversal API. Do not consume a BOM or a byte. */
 gboolean
-_g_mime_reader_has_input (GMimeReader *reader, GError **error)
+_g_mime_reader_has_input (GMimeReader *reader, GCancellable *cancellable, GError **error)
 {
 	GMimeReaderPrivate *priv = _g_mime_reader_get_private (reader);
 	gboolean more;
@@ -2913,12 +2964,14 @@ _g_mime_reader_has_input (GMimeReader *reader, GError **error)
 	g_return_val_if_fail (!priv->reading, FALSE);
 	g_return_val_if_fail (error == NULL || *error == NULL, FALSE);
 
-	more = !priv->error && read_ahead (reader, 1, 0) > 0;
+	begin_read (reader, cancellable);
+	more = read_ahead (reader, 1, 0) > 0;
 	if (priv->error)
 		g_propagate_error (error, g_error_copy (priv->error));
 	else if (!more)
 		priv->complete_eos = TRUE;
 
+	end_read (reader);
 	return more;
 }
 
@@ -2943,11 +2996,10 @@ _g_mime_reader_input_eos (GMimeReader *reader)
  * physical read-ahead position, not tell(): the unread bytes are still
  * buffered and seeking to the logical position would read them twice. */
 gboolean
-_g_mime_reader_restore_stream_position (GMimeReader *reader, GError **error)
+_g_mime_reader_restore_stream_position (GMimeReader *reader, GCancellable *cancellable, GError **error)
 {
 	GMimeReaderPrivate *priv;
 	gint64 position;
-	int err;
 
 	g_return_val_if_fail (GMIME_IS_READER (reader), FALSE);
 	priv = _g_mime_reader_get_private (reader);
@@ -2956,31 +3008,30 @@ _g_mime_reader_restore_stream_position (GMimeReader *reader, GError **error)
 	g_return_val_if_fail (!priv->reading, FALSE);
 	g_return_val_if_fail (error == NULL || *error == NULL, FALSE);
 
-	if (!priv->error) {
-		errno = 0;
-		position = g_mime_stream_tell (priv->stream);
-
-		if (position < 0 || (position != priv->position &&
-		    g_mime_stream_seek (priv->stream, priv->position, GMIME_STREAM_SEEK_SET) != priv->position)) {
-			err = errno;
-			g_set_error (&priv->error, GMIME_ERROR, err ? err : GMIME_ERROR_GENERAL,
-				     "Failed to restore MIME input position: %s",
-				     err ? g_strerror (err) : "stream seek failed");
-		}
+	begin_read (reader, cancellable);
+	if (can_continue (priv) && priv->seekable) {
+		position = g_mime_stream_tell (priv->stream, &priv->error);
+		if (position >= 0 && position != priv->position &&
+		    g_mime_stream_seek (priv->stream, priv->position, GMIME_STREAM_SEEK_SET,
+					cancellable, &priv->error) != priv->position && !priv->error)
+			g_set_error_literal (&priv->error, GMIME_ERROR, GMIME_ERROR_GENERAL,
+					     "Failed to restore MIME input position.");
 	}
 
-	if (priv->error) {
+	if (!can_continue (priv)) {
 		g_propagate_error (error, g_error_copy (priv->error));
+		end_read (reader);
 		return FALSE;
 	}
 
+	end_read (reader);
 	return TRUE;
 }
 
 /* MimeParser.ParseStatusGroup() skips blank lines between status records.
  * A lone CR is not a blank line: leave it for the following header read. */
 gboolean
-_g_mime_reader_skip_blank_lines (GMimeReader *reader, GError **error)
+_g_mime_reader_skip_blank_lines (GMimeReader *reader, GCancellable *cancellable, GError **error)
 {
 	GMimeReaderPrivate *priv;
 	gboolean more = FALSE;
@@ -2993,8 +3044,7 @@ _g_mime_reader_skip_blank_lines (GMimeReader *reader, GError **error)
 	g_return_val_if_fail (!priv->reading, FALSE);
 	g_return_val_if_fail (error == NULL || *error == NULL, FALSE);
 
-	g_object_ref (reader);
-	priv->reading = TRUE;
+	begin_read (reader, cancellable);
 
 	if (!priv->error)
 		read_ahead (reader, READ_AHEAD_SIZE, 0);
@@ -3021,8 +3071,7 @@ _g_mime_reader_skip_blank_lines (GMimeReader *reader, GError **error)
 	else
 		priv->complete_eos = !more;
 
-	priv->reading = FALSE;
-	g_object_unref (reader);
+	end_read (reader);
 
 	return more;
 }
@@ -3031,7 +3080,7 @@ _g_mime_reader_skip_blank_lines (GMimeReader *reader, GError **error)
  * parser needs this Office365 recovery path as a rewound block stream,
  * not a seek on the original input or a contiguous whole-message buffer. */
 GMimeStream *
-_g_mime_reader_read_to_eos (GMimeReader *reader, GError **error)
+_g_mime_reader_read_to_eos (GMimeReader *reader, GCancellable *cancellable, GError **error)
 {
 	GMimeReaderPrivate *priv;
 	GMimeStream *content;
@@ -3044,35 +3093,25 @@ _g_mime_reader_read_to_eos (GMimeReader *reader, GError **error)
 	g_return_val_if_fail (!priv->reading, NULL);
 	g_return_val_if_fail (error == NULL || *error == NULL, NULL);
 
-	g_object_ref (reader);
-	priv->reading = TRUE;
+	begin_read (reader, cancellable);
 	content = g_mime_stream_block_new ();
 
 	while (!priv->error) {
 		gsize left = read_ahead (reader, 1, 0);
-		int err;
 
 		if (!left || priv->error)
 			break;
 
-		errno = 0;
-		if (_g_mime_stream_write_all (content, (const char *) priv->input + priv->input_index, left) < 0) {
-			err = errno;
-			g_set_error (&priv->error, GMIME_ERROR, err ? err : GMIME_ERROR_GENERAL,
-				     "Failed to preserve MIME input: %s", err ? g_strerror (err) : "stream write failed");
+		if (_g_mime_stream_write_all (content, (const char *) priv->input + priv->input_index, left,
+					     cancellable, &priv->error) < 0)
 			break;
-		}
 
 		/* Like ReadToEos(), this recovery path does not parse lines. */
 		priv->input_index = priv->input_end;
 	}
 
-	if (!priv->error && g_mime_stream_reset (content) < 0) {
-		int err = errno;
-
-		g_set_error (&priv->error, GMIME_ERROR, err ? err : GMIME_ERROR_GENERAL,
-			     "Failed to rewind preserved MIME input: %s", err ? g_strerror (err) : "stream reset failed");
-	}
+	if (!priv->error)
+		g_mime_stream_reset (content, cancellable, &priv->error);
 
 	if (priv->error) {
 		g_propagate_error (error, g_error_copy (priv->error));
@@ -3081,8 +3120,7 @@ _g_mime_reader_read_to_eos (GMimeReader *reader, GError **error)
 		priv->complete_eos = TRUE;
 	}
 
-	priv->reading = FALSE;
-	g_object_unref (reader);
+	end_read (reader);
 
 	return content;
 }

@@ -36,7 +36,7 @@ typedef struct {
 G_DEFINE_TYPE (TestOutput, test_output, GMIME_TYPE_STREAM_MEM)
 
 static ssize_t
-output_write (GMimeStream *stream, const char *buffer, size_t length)
+output_write (GMimeStream *stream, const char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	TestOutput *output = (TestOutput *) stream;
 	GMimeStreamPrivate *priv = _g_mime_stream_get_private (stream);
@@ -49,37 +49,37 @@ output_write (GMimeStream *stream, const char *buffer, size_t length)
 		return 0;
 	length = MIN (length, output->chunk_size);
 	length = MIN (length, output->fail_after - priv->position);
-	return GMIME_STREAM_CLASS (test_output_parent_class)->write (stream, buffer, length);
+	return GMIME_STREAM_CLASS (test_output_parent_class)->write (stream, buffer, length, cancellable, error);
 }
 
 static int
-output_flush (GMimeStream *stream)
+output_flush (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	TestOutput *output = (TestOutput *) stream;
 
 	output->flushes++;
 	if (output->fail_flush || output->flushes > output->fail_flush_after) {
-		errno = ENOSPC;
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NO_SPACE, "Injected flush failure");
 		return -1;
 	}
 	return 0;
 }
 
 static ssize_t
-output_read (GMimeStream *stream, char *buffer, size_t length)
+output_read (GMimeStream *stream, char *buffer, size_t length, GCancellable *cancellable, GError **error)
 {
 	if (((TestOutput *) stream)->fail_read) {
 		errno = EIO;
 		return -1;
 	}
-	return GMIME_STREAM_CLASS (test_output_parent_class)->read (stream, buffer, length);
+	return GMIME_STREAM_CLASS (test_output_parent_class)->read (stream, buffer, length, cancellable, error);
 }
 
 static int
-output_close (GMimeStream *stream)
+output_close (GMimeStream *stream, GCancellable *cancellable, GError **error)
 {
 	((TestOutput *) stream)->closes++;
-	return GMIME_STREAM_CLASS (test_output_parent_class)->close (stream);
+	return GMIME_STREAM_CLASS (test_output_parent_class)->close (stream, cancellable, error);
 }
 
 static void
@@ -263,13 +263,13 @@ test_loaded_headers (void)
 	static const char raw[] = "Subject: secret\r\nbad\0field\r\nNext: private\r\nLast: eof";
 	static const char expected[] = "Subject: xxxxxx\nxxxxxxxxx\nNext: xxxxxxx\nLast: xxx";
 	GMimeAnonymizer *anonymizer = g_mime_anonymizer_new ();
-	GMimeStream *input = g_mime_stream_mem_new_with_buffer (raw, sizeof raw - 1);
+	GMimeStream *input = g_mime_stream_mem_new_with_buffer (raw, sizeof raw - 1, NULL);
 	GMimeStream *output = g_mime_stream_mem_new ();
 	GMimeHeaderList *headers;
 	GError *error = NULL;
 	TestOutput *failing;
 
-	headers = g_mime_header_list_load (NULL, input, &error);
+	headers = g_mime_header_list_load (NULL, input, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (headers);
 	g_assert_true (g_mime_anonymizer_write_headers (anonymizer, NULL, headers, output, &error));
@@ -279,7 +279,7 @@ test_loaded_headers (void)
 	failing = g_object_new (test_output_get_type (), NULL);
 	failing->fail_after = 20;
 	g_assert_false (g_mime_anonymizer_write_headers (anonymizer, NULL, headers, GMIME_STREAM (failing), &error));
-	g_assert_error (error, GMIME_ERROR, EIO);
+	g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 	g_clear_error (&error);
 	g_assert_cmpuint (failing->flushes, ==, 0);
 	g_assert_cmpuint (failing->closes, ==, 0);
@@ -288,7 +288,8 @@ test_loaded_headers (void)
 	failing = g_object_new (test_output_get_type (), NULL);
 	failing->fail_flush = TRUE;
 	g_assert_false (g_mime_anonymizer_write_headers (anonymizer, NULL, headers, GMIME_STREAM (failing), &error));
-	g_assert_error (error, GMIME_ERROR, ENOSPC);
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NO_SPACE);
+	g_assert_cmpstr (error->message, ==, "Injected flush failure");
 	g_clear_error (&error);
 	g_assert_cmpuint (failing->flushes, ==, 1);
 	g_assert_cmpuint (failing->closes, ==, 0);
@@ -339,7 +340,7 @@ test_formatting (void)
 	g_assert_false (g_mime_anonymizer_write_headers (anonymizer, options, headers, output, &error));
 	g_assert_error (error, GMIME_ERROR, EINVAL);
 	g_clear_error (&error);
-	g_assert_cmpint (g_mime_header_write_to_stream (header, options, output), ==, -1);
+	g_assert_cmpint (g_mime_header_write_to_stream (header, options, output, NULL, NULL), ==, -1);
 	g_assert_cmpint (errno, ==, EINVAL);
 	g_object_unref (output);
 	g_object_unref (header);
@@ -371,7 +372,7 @@ test_failures (void)
 			output->fail_flush = TRUE;
 		if (i < 4) {
 			g_assert_false (g_mime_anonymizer_write_headers (anonymizer, NULL, headers, stream, &error));
-			g_assert_error (error, GMIME_ERROR, (i == 3 ? ENOSPC : EIO));
+			g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (i == 3 ? ENOSPC : EIO));
 			g_clear_error (&error);
 			g_assert_cmpuint (output->flushes, ==, i == 3 ? 1 : 0);
 		} else {
@@ -426,9 +427,9 @@ test_entities (void)
 	g_mime_anonymizer_add_preserved_header (anonymizer, "Action");
 	for (i = 0; i < G_N_ELEMENTS (cases); i++) {
 		for (message = 0; message < 2; message++) {
-			GMimeStream *input = g_mime_stream_mem_new_with_buffer (cases[i].wire, strlen (cases[i].wire));
-			GMimeEntity *entity = message ? (GMimeEntity *) g_mime_message_load (NULL, input, &error) :
-				g_mime_entity_load (NULL, input, &error);
+			GMimeStream *input = g_mime_stream_mem_new_with_buffer (cases[i].wire, strlen (cases[i].wire), NULL);
+			GMimeEntity *entity = message ? (GMimeEntity *) g_mime_message_load (NULL, input, NULL, &error) :
+				g_mime_entity_load (NULL, input, NULL, &error);
 			GMimeStream *output = g_object_new (test_output_get_type (), NULL);
 			GMimeEntity *body;
 			gboolean missing_boundary;
@@ -462,7 +463,7 @@ test_constructed_message (void)
 	GMimeMessage *message = g_mime_message_new (FALSE);
 	GMimePart *part = g_mime_part_new_with_type ("application", "octet-stream");
 	const char binary[] = "secret\0\xff";
-	GMimeStream *input = g_mime_stream_mem_new_with_buffer (binary, sizeof binary - 1);
+	GMimeStream *input = g_mime_stream_mem_new_with_buffer (binary, sizeof binary - 1, NULL);
 	GMimeContent *content = g_mime_content_new_with_stream (input, GMIME_CONTENT_ENCODING_BINARY);
 	GMimeStream *output = g_mime_stream_mem_new ();
 	GError *error = NULL;
@@ -479,8 +480,8 @@ test_constructed_message (void)
 	g_assert_no_error (error);
 	g_assert_true (g_mime_header_list_contains (priv->headers, "MIME-Version"));
 	assert_output (output, expected, sizeof expected - 1);
-	g_assert_cmpint (g_mime_stream_tell (input), ==, 0);
-	g_assert_cmpint (g_mime_stream_read (input, (char [8]) { 0 }, 8), ==, 8);
+	g_assert_cmpint (g_mime_stream_tell (input, NULL), ==, 0);
+	g_assert_cmpint (g_mime_stream_read (input, (char [8]) { 0 }, 8, NULL, NULL), ==, 8);
 	g_object_unref (output);
 	g_object_unref (content);
 	g_object_unref (input);
@@ -498,9 +499,9 @@ test_constructed_multipart (void)
 		"--x\nContent-Type: text/plain\n\nxxxxxxx";
 	GMimeAnonymizer *anonymizer = g_mime_anonymizer_new ();
 	GMimeMultipart *multipart = g_mime_multipart_new ();
-	GMimeStream *input = g_mime_stream_mem_new_with_buffer (wire, sizeof wire - 1);
+	GMimeStream *input = g_mime_stream_mem_new_with_buffer (wire, sizeof wire - 1, NULL);
 	GError *error = NULL;
-	GMimeEntity *child = g_mime_entity_load (NULL, input, &error);
+	GMimeEntity *child = g_mime_entity_load (NULL, input, NULL, &error);
 	guint i;
 
 	g_assert_no_error (error);
@@ -618,7 +619,7 @@ test_generated_boundaries (void)
 						failed->fail_after = failure;
 						g_assert_false (g_mime_anonymizer_write_entity (anonymizer, options,
 							GMIME_ENTITY (multipart), GMIME_STREAM (failed), &error));
-						g_assert_error (error, GMIME_ERROR, EIO);
+						g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 						g_clear_error (&error);
 						assert_output (GMIME_STREAM (failed), (const char *) actual->data, failure);
 						g_assert_cmpuint (failed->closes, ==, 0);
@@ -745,8 +746,8 @@ test_deep_entities (void)
 	}
 	g_string_append_c (wire, '\n');
 	g_string_append_c (expected, '\n');
-	input = g_mime_stream_mem_new_with_buffer (wire->str, wire->len);
-	entity = g_mime_entity_load (parser_options, input, &error);
+	input = g_mime_stream_mem_new_with_buffer (wire->str, wire->len, NULL);
+	entity = g_mime_entity_load (parser_options, input, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (entity);
 	output = g_mime_stream_mem_new ();
@@ -770,19 +771,19 @@ test_body_failures (void)
 	static const char expected[] = "Content-Type: multipart/mixed; boundary=x\n\nxxxxxxxx\n"
 		"--x\nContent-Type: text/plain\n\nxxxxxxx\n--x--\nxxxxxxxx";
 	GMimeAnonymizer *anonymizer = g_mime_anonymizer_new ();
-	GMimeStream *input = g_mime_stream_mem_new_with_buffer (wire, sizeof wire - 1);
+	GMimeStream *input = g_mime_stream_mem_new_with_buffer (wire, sizeof wire - 1, NULL);
 	GMimeEntity *entity;
 	GError *error = NULL;
 	guint i;
 
-	entity = g_mime_entity_load (NULL, input, &error);
+	entity = g_mime_entity_load (NULL, input, NULL, &error);
 	g_assert_no_error (error);
 	for (i = 0; i < sizeof expected - 1; i++) {
 		TestOutput *output = g_object_new (test_output_get_type (), NULL);
 
 		output->fail_after = i;
 		g_assert_false (g_mime_anonymizer_write_entity (anonymizer, NULL, entity, GMIME_STREAM (output), &error));
-		g_assert_error (error, GMIME_ERROR, EIO);
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EIO));
 		g_clear_error (&error);
 		assert_output (GMIME_STREAM (output), expected, i);
 		g_assert_cmpuint (output->closes, ==, 0);
@@ -803,7 +804,7 @@ test_body_failures (void)
 		source->fail_read = i == 0;
 		output->fail_flush_after = i == 1 ? 1 : G_MAXUINT;
 		g_assert_false (g_mime_anonymizer_write_entity (anonymizer, NULL, GMIME_ENTITY (part), GMIME_STREAM (output), &error));
-		g_assert_error (error, GMIME_ERROR, (i == 0 ? EIO : ENOSPC));
+		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (i == 0 ? EIO : ENOSPC));
 		g_clear_error (&error);
 		g_assert_cmpuint (output->closes, ==, 0);
 		g_object_unref (content);

@@ -138,10 +138,10 @@ invalid_attribute (Loader *loader)
 }
 
 static char *
-decode_string (Loader *loader, GBytes *bytes)
+decode_string (Loader *loader, GBytes *bytes, GError **error)
 {
 	char *charset = _g_mime_tnef_get_charset (g_mime_tnef_reader_get_codepage (loader->reader));
-	char *text = _g_mime_tnef_decode_string (charset, bytes, FALSE);
+	char *text = _g_mime_tnef_decode_string (charset, bytes, FALSE, error);
 
 	g_free (charset);
 
@@ -258,7 +258,7 @@ apply_address (PropertyBuilder *builder, Address *address, GMimeTnefPropertyTag 
 }
 
 static void
-read_address (Loader *loader, GBytes *bytes, gboolean owner)
+read_address (Loader *loader, GBytes *bytes, gboolean owner, GError **error)
 {
 	gsize length, name_start, email_start, name_length, email_length;
 	const guint8 *data = g_bytes_get_data (bytes, &length);
@@ -294,12 +294,18 @@ read_address (Loader *loader, GBytes *bytes, gboolean owner)
 		goto invalid;
 
 	slice = g_bytes_new_from_bytes (bytes, name_start, name_length);
-	address.name = decode_string (loader, slice);
+	address.name = decode_string (loader, slice, error);
 	g_bytes_unref (slice);
+	if (!address.name)
+		return;
 
 	slice = g_bytes_new_from_bytes (bytes, email_start, email_length);
-	full = decode_string (loader, slice);
+	full = decode_string (loader, slice, error);
 	g_bytes_unref (slice);
+	if (!full) {
+		clear_address (&address);
+		return;
+	}
 
 	colon = strchr (full, ':');
 
@@ -671,7 +677,7 @@ read_attribute (Loader *loader, GError **error)
 		case ATTR (ATTACH_META_FILE): add_bytes (builder, TAG (ATTACH_RENDERING), bytes); break;
 		case ATTR (ATTACH_RENDER_DATA): read_render_data (loader, bytes); break;
 		case ATTR (FROM):
-		case ATTR (OWNER): read_address (loader, bytes, tag == ATTR (OWNER)); break;
+		case ATTR (OWNER): read_address (loader, bytes, tag == ATTR (OWNER), error); break;
 		/* attMessageID is a hexadecimal PidTagSearchKey, not an Internet Message-ID. */
 		case ATTR (MESSAGE_ID): read_search_key (loader, bytes); break;
 		case ATTR (MESSAGE_STATUS):
@@ -685,7 +691,8 @@ read_attribute (Loader *loader, GError **error)
 			}
 			break;
 		default:
-			text = decode_string (loader, bytes);
+			if (!(text = decode_string (loader, bytes, error)))
+				break;
 
 			if (tag == ATTR (MESSAGE_CLASS) || tag == ATTR (ORIGINAL_MESSAGE_CLASS))
 				add_string (builder, dest, translate_class (trim_class (text)));

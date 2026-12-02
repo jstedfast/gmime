@@ -74,8 +74,8 @@ create_message (GMimeEntity *body)
 	g_mime_message_set_mime_part (message, body);
 	
 	stream = g_mime_stream_mem_new ();
-	g_mime_entity_write_to_stream ((GMimeEntity *) message, format, stream);
-	g_mime_stream_reset (stream);
+	g_mime_entity_write_to_stream ((GMimeEntity *) message, format, stream, NULL, NULL);
+	g_mime_stream_reset (stream, NULL, NULL);
 	g_object_unref (message);
 	
 	/*GMimeStreamMemPrivate *priv = _g_mime_stream_mem_get_private (GMIME_STREAM_MEM (stream));
@@ -86,7 +86,7 @@ create_message (GMimeEntity *body)
 	g_mime_parser_init_with_stream (parser, stream);
 	g_object_unref (stream);
 	
-	message = g_mime_parser_construct_message (parser, NULL, NULL);
+	message = g_mime_parser_construct_message (parser, NULL, NULL, NULL);
 	g_object_unref (parser);
 	
 	return message;

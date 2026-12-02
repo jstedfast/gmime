@@ -88,7 +88,7 @@ decrypt_stream (gpgme_ctx_t ctx, GMimeStream *encrypted, gboolean sign,
 	GError *error = NULL;
 	GByteArray *bytes;
 
-	g_assert_cmpint (g_mime_stream_reset (encrypted), ==, 0);
+	g_assert_cmpint (g_mime_stream_reset (encrypted, NULL, NULL), ==, 0);
 	g_assert_true (g_mime_gpgme_decrypt (ctx, TRUE, encrypted, output, &decrypted, &verified, &error));
 	g_assert_no_error (error);
 	check_recipients (decrypted, visible_keyid, hidden_count);
@@ -109,7 +109,7 @@ test_streams (gpgme_ctx_t ctx, gpgme_key_t visible, gpgme_key_t hidden)
 	testsuite_check ("Native mixed, hidden-only, visible-only, throw-keyids and symmetric encryption");
 	for (mode = 0; mode < 6; mode++) {
 		for (sign = 0; sign < 2; sign++) {
-			GMimeStream *input = g_mime_stream_mem_new_with_buffer (plaintext, sizeof (plaintext) - 1);
+			GMimeStream *input = g_mime_stream_mem_new_with_buffer (plaintext, sizeof (plaintext) - 1, NULL);
 			GMimeStream *output = g_mime_stream_mem_new ();
 			gpgme_encrypt_result_t encrypted = NULL;
 			gpgme_sign_result_t signed_result = NULL;
@@ -215,7 +215,7 @@ test_errors (gpgme_ctx_t ctx, gpgme_key_t key)
 	struct _gpgme_key alias = *key;
 	struct _gpgme_subkey subkey = *key->subkeys;
 	gpgme_key_t recipients[] = { key, NULL }, hidden[] = { &alias, NULL };
-	GMimeStream *input = g_mime_stream_mem_new_with_buffer (plaintext, sizeof (plaintext) - 1);
+	GMimeStream *input = g_mime_stream_mem_new_with_buffer (plaintext, sizeof (plaintext) - 1, NULL);
 	GMimeStream *output = g_mime_stream_mem_new ();
 	GMimeTextPart *part = g_mime_text_part_new ();
 	gpgme_ctx_t cms = test_crypto_context (GPGME_PROTOCOL_CMS);
@@ -245,8 +245,8 @@ test_errors (gpgme_ctx_t ctx, gpgme_key_t key)
 		g_assert_null (encrypted);
 		g_assert_null (signed_result);
 		g_clear_error (&error);
-		g_assert_cmpint (g_mime_stream_tell (input), ==, 0);
-		g_assert_cmpint (g_mime_stream_length (output), ==, 0);
+		g_assert_cmpint (g_mime_stream_tell (input, NULL), ==, 0);
+		g_assert_cmpint (g_mime_stream_length (output, NULL, NULL), ==, 0);
 		g_assert_false (g_mime_gpgme_encrypt (ctx, FALSE, 0, hidden, recipients,
 			input, output, NULL, NULL, &error));
 		g_assert_error (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION);
@@ -327,7 +327,7 @@ static void
 test_independent_decryption (gpgme_ctx_t ctx, gpgme_key_t visible, gpgme_key_t hidden)
 {
 	gpgme_key_t recipients[] = { visible, NULL }, hidden_recipients[] = { hidden, NULL };
-	GMimeStream *input = g_mime_stream_mem_new_with_buffer (plaintext, sizeof (plaintext) - 1);
+	GMimeStream *input = g_mime_stream_mem_new_with_buffer (plaintext, sizeof (plaintext) - 1, NULL);
 	GMimeStream *output = g_mime_stream_mem_new ();
 	gpgme_data_t secret;
 	GError *error = NULL;

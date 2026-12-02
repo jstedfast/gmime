@@ -26,7 +26,7 @@ static const char *data_dir = "tests/data/rtf-text";
 static void
 check_snapshot (GMimeTextConverter *converter, const char *rtf, gsize length, const char *path)
 {
-	GMimeStream *input = g_mime_stream_mem_new_with_buffer (rtf, length);
+	GMimeStream *input = g_mime_stream_mem_new_with_buffer (rtf, length, NULL);
 	GMimeStream *output = g_mime_stream_mem_new ();
 	GByteArray *bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (output));
 	GString *expected, *actual;
@@ -81,7 +81,7 @@ static gboolean
 placeholder (guint index, GMimeStream *out, gpointer data, GError **error)
 {
 	g_assert_cmpuint (index, ==, 0);
-	g_assert_cmpint (g_mime_stream_write (out, "#", 1), ==, 1);
+	g_assert_cmpint (g_mime_stream_write (out, "#", 1, NULL, NULL), ==, 1);
 	return TRUE;
 }
 
@@ -92,7 +92,7 @@ test_render (void)
 			     "{\\*\\unknown skip}{\\v hidden\\objattph}\\uc1\\u945?\\cell "
 			     "\\objattph\\cell\\row}";
 	GMimeRtfToText *c = g_mime_rtf_to_text_new ();
-	GMimeStream *source = g_mime_stream_mem_new_with_buffer (input, sizeof input - 1);
+	GMimeStream *source = g_mime_stream_mem_new_with_buffer (input, sizeof input - 1, NULL);
 	GMimeStream *dest = g_mime_stream_mem_new ();
 	GByteArray *b = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (dest));
 	GError *error = NULL;
@@ -115,7 +115,7 @@ test_unicode_nul (void)
 	const char input[] = "{\\rtf1 a\\u0?b}";
 	GMimeTextConverter *plain = GMIME_TEXT_CONVERTER (g_mime_rtf_to_text_new ());
 	GMimeTextConverter *html = GMIME_TEXT_CONVERTER (g_mime_rtf_to_html_new ());
-	GMimeStream *source = g_mime_stream_mem_new_with_buffer (input, sizeof input - 1);
+	GMimeStream *source = g_mime_stream_mem_new_with_buffer (input, sizeof input - 1, NULL);
 	GMimeStream *dest = g_mime_stream_mem_new ();
 	GByteArray *bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (dest));
 	GError *error = NULL;

@@ -171,7 +171,7 @@ verify_message (Zone *zone, const guint8 *data, gsize length, GMimeContentStorag
 {
 	GMimeStream *stream = fuzz_stream_new (data, length, chunk);
 	GError *error = NULL;
-	GMimeMessage *message = g_mime_message_load_with_storage (NULL, stream, storage, &error);
+	GMimeMessage *message = g_mime_message_load_with_storage (NULL, stream, storage, NULL, &error);
 	GString *trace = g_string_new (NULL);
 	guint index = 0;
 
@@ -278,7 +278,7 @@ fuzz_dmarc_verifier (const guint8 *data, gsize length)
 	Zone *zone = g_object_new (fuzz_zone_get_type (), NULL);
 	gsize pos = parse_zone (zone, data, length);
 	GMimeStream *stream = fuzz_stream_new (data + pos, length - pos, 37);
-	GMimeMessage *message = g_mime_message_load (NULL, stream, NULL);
+	GMimeMessage *message = g_mime_message_load (NULL, stream, NULL, NULL);
 	GMimeDmarcVerifier *verifier;
 	GMimeDmarcResult *direct, *supplied;
 	GMimeDmarcIdentifier input, *spf = NULL;
@@ -381,7 +381,7 @@ fuzz_dns_records (const guint8 *data, gsize length)
 	g_clear_error (&error);
 
 	if (tags) {
-		char *stripped = _g_mime_dkim_strip_b (raw);
+		char *stripped = _g_mime_dkim_strip_b (raw, NULL);
 		if (g_hash_table_contains (tags, "b")) {
 			GHashTable *again = stripped ? _g_mime_dkim_parse_tags (stripped, NULL) : NULL;
 			FUZZ_CHECK (again && !g_strcmp0 (g_hash_table_lookup (again, "b"), ""), "Could not empty b= tag");

@@ -98,15 +98,16 @@ groups_changed (gpointer sender, gpointer args, gpointer user_data)
 	GMimeMessageDeliveryStatus *status = user_data;
 	GMimeStream *stream = g_mime_stream_mem_new ();
 	GMimeContent *content;
-	int i, errsv;
+	GError *error = NULL;
+	int i;
 
 	errno = 0;
 	for (i = 0; i < g_mime_header_list_collection_get_count (groups); i++) {
-		if (g_mime_header_list_write_to_stream (g_mime_header_list_collection_get_group (groups, i), NULL, stream) == -1)
+		if (g_mime_header_list_write_to_stream (g_mime_header_list_collection_get_group (groups, i), NULL, stream, NULL, &error) == -1)
 			goto fail;
 	}
 
-	if (g_mime_stream_reset (stream) == -1)
+	if (g_mime_stream_reset (stream, NULL, &error) == -1)
 		goto fail;
 
 	content = g_mime_content_new_with_stream (stream, GMIME_CONTENT_ENCODING_UNSPECIFIED);
@@ -117,11 +118,8 @@ groups_changed (gpointer sender, gpointer args, gpointer user_data)
 	return;
 
  fail:
-	errsv = errno;
-
-	g_warning ("Failed to serialize delivery status groups: %s",
-		   errsv ? g_strerror (errsv) : "unknown I/O error");
-
+	g_warning ("Failed to serialize delivery status groups: %s", error->message);
+	g_error_free (error);
 	g_object_unref (stream);
 }
 
@@ -133,7 +131,7 @@ parse_status_group (GMimeParser *parser, GError **error)
 	/* RFC 3464 status groups are header blocks separated by one or more blank
 	 * lines. Empty blocks at the start, between groups or at EOF are not groups. */
 	while (!g_mime_parser_eos (parser)) {
-		group = g_mime_parser_construct_headers (parser, NULL, error);
+		group = g_mime_parser_construct_headers (parser, NULL, NULL, error);
 		if (!group || g_mime_header_list_get_count (group))
 			return group;
 		g_object_unref (group);
@@ -178,7 +176,7 @@ parse_status_groups (GMimeStream *stream, GError **error)
 		goto done;
 
 	if (encoding != GMIME_CONTENT_ENCODING_UNSPECIFIED) {
-		if (!(raw = _g_mime_parser_read_to_eos (parser, &local_error)))
+		if (!(raw = _g_mime_parser_read_to_eos (parser, NULL, &local_error)))
 			goto done;
 
 		filtered = g_mime_stream_filter_new (raw);
@@ -270,7 +268,6 @@ g_mime_message_delivery_status_get_status_groups (GMimeMessageDeliveryStatus *st
 	GMimeHeaderListCollection *groups;
 	GMimeContent *content;
 	GMimeStream *stream;
-	int errsv;
 
 	g_return_val_if_fail (GMIME_IS_MESSAGE_DELIVERY_STATUS (status), NULL);
 	g_return_val_if_fail (error == NULL || *error == NULL, NULL);
@@ -288,16 +285,9 @@ g_mime_message_delivery_status_get_status_groups (GMimeMessageDeliveryStatus *st
 			return NULL;
 		}
 
-		errno = 0;
-		stream = g_mime_content_open (content);
-
-		if (!stream) {
-			errsv = errno;
-			g_set_error (error, GMIME_ERROR, errsv ? errsv : GMIME_ERROR_GENERAL,
-				     "Failed to rewind delivery status content: %s",
-				     errsv ? g_strerror (errsv) : "unknown I/O error");
+		stream = g_mime_content_open (content, error);
+		if (!stream)
 			return NULL;
-		}
 
 		groups = parse_status_groups (stream, error);
 		g_object_unref (stream);

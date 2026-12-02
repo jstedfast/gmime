@@ -23,7 +23,6 @@
 #endif
 
 #include <string.h>
-#include <errno.h>
 
 #include "gmime-text-previewer.h"
 #include "gmime-text-private.h"
@@ -531,7 +530,9 @@ g_mime_text_previewer_get_preview_text (GMimeTextPreviewer *previewer, const cha
 	g_return_val_if_fail (text != NULL, NULL);
 	g_return_val_if_fail (!error || !*error, NULL);
 
-	input = g_mime_stream_mem_new_with_buffer (text, strlen (text));
+	if (!(input = g_mime_stream_mem_new_with_buffer (text, strlen (text), error)))
+		return NULL;
+
 	preview = GMIME_TEXT_PREVIEWER_GET_CLASS (previewer)->preview (previewer, input, TRUE, error);
 	g_object_unref (input);
 
@@ -622,24 +623,18 @@ g_mime_text_previewer_get_preview_text_from_part (GMimeTextPart *part, GError **
 	if (!g_mime_part_get_content ((GMimePart *) part))
 		return g_strdup ("");
 
-	decoded = g_mime_content_open (g_mime_part_get_content ((GMimePart *) part));
-	if (!decoded) {
-		g_set_error_literal (error, GMIME_ERROR, GMIME_ERROR_INVALID_OPERATION,
-				     "Cannot open the text part content.");
+	decoded = g_mime_content_open (g_mime_part_get_content ((GMimePart *) part), error);
+	if (!decoded)
 		return NULL;
-	}
 
 	while (length < sizeof (buffer)) {
 		ssize_t nread;
 
-		errno = 0;
-		nread = g_mime_stream_read (decoded, buffer + length, sizeof (buffer) - length);
+		nread = g_mime_stream_read (decoded, buffer + length, sizeof (buffer) - length, NULL, error);
 
 		if (nread < 0 || (!nread && !g_mime_stream_eos (decoded))) {
-			int code = errno ? errno : EIO;
-
-			g_set_error (error, GMIME_ERROR, code, "Cannot read the text part content: %s",
-				     g_strerror (code));
+			if (!nread)
+				g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "Text part read made no progress");
 			g_object_unref (decoded);
 			return NULL;
 		}
@@ -654,13 +649,15 @@ g_mime_text_previewer_get_preview_text_from_part (GMimeTextPart *part, GError **
 
 	/* Reuse the text part's checked charset/BOM/fallback decoding, but only
 	 * for the bounded transfer-decoded prefix used by MimeKit previewers. */
+	if (!(memory = g_mime_stream_mem_new_with_buffer (buffer, length, error)))
+		return NULL;
+
 	prefix = g_mime_text_part_new ();
 	charset = g_mime_text_part_get_charset (part);
 
 	if (charset)
 		g_mime_text_part_set_charset (prefix, charset);
 
-	memory = g_mime_stream_mem_new_with_buffer (buffer, length);
 	content = g_mime_content_new_with_stream (memory, GMIME_CONTENT_ENCODING_UNSPECIFIED);
 	g_mime_part_set_content ((GMimePart *) prefix, content);
 	text = g_mime_text_part_get_text_with_encoding (prefix, NULL, error);
