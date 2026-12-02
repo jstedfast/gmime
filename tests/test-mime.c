@@ -218,6 +218,41 @@ static struct {
 };
 
 static void
+test_phrase_lookahead (void)
+{
+	static const char *input = "first.last, second, third.last, person@example.org, Family, Given <name@example.org>";
+	static const char *expected[] = {
+		"first.last, second, third.last, person@example.org, \"Family, Given\" <name@example.org>",
+		"first.last, second, third.last, person@example.org, Family, Given <name@example.org>"
+	};
+	GMimeParserOptions *options = g_mime_parser_options_new ();
+	InternetAddressList *list;
+	char *str;
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS (expected); i++) {
+		g_mime_parser_options_set_allow_addresses_without_domain (options, i != 0);
+
+		testsuite_check ("phrase lookahead with local addresses option %u", i);
+
+		list = internet_address_list_parse (options, input);
+		str = list ? internet_address_list_to_string (list, NULL, FALSE) : NULL;
+
+		if (g_strcmp0 (str, expected[i]) == 0)
+			testsuite_check_passed ();
+		else
+			testsuite_check_failed ("expected %s, got %s", expected[i], str ? str : "(null)");
+
+		g_free (str);
+
+		if (list)
+			g_object_unref (list);
+	}
+
+	g_mime_parser_options_free (options);
+}
+
+static void
 test_addrspec (GMimeParserOptions *options, gboolean test_broken)
 {
 	GMimeFormatOptions *format = g_mime_format_options_get_default ();
@@ -850,6 +885,7 @@ int main (int argc, char **argv)
 	testsuite_start ("addr-spec parser (loose)");
 	g_mime_parser_options_set_rfc2047_compliance_mode (options, GMIME_RFC_COMPLIANCE_LOOSE);
 	test_addrspec (options, TRUE);
+	test_phrase_lookahead ();
 	testsuite_end ();
 	
 	testsuite_start ("date parser");

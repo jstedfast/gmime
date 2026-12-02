@@ -1795,23 +1795,29 @@ group_parse (InternetAddressGroup *group, GMimeParserOptions *options, const cha
 	return TRUE;
 }
 
+typedef struct {
+	const char *next_start;
+	const char *end;
+	const char *delimiter;
+	GMimeRfcComplianceMode mode;
+	int min_words;
+} PhraseCache;
+
 static gboolean
-address_parse (GMimeParserOptions *options, AddressParserFlags flags, const char **in, const char **charset, InternetAddress **address, gint64 offset)
+scan_phrase (const char **in, GMimeRfcComplianceMode mode, int min_words, PhraseCache *cache,
+	     size_t *phrase_length, gboolean *trim_leading_quote)
 {
-	GMimeRfcComplianceMode mode = g_mime_parser_options_get_address_compliance_mode (options);
-	int min_words = g_mime_parser_options_get_allow_addresses_without_domain (options) ? 1 : 0;
-	gboolean trim_leading_quote = FALSE;
-	const char *inptr = *in;
-	const char *start;
-	size_t length;
+	const char *start = *in;
+	const char *inptr = start;
+	size_t length = 0;
 	int words = 0;
-	
-	if (!skip_cfws (&inptr) || *inptr == '\0')
-		goto error;
-	
-	/* keep track of the start & length of the phrase */
-	start = inptr;
-	length = 0;
+	gboolean reuse;
+
+	reuse = start == cache->next_start && mode == cache->mode && min_words == cache->min_words;
+
+	cache->next_start = NULL;
+	cache->mode = mode;
+	cache->min_words = min_words;
 	
 	while (*inptr) {
 		if (mode != GMIME_RFC_COMPLIANCE_LOOSE) {
@@ -1829,7 +1835,7 @@ address_parse (GMimeParserOptions *options, AddressParserFlags flags, const char
 					break;
 				
 				if (start == qstring)
-					trim_leading_quote = TRUE;
+					*trim_leading_quote = TRUE;
 			}
 		} else {
 			if (!skip_atom (&inptr))
@@ -1851,20 +1857,79 @@ address_parse (GMimeParserOptions *options, AddressParserFlags flags, const char
 			length = (size_t) (inptr - start);
 		} while (TRUE);
 		
-		words++;
+		if (words <= min_words)
+			words++;
 		
 		/* Note: some clients don't quote commas in the name */
-		if (*inptr == ',' && words > min_words) {
+		if (*inptr == ',') {
+			if (words <= min_words) {
+				/* This local mailbox ends here, but the previous scan
+				 * crossed its comma. Keep the suffix for the next entry. */
+				if (reuse) {
+					const char *next = inptr + 1;
+
+					if (skip_cfws (&next))
+						cache->next_start = next;
+				}
+
+				*phrase_length = length;
+				*in = inptr;
+				return TRUE;
+			}
+
 			inptr++;
 			
 			length = (size_t) (inptr - start);
 			
 			if (!skip_cfws (&inptr))
 				goto error;
+
+			if (!cache->next_start) {
+				cache->next_start = inptr;
+
+				/* Beyond this comma both scans use the same word rules. */
+				if (reuse) {
+					*in = cache->delimiter;
+					if (!cache->end)
+						return FALSE;
+
+					*phrase_length = (size_t) (cache->end - start);
+					return TRUE;
+				}
+			}
 		}
 	}
 	
 	if (!skip_cfws (&inptr))
+		goto error;
+
+	cache->end = start + length;
+	cache->delimiter = *in = inptr;
+	*phrase_length = length;
+	return TRUE;
+
+ error:
+	cache->end = NULL;
+	cache->delimiter = *in = inptr;
+	return FALSE;
+}
+
+static gboolean
+address_parse (GMimeParserOptions *options, AddressParserFlags flags, const char **in, PhraseCache *cache,
+	       const char **charset, InternetAddress **address, gint64 offset)
+{
+	GMimeRfcComplianceMode mode = g_mime_parser_options_get_address_compliance_mode (options);
+	int min_words = g_mime_parser_options_get_allow_addresses_without_domain (options) ? 1 : 0;
+	gboolean trim_leading_quote = FALSE;
+	const char *inptr = *in;
+	const char *start;
+	size_t length;
+
+	if (!skip_cfws (&inptr) || *inptr == '\0')
+		goto error;
+
+	start = inptr;
+	if (!scan_phrase (&inptr, mode, min_words, cache, &length, &trim_leading_quote))
 		goto error;
 	
 	// specials    =  "(" / ")" / "<" / ">" / "@"  ; Must be in quoted-
@@ -2080,6 +2145,7 @@ static gboolean
 address_list_parse (InternetAddressList *list, GMimeParserOptions *options, const char **in, gboolean is_group, gint64 offset)
 {
 	gboolean can_warn = g_mime_parser_options_get_warning_callback (options) != NULL;
+	PhraseCache cache = { 0 };
 	InternetAddress *address;
 	const char *charset;
 	const char *inptr;
@@ -2100,7 +2166,7 @@ address_list_parse (InternetAddressList *list, GMimeParserOptions *options, cons
 		
 		charset = NULL;
 		
-		if (!address_parse (options, ALLOW_ANY, &inptr, &charset, &address, offset)) {
+		if (!address_parse (options, ALLOW_ANY, &inptr, &cache, &charset, &address, offset)) {
 			/* skip this address... */
 			while (*inptr && *inptr != ',' && (!is_group || *inptr != ';'))
 				inptr++;
