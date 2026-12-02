@@ -332,7 +332,6 @@ g_mime_header_init (GMimeHeader *header)
 	header->changed = g_mime_event_new (header);
 	header->formatter = NULL;
 	header->options = NULL;
-	header->owns_options = FALSE;
 	header->reformat = FALSE;
 	header->explicit_raw_value = FALSE;
 	header->raw_value = NULL;
@@ -350,8 +349,7 @@ g_mime_header_finalize (GObject *object)
 	GMimeHeader *header = (GMimeHeader *) object;
 	
 	g_mime_event_free (header->changed);
-	if (header->owns_options)
-		g_mime_parser_options_unref (header->options);
+	g_clear_pointer (&header->options, g_mime_parser_options_unref);
 	g_clear_pointer (&header->raw_value, g_bytes_unref);
 	g_clear_pointer (&header->raw_name, g_bytes_unref);
 	g_free (header->charset);
@@ -419,7 +417,7 @@ header_new (GMimeParserOptions *options, const char *name, const char *value,
 	header->name = g_strdup (name);
 	header->id = g_mime_header_id_from_name (name);
 	header->reformat = !raw_value;
-	header->options = options;
+	header->options = options ? g_mime_parser_options_ref (options) : g_mime_parser_options_clone (NULL);
 	header->offset = offset;
 	
 	header->formatter = header_formatter_for_id (header->id);
@@ -469,7 +467,6 @@ _g_mime_header_new_from_reader (GMimeParserOptions *options, const guint8 *buffe
 	header->id = g_mime_header_id_from_name (header->name);
 	header->formatter = header_formatter_for_id (header->id);
 	header->options = options;
-	header->owns_options = TRUE;
 	header->invalid = invalid;
 	header->offset = offset;
 	header->raw_name = g_bytes_new (buffer, field_length);
@@ -654,9 +651,8 @@ g_mime_header_new (const char *name, const char *value, const char *charset)
 		g_return_val_if_fail (*inptr >= 33 && *inptr <= 126 && *inptr != ':', NULL);
 
 	unfolded = g_mime_header_unfold (value);
-	header = header_new (g_mime_parser_options_clone (NULL), name, unfolded,
+	header = header_new (NULL, name, unfolded,
 			     name, NULL, charset ? charset : "utf-8", -1);
-	header->owns_options = TRUE;
 	g_free (unfolded);
 
 	if (!header->raw_value) {
@@ -697,8 +693,7 @@ g_mime_header_new_full (const char *name, const char *value, const char *charset
 	for (inptr = name; *inptr; inptr++)
 		g_return_val_if_fail (*inptr >= 33 && *inptr <= 126 && *inptr != ':', NULL);
 
-	header = header_new (g_mime_parser_options_clone (NULL), name, NULL, name, NULL, NULL, -1);
-	header->owns_options = TRUE;
+	header = header_new (NULL, name, NULL, name, NULL, NULL, -1);
 
 	if (!g_mime_header_set_value_full (header, NULL, value, charset, error)) {
 		g_object_unref (header);
@@ -782,7 +777,6 @@ g_mime_header_clone (GMimeHeader *header)
 	clone = g_object_new (GMIME_TYPE_HEADER, NULL);
 	clone->formatter = header->formatter;
 	clone->options = g_mime_parser_options_clone (header->options);
-	clone->owns_options = TRUE;
 	clone->reformat = header->reformat;
 	clone->explicit_raw_value = header->explicit_raw_value;
 	clone->raw_value = header->raw_value ? g_bytes_ref (header->raw_value) : NULL;
@@ -2838,16 +2832,6 @@ g_mime_header_list_last_index_of_id (GMimeHeaderList *headers, GMimeHeaderId id)
 }
 
 
-static void
-header_ensure_owned_options (GMimeHeader *header)
-{
-	if (!header->owns_options) {
-		header->options = g_mime_parser_options_clone (header->options);
-		header->owns_options = TRUE;
-	}
-}
-
-
 /**
  * g_mime_header_list_add:
  * @headers: a #GMimeHeaderList
@@ -2886,9 +2870,8 @@ g_mime_header_list_add (GMimeHeaderList *headers, GMimeHeader *header)
  * offset. The list takes a reference for each occurrence. Name lookup still
  * returns the first matching header.
  *
- * If @header borrowed its parser options from a list, it takes an independent
- * snapshot before insertion so it remains usable after that list is freed.
- * Other header state is unchanged. Changes notify every containing list until
+ * @header retains its original parser settings even after the source list
+ * is freed. Changes notify every containing list until
  * its last occurrence is removed from that list.
  **/
 void
@@ -2903,8 +2886,6 @@ g_mime_header_list_insert_header (GMimeHeaderList *headers, int index, GMimeHead
 	g_return_if_fail (index >= 0);
 	g_return_if_fail ((guint) index <= headers->array->len);
 	g_return_if_fail (headers->array->len < G_MAXINT);
-
-	header_ensure_owned_options (header);
 
 	if ((guint) index == headers->array->len) {
 		args.action = GMIME_HEADER_LIST_CHANGED_ACTION_ADDED;
@@ -2936,7 +2917,6 @@ _g_mime_header_list_append_parsed (GMimeHeaderList *headers, GMimeHeader *header
 {
 	GMimeHeaderListChangedEventArgs args;
 
-	header_ensure_owned_options (header);
 	g_ptr_array_add (headers->array, g_object_ref (header));
 	g_mime_event_add (header->changed, (GMimeEventCallback) header_changed, headers);
 
@@ -3491,7 +3471,7 @@ g_mime_header_list_set (GMimeHeaderList *headers, const char *name, const char *
  *
  * The list takes its own reference without copying or reformatting @header.
  * The replacement may already occur in this list or be shared with another
- * list. Borrowed parser options are snapshotted as with instance insertion.
+ * list. It retains its original parser settings.
  * Removed headers stop notifying this list; other containing lists are
  * unaffected.
  *
@@ -3513,8 +3493,6 @@ g_mime_header_list_replace (GMimeHeaderList *headers, GMimeHeader *header)
 		g_mime_header_list_add (headers, header);
 		return;
 	}
-
-	header_ensure_owned_options (header);
 
 	/* The replacement can be borrowed from a later duplicate being removed. */
 	g_object_ref (header);
@@ -3656,7 +3634,7 @@ header_list_update_lookup (GMimeHeaderList *headers, const char *name)
  * argument guards without changing the list or @header.
  *
  * The list retains its own reference and preserves @header's raw text and
- * stream offset. Borrowed parser options are snapshotted as with insertion.
+ * stream offset, as well as its original parser settings.
  * Name lookup continues to identify the first matching occurrence, even if
  * either instance occurs elsewhere in the list.
  *
@@ -3682,7 +3660,6 @@ g_mime_header_list_set_header_at (GMimeHeaderList *headers, int index, GMimeHead
 		return;
 
 	same_name = !g_ascii_strcasecmp (original->name, header->name);
-	header_ensure_owned_options (header);
 	g_object_ref (header);
 	g_mime_event_remove (original->changed, (GMimeEventCallback) header_changed, headers);
 	g_mime_event_add (header->changed, (GMimeEventCallback) header_changed, headers);

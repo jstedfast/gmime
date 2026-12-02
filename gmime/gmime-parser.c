@@ -422,20 +422,6 @@ g_mime_parser_construct_headers (GMimeParser *parser, GMimeParserOptions *option
 	headers = _g_mime_parser_reader_construct_headers (parser->reader, TRUE, &failure);
 	parser_propagate_error (parser, failure, error);
 
-	if (headers) {
-		int i, count = g_mime_header_list_get_count (headers);
-
-		/* Standalone lists own their parser options; their headers can
-		 * borrow that snapshot until transferred to another list. */
-		for (i = 0; i < count; i++) {
-			GMimeHeader *header = g_mime_header_list_get_header_at (headers, i);
-
-			g_mime_parser_options_unref (header->options);
-			header->options = headers->options;
-			header->owns_options = FALSE;
-		}
-	}
-
 	parser->reading = FALSE;
 	g_object_unref (parser);
 	return headers;

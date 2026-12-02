@@ -227,12 +227,6 @@ parser_reader_copy_headers (GMimeParserReader *reader, GMimeEntity *entity, gboo
 
 		if (cache_valid)
 			reader->first_headers->data[index++] = existing == NULL;
-
-		if (header->owns_options)
-			g_mime_parser_options_unref (header->options);
-
-		header->options = priv->headers->options;
-		header->owns_options = FALSE;
 	}
 
 	_g_mime_entity_unblock_header_list_changed (entity);

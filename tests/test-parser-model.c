@@ -297,7 +297,6 @@ test_parsed_header_names (void)
 			g_assert_cmpint (header->id, ==, cases[i].id);
 			g_assert_cmpint (header->invalid, ==, cases[i].invalid);
 			g_assert_null (header->value);
-			g_assert_true (header->owns_options);
 			g_assert_cmpint (header->offset, ==, strlen ("X-First: yes\r\n"));
 			data = g_bytes_get_data (header->raw_name, &length);
 			g_assert_cmpmem (data, length, cases[i].wire, cases[i].field_length);

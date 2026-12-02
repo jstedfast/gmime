@@ -5794,8 +5794,7 @@ test_header_construction (void)
 		       "standalone construction preserves field-name case");
 		check (!strcmp (g_mime_header_get_value (header), cases[i].normalized),
 		       "standalone construction trims and unfolds the cached value");
-		check (g_mime_header_get_offset (header) == -1 && header->owns_options,
-		       "standalone construction owns parser options and has no source offset");
+		check (g_mime_header_get_offset (header) == -1, "standalone construction has no source offset");
 		g_mime_header_list_clear (headers);
 		g_mime_header_list_append (headers, cases[i].name, cases[i].normalized, "utf-8");
 		wire = header_wire_string (header, NULL);
@@ -6204,9 +6203,9 @@ test_header_parsing (void)
 		g_free (span);
 		check (!strcmp (g_mime_header_get_name (header), cases[i].name),
 		       "standalone parsing preserves field case and excludes trailing blanks from its name");
-		check (header->owns_options && header->offset == -1 && !header->invalid &&
+		check (header->offset == -1 && !header->invalid &&
 		       !header->reformat && !header->explicit_raw_value && header->value == NULL,
-		       "standalone parsing owns its options and leaves decoded values lazy");
+		       "standalone parsing leaves decoded values lazy");
 		name = g_mime_header_get_raw_name (header);
 		raw = g_mime_header_get_raw_value (header);
 		g_assert_cmpmem (g_bytes_get_data (name, NULL), g_bytes_get_size (name),
@@ -6508,7 +6507,7 @@ test_checked_header_assignment (void)
 		check (!strcmp (g_mime_header_get_name (header), cases[i].name) &&
 		       !strcmp (g_mime_header_get_value (header), cases[i].normalized),
 		       "checked header construction preserves names and normalizes values");
-		check (header->owns_options && header->offset == -1, "checked headers own options and have no offset");
+		check (header->offset == -1, "checked headers have no offset");
 		check (g_mime_header_set_value_full (header, options, cases[i].value, NULL, &error),
 		       "checked header assignment succeeds");
 		g_assert_no_error (error);
@@ -6765,7 +6764,7 @@ test_checked_header_list_values (void)
 			check (!strcmp (header->name, "sUbJeCt") &&
 			       !strcmp (header->value, "\302\240 replacement\tvalue \342\200\203"),
 			       "checked list operations preserve field case and Unicode whitespace while unfolding values");
-			check (header->owns_options && header->options != headers->options && header->offset == -1 &&
+			check (header->options != headers->options && header->offset == -1 &&
 			       !header->reformat && !header->explicit_raw_value,
 			       "checked list values own default options and retain checked-constructor formatting");
 			check (changes == 1, "checked list success emits exactly one notification");
@@ -8597,7 +8596,7 @@ test_header_id_construction (void)
 			       !strcmp (header->value, value) && g_bytes_equal (header->raw_name, named->raw_name) &&
 			       g_bytes_equal (header->raw_value, named->raw_value),
 			       "identifier constructors use canonical names and the existing field-specific formatting");
-			check (header->owns_options && header->options != named->options && header->offset == -1,
+			check (header->options != named->options && header->offset == -1,
 			       "identifier constructors own independent default parser options and have no source offset");
 			clone = g_mime_header_clone (header);
 			g_object_unref (header);
@@ -8731,7 +8730,7 @@ test_header_list_id_values (void)
 			check (g_mime_header_list_get_count (headers) == (operation < 2 ? 6 : operation == 2 ? 4 : 5) &&
 			       (operation == 3 ? header == original[1] && header->offset == offset &&
 				header->raw_name == field && header->options == options :
-				header != original[1] && header->owns_options && header->offset == -1),
+				header != original[1] && header->offset == -1),
 			       "identifier assignment preserves identity and duplicates while replacement creates one new header");
 			for (i = j = 0; i < 5; i++) {
 				if (operation == 3 && i == 1)
@@ -9015,7 +9014,7 @@ test_header_list_instances (void)
 	GMimeHeader *equal = g_mime_header_clone (header), *original, *address;
 	GMimeHeaderRawValueFormatter formatter = header->formatter;
 	GMimeMessage *message, *other;
-	GMimeParserOptions *options;
+	GMimeParserOptions *options, *snapshot;
 	GMimeParser *parser;
 	GMimeStream *stream;
 	GMimePart *part;
@@ -9111,20 +9110,21 @@ test_header_list_instances (void)
 	raw_name = testsuite_header_raw_name (header);
 	raw_value = testsuite_header_raw_text (header);
 	offset = g_mime_header_get_offset (header);
-	check (!header->owns_options && header->value == NULL && offset > 0, "exercise a lazy parsed header borrowing source options");
+	snapshot = header->options;
+	check (header->value == NULL && offset > 0, "exercise a lazy parsed header");
 	g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*index >= 0*");
 	g_mime_header_list_insert_header (headers, -1, header);
 	g_test_assert_expected_messages ();
 	g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*index*headers->array->len*");
 	g_mime_header_list_insert_header (headers, 1, header);
 	g_test_assert_expected_messages ();
-	check (g_mime_header_list_get_count (headers) == 0 && !header->owns_options,
+	check (g_mime_header_list_get_count (headers) == 0 && header->options == snapshot,
 	       "invalid instance insertion does not mutate either the list or header");
 	g_mime_header_list_add (headers, header);
-	check (header->owns_options && header->options != source->options &&
+	check (header->options == snapshot &&
 	       header->value == NULL && testsuite_header_raw_name (header) == raw_name &&
 	       testsuite_header_raw_text (header) == raw_value && g_mime_header_get_offset (header) == offset,
-	       "instance insertion snapshots borrowed options without decoding, copying or reformatting raw state");
+	       "instance insertion retains the snapshot without decoding, copying or reformatting raw state");
 	check (g_mime_parser_options_set_charset_encoding (source->options, "windows-1252", NULL),
 	       "change source list options after instance insertion");
 	g_object_unref (message);
@@ -9276,9 +9276,8 @@ test_header_list_replace (void)
 	g_object_unref (replacement);
 	g_mime_header_list_append (headers, "Subject", "borrowed-later", NULL);
 	replacement = g_mime_header_list_get_header_at (headers, 3);
-	check (!replacement->owns_options, "exercise a replacement borrowed from a later duplicate");
 	g_mime_header_list_replace (headers, replacement);
-	check (g_mime_header_list_get_count (headers) == 3 && replacement->owns_options &&
+	check (g_mime_header_list_get_count (headers) == 3 &&
 	       g_mime_header_list_get_header_at (headers, 1) == replacement &&
 	       !strcmp (g_mime_header_get_value (replacement), "borrowed-later"),
 	       "replacement retains a later borrowed instance before removing its occurrence");
@@ -9306,7 +9305,7 @@ test_header_list_replace (void)
 	headers = g_mime_header_list_new (NULL);
 	g_mime_header_list_append (headers, "X-Raw", NULL, NULL);
 	g_mime_header_list_replace (headers, replacement);
-	check (replacement->owns_options && replacement->value == NULL && offset > 0 &&
+	check (replacement->value == NULL && offset > 0 &&
 	       testsuite_header_raw_name (replacement) == raw_name && testsuite_header_raw_text (replacement) == raw_value &&
 	       g_mime_header_get_offset (replacement) == offset, "replacement preserves lazy parsed state and stream offset");
 	g_object_unref (message);
@@ -9315,7 +9314,7 @@ test_header_list_replace (void)
 	g_mime_parser_options_unref (options);
 	check (!strcmp (g_mime_header_get_value (g_mime_header_list_get_header_at (headers, 0)),
 			"\320\237\321\200\320\270\320\262\320\265\321\202"),
-	       "replacement snapshots source parser options for decoding after the source is destroyed");
+	       "replacement retains parser settings for decoding after the source is destroyed");
 	g_object_unref (headers);
 
 	message = g_mime_message_new (FALSE);
@@ -9405,7 +9404,6 @@ test_header_list_set_header_at (void)
 	g_mime_header_list_append (headers, "Subject", "original", NULL);
 	original = g_mime_header_list_get_header_at (headers, 0);
 	g_mime_header_list_set_header_at (headers, 0, original);
-	check (!original->owns_options, "self-assignment does not change borrowed parser-option ownership");
 	g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*index >= 0*");
 	g_mime_header_list_set_header_at (headers, -1, replacement);
 	g_test_assert_expected_messages ();
@@ -9472,9 +9470,8 @@ test_header_list_set_header_at (void)
 	g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*index*headers->array->len*");
 	g_mime_header_list_set_header_at (headers, 1, replacement);
 	g_test_assert_expected_messages ();
-	check (!replacement->owns_options, "out-of-range assignment does not snapshot the supplied header's options");
 	g_mime_header_list_set_header_at (headers, 0, replacement);
-	check (replacement->owns_options && replacement->value == NULL && offset > 0 &&
+	check (replacement->value == NULL && offset > 0 &&
 	       testsuite_header_raw_name (replacement) == raw_name && testsuite_header_raw_text (replacement) == raw_value &&
 	       g_mime_header_get_offset (replacement) == offset, "indexed assignment preserves lazy parsed state and stream offset");
 	g_object_unref (message);
@@ -9483,7 +9480,7 @@ test_header_list_set_header_at (void)
 	g_mime_parser_options_unref (options);
 	check (!strcmp (g_mime_header_get_value (g_mime_header_list_get_header_at (headers, 0)),
 			"\320\237\321\200\320\270\320\262\320\265\321\202"),
-	       "indexed assignment snapshots parser options before the source is destroyed");
+	       "indexed assignment retains parser settings after the source is destroyed");
 	g_object_unref (headers);
 
 	message = g_mime_message_new (FALSE);

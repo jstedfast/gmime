@@ -261,7 +261,6 @@ struct _GMimeHeader {
 	GBytes *raw_name;
 	char *charset;
 	gint64 offset;
-	gboolean owns_options;
 	gboolean explicit_raw_value;
 	gboolean invalid;
 	GMimeHeaderId id;
