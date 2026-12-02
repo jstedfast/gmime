@@ -33,6 +33,7 @@
 #include <errno.h>
 
 #include "gmime-stream-fs.h"
+#include "gmime-common.h"
 #include "gmime-error.h"
 
 /* The Windows CRT uses an int result and narrower counts even on Win64. */
@@ -316,20 +317,8 @@ stream_close (GMimeStream *stream)
 {
 	GMimeStreamFs *fs = (GMimeStreamFs *) stream;
 	GMimeStreamFsPrivate *priv = _g_mime_stream_fs_get_private (fs);
-	int rv = 0;
 
-	if (priv->fd == -1)
-		return 0;
-	
-	if (priv->owner) {
-		do {
-			rv = close (priv->fd);
-		} while (rv == -1 && errno == EINTR);
-	}
-	
-	priv->fd = -1;
-	
-	return rv;
+	return _g_mime_close_fd (&priv->fd, priv->owner);
 }
 
 static gboolean

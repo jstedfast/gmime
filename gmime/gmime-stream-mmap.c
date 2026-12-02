@@ -34,6 +34,7 @@
 #include <errno.h>
 
 #include "gmime-stream-mmap.h"
+#include "gmime-common.h"
 
 #include "gmime-object-private.h"
 
@@ -282,25 +283,21 @@ stream_close (GMimeStream *stream)
 {
 	GMimeStreamMmap *mm = (GMimeStreamMmap *) stream;
 	GMimeStreamMmapPrivate *priv = _g_mime_stream_mmap_get_private (mm);
-	int rv = 0;
+	int saved_errno = 0;
+	int rv;
 
-	if (priv->fd == -1)
-		return 0;
-	
-	if (priv->owner) {
 #ifdef HAVE_MUNMAP
-		munmap (priv->map, priv->maplen);
+	if (priv->owner && priv->maplen && munmap (priv->map, priv->maplen) == -1)
+		saved_errno = errno;
 #endif
-		
-		do {
-			rv = close (priv->fd);
-		} while (rv == -1 && errno == EINTR);
-	}
-	
 	priv->map = NULL;
 	priv->maplen = 0;
-	priv->fd = -1;
-	
+	rv = _g_mime_close_fd (&priv->fd, priv->owner);
+	if (saved_errno) {
+		errno = saved_errno;
+		return -1;
+	}
+
 	return rv;
 }
 

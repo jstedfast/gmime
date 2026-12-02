@@ -32,6 +32,7 @@
 #include <errno.h>
 
 #include "gmime-stream-pipe.h"
+#include "gmime-common.h"
 
 
 #include "gmime-object-private.h"
@@ -219,22 +220,8 @@ stream_close (GMimeStream *stream)
 {
 	GMimeStreamPipe *pipes = (GMimeStreamPipe *) stream;
 	GMimeStreamPipePrivate *priv = _g_mime_stream_pipe_get_private (pipes);
-	int rv;
 
-	if (priv->fd == -1)
-		return 0;
-	
-	if (priv->owner) {
-		do {
-			if ((rv = close (priv->fd)) == 0)
-				priv->fd = -1;
-		} while (rv == -1 && errno == EINTR);
-	} else {
-		priv->fd = -1;
-		rv = 0;
-	}
-	
-	return rv;
+	return _g_mime_close_fd (&priv->fd, priv->owner);
 }
 
 static gboolean

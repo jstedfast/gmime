@@ -33,6 +33,32 @@
 #include "gmime-table-private.h"
 #include "gmime-common.h"
 
+int
+_g_mime_close_fd (int *fd, gboolean owner)
+{
+	int descriptor = *fd;
+
+	*fd = -1;
+	if (descriptor == -1 || !owner)
+		return 0;
+
+#ifdef POSIX_CLOSE_RESTART
+	return posix_close (descriptor, 0);
+#elif defined (__hpux)
+	/* HP-UX leaves the descriptor open on EINTR. */
+	int rv;
+
+	do {
+		rv = close (descriptor);
+	} while (rv == -1 && errno == EINTR);
+
+	return rv;
+#else
+	/* On Linux the number can already have been reused after EINTR. */
+	return close (descriptor);
+#endif
+}
+
 void
 g_mime_read_random_pool (unsigned char *buffer, size_t bytes)
 {

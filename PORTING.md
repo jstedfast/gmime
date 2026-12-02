@@ -342,6 +342,8 @@ reference does not prevent another caller from explicitly closing a shared
 resource. Flush and close explicitly, checking return values and `errno`;
 finalization cannot report delayed I/O failures. A failed close may already
 have released its backend, so do not assume the resource is available to retry.
+For Fs, Pipe, and Mmap streams, even a failed close detaches the descriptor.
+A second close or finalization will not close a reused descriptor number.
 
 | Wrapper | Explicit close | Finalization |
 |---|---|---|

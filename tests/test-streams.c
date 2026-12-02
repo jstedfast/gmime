@@ -1880,6 +1880,20 @@ test_pipe_errors (void)
 	g_object_unref (output);
 #endif
 	testsuite_check_passed ();
+
+	testsuite_check ("A failed pipe close does not close a reused descriptor");
+	g_assert_cmpint (pipe (fd), ==, 0);
+	input = g_mime_stream_pipe_new (fd[0]);
+	g_assert_cmpint (close (fd[0]), ==, 0);
+	g_assert_cmpint (g_mime_stream_close (input), ==, -1);
+	g_assert_cmpint (errno, ==, EBADF);
+	g_assert_cmpint (dup2 (fd[1], fd[0]), ==, fd[0]);
+	g_assert_cmpint (g_mime_stream_close (input), ==, 0);
+	g_object_unref (input);
+	g_assert_cmpint (fcntl (fd[0], F_GETFD), !=, -1);
+	g_assert_cmpint (close (fd[0]), ==, 0);
+	g_assert_cmpint (close (fd[1]), ==, 0);
+	testsuite_check_passed ();
 }
 
 int main (int argc, char **argv)

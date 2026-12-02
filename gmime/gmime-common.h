@@ -30,6 +30,8 @@
 
 G_BEGIN_DECLS
 
+G_GNUC_INTERNAL int _g_mime_close_fd (int *fd, gboolean owner);
+
 G_GNUC_INTERNAL void g_mime_read_random_pool (unsigned char *buffer, size_t bytes);
 
 G_GNUC_INTERNAL int g_mime_strcase_equal (gconstpointer v, gconstpointer v2);
