@@ -360,6 +360,27 @@ test_nul_references (gconstpointer data)
 }
 
 static void
+test_message_id_fallback (void)
+{
+	static const char key[] = "<fallback@example.org>";
+	Fixture f;
+	GMimeTnefPropertyWriter *pw;
+	GMimeTnefConversionResult *result;
+
+	start (&f);
+	pw = g_mime_tnef_writer_open_property_writer (f.writer, ATTR (MAPI_PROPERTIES), NULL);
+	string (pw, TAG (INTERNET_MESSAGE_ID_W), "<<id@example.org>");
+	binary (pw, TAG (TNEF_CORRELATION_KEY), key, sizeof key);
+	end_props (pw);
+	result = finish (&f, NULL);
+	g_assert_cmpstr (g_mime_message_get_message_id (g_mime_tnef_conversion_result_get_message (result)),
+			 ==, "fallback@example.org");
+	g_assert_cmpuint (g_mime_tnef_conversion_result_get_loss_count (result), ==, 1);
+	g_assert_cmpint (g_mime_tnef_conversion_result_get_loss (result, 0)->kind, ==, GMIME_TNEF_CONVERSION_LOSS_INVALID_MESSAGE_ID);
+	g_mime_tnef_conversion_result_unref (result);
+}
+
+static void
 test_transport_header_order (void)
 {
 	Fixture f;
@@ -1126,6 +1147,7 @@ main (int argc, char **argv)
 	g_mime_init ();
 	g_test_add_func ("/tnef/conversion/sender-headers", test_sender_headers);
 	g_test_add_func ("/tnef/conversion/transport-header-order", test_transport_header_order);
+	g_test_add_func ("/tnef/conversion/message-id-fallback", test_message_id_fallback);
 	g_test_add_func ("/tnef/conversion/body-skeletons", test_body_skeletons);
 	g_test_add_data_func ("/tnef/conversion/embedded-skeleton", GINT_TO_POINTER (1), test_embedded_skeleton);
 	g_test_add_data_func ("/tnef/conversion/embedded-skeleton-fallback", NULL, test_embedded_skeleton);

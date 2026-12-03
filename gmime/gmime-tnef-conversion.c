@@ -789,6 +789,29 @@ internet_headers (Conversion *ctx, GMimeHeaderList *headers)
 }
 
 static gboolean
+valid_message_id (const char *value)
+{
+	char *id = _g_mime_parse_message_id_value (value);
+	gboolean valid = id != NULL;
+
+	g_free (id);
+	return valid;
+}
+
+static char *
+parse_message_id (const char *value)
+{
+	char *id = _g_mime_parse_message_id_value (value);
+
+	/* The setters parse the bare ID, which need not be valid just because
+	 * the original angle-bracketed value was accepted. */
+	if (id && strcmp (id, value) && !valid_message_id (id))
+		g_clear_pointer (&id, g_free);
+
+	return id;
+}
+
+static gboolean
 create_headers (Conversion *ctx, GMimeMessage *message, GError **error)
 {
 	static const char *sensitivity[] = { NULL, "Personal", "Private", "Company-Confidential" };
@@ -854,14 +877,14 @@ create_headers (Conversion *ctx, GMimeMessage *message, GError **error)
 		g_free (joined);
 	}
 
-	if ((str = g_mime_tnef_message_get_internet_message_id (ctx->tnef)) && !(id = _g_mime_parse_message_id_value (str)))
+	if ((str = g_mime_tnef_message_get_internet_message_id (ctx->tnef)) && !(id = parse_message_id (str)))
 		add_loss (LOSS (INVALID_MESSAGE_ID), "Invalid Internet Message-Id.", ctx);
 
 	if (!id) {
 		char *key = binary_string (props, TAG (TNEF_CORRELATION_KEY));
 
 		if (key && key[0] == '<' && strchr (key, '@') && g_str_has_suffix (key, ">"))
-			id = _g_mime_parse_message_id_value (key);
+			id = parse_message_id (key);
 
 		g_free (key);
 	}
@@ -872,7 +895,7 @@ create_headers (Conversion *ctx, GMimeMessage *message, GError **error)
 	}
 
 	if ((str = STR (IN_REPLY_TO_ID_W))) {
-		if ((id = _g_mime_parse_message_id_value (str))) {
+		if ((id = parse_message_id (str))) {
 			g_mime_message_set_in_reply_to (message, id);
 			g_free (id);
 		} else {
@@ -887,14 +910,12 @@ create_headers (Conversion *ctx, GMimeMessage *message, GError **error)
 		gboolean nul;
 
 		while ((id = _g_mime_parse_reference_full (&str, end, &nul))) {
-			char *normalized = nul ? NULL : _g_mime_parse_message_id_value (id);
-
-			if (normalized)
-				g_ptr_array_add (refs, normalized);
-			else
+			if (!nul && valid_message_id (id)) {
+				g_ptr_array_add (refs, id);
+			} else {
 				add_loss (LOSS (INVALID_MESSAGE_ID), "Invalid identifier in References.", ctx);
-
-			g_free (id);
+				g_free (id);
+			}
 		}
 
 		if (refs->len)
@@ -1220,7 +1241,7 @@ attachment_props (Conversion *ctx, GMimeTnefAttachment *attachment, guint index,
 	}
 
 	if ((s = g_mime_tnef_attachment_get_content_id (attachment))) {
-		char *id = _g_mime_parse_message_id_value (s);
+		char *id = parse_message_id (s);
 
 		if (id)
 			g_mime_entity_set_content_id (entity, id);
