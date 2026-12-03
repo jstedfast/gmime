@@ -290,6 +290,8 @@ process_tag (HtmlState *state, GMimeHtmlToken *token)
 	gboolean end = g_mime_html_token_is_end_tag (token);
 	gboolean empty = g_mime_html_token_is_empty_element (token);
 	gboolean fragment = state->options->fragment;
+	gboolean close_anchors = (!end && id == GMIME_HTML_TAG_P) ||
+		(end && id == GMIME_HTML_TAG_NO_SCRIPT && state->options->noscript == GMIME_HTML_NO_SCRIPT_HANDLING_UNWRAP);
 	gssize last_foreign = (gssize) count - 1;
 	GMimeHtmlTagContext *context;
 	guint special = 0;
@@ -324,8 +326,9 @@ process_tag (HtmlState *state, GMimeHtmlToken *token)
 		if (i > last_foreign) {
 			OpenTag *anchor;
 
-			/* Close paragraph-popped anchors before a browser can reconstruct them. */
-			if (end || id != GMIME_HTML_TAG_P || state->suppressed ||
+			/* An omitted </noscript> cannot close its nested anchor on
+			 * reparse. Emit that close just as for a paragraph-popped anchor. */
+			if (!close_anchors || state->suppressed ||
 			    g_mime_html_tokenizer_get_formatting_recovery_enabled (state->tokenizer))
 				break;
 

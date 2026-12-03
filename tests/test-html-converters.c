@@ -551,6 +551,21 @@ delete_anchor (GMimeHtmlTagContext *context, GMimeHtmlWriter *writer, gpointer d
 }
 
 static void
+test_unwrap_noscript_closes_anchor (void)
+{
+	GMimeHtmlToHtml *html = g_mime_html_to_html_new ();
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (html);
+	const char *input = "<p><noscript><a>one</noscript>two<p>three";
+	const char *expected = "<p><a>one</a>two<p>three";
+
+	check (converter, input, expected);
+	check (converter, expected, expected);
+	g_mime_html_to_html_set_no_script_handling (html, GMIME_HTML_NO_SCRIPT_HANDLING_SCRIPTING_DISABLED);
+	check (converter, input, input);
+	g_object_unref (html);
+}
+
+static void
 test_unwrap_noscript_moved_anchor (void)
 {
 	const char *prefix = "<a><div><div><div><ul><ul><noscript><ul><div><p>";
@@ -1244,6 +1259,7 @@ main (int argc, char **argv)
 	g_test_add_func ("/html-converters/paragraph-closes-anchor-after-blocks", test_paragraph_closes_anchor_after_blocks);
 	g_test_add_func ("/html-converters/anchor-moves-across-folded-blocks-at-depth-limit", test_anchor_moves_across_folded_blocks_at_depth_limit);
 	g_test_add_func ("/html-converters/unwrap-noscript-moved-anchor", test_unwrap_noscript_moved_anchor);
+	g_test_add_func ("/html-converters/unwrap-noscript-closes-anchor", test_unwrap_noscript_closes_anchor);
 	g_test_add_func ("/html-converters/unwrap-noscript-between-list-items", test_unwrap_noscript_between_list_items);
 	g_test_add_func ("/html-converters/unwrap-noscript-between-headings", test_unwrap_noscript_between_headings);
 	g_test_add_func ("/html-converters/paragraph-deleted-anchor", test_paragraph_deleted_anchor);
