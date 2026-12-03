@@ -118,31 +118,35 @@ writer_bytes (GMimeWriter *writer, GMimeFormatOptions *options, GBytes *bytes, g
 	return writer_add (writer, written);
 }
 
-/* A raw boundary marker may contain several lines for double boundaries.
- * Normally it is written byte-for-byte as parsed. When verifying a
- * signature, content must be canonicalized to CRLF (the newline format
- * is always DOS), so convert bare LF while retaining existing CRLF runs. */
+/* Double boundaries may span several lines. Copy everything except
+ * newlines that differ from the requested format. */
 static gboolean
 writer_raw_boundary (GMimeWriter *writer, GMimeFormatOptions *options, GBytes *bytes)
 {
-	const guint8 *data, *lf;
+	GMimeNewLineFormat output_format = g_mime_format_options_get_newline_format (options);
+	const char *newline = g_mime_format_options_get_newline (options);
 	gsize length, start = 0, index = 0;
+	const guint8 *data, *lf;
 
 	data = g_bytes_get_data (bytes, &length);
 
-	if (writer->verifying_signature) {
-		while (index < length && (lf = memchr (data + index, '\n', length - index))) {
-			index = lf - data;
+	while (index < length && (lf = memchr (data + index, '\n', length - index))) {
+		GMimeNewLineFormat input_format = lf > data && lf[-1] == '\r' ?
+			GMIME_NEWLINE_FORMAT_DOS : GMIME_NEWLINE_FORMAT_UNIX;
 
-			if (!index || data[index - 1] != '\r') {
-				if (!writer_write (writer, (const char *) data + start, index - start) ||
-				    !writer_string (writer, g_mime_format_options_get_newline (options)))
-					return FALSE;
-				start = index + 1;
-			}
+		index = lf - data;
 
-			index++;
+		if (input_format != output_format) {
+			gsize end = input_format == GMIME_NEWLINE_FORMAT_DOS ? index - 1 : index;
+
+			if (!writer_write (writer, (const char *) data + start, end - start) ||
+			    !writer_string (writer, newline))
+				return FALSE;
+
+			start = index + 1;
 		}
+
+		index++;
 	}
 
 	return start == length || writer_write (writer, (const char *) data + start, length - start);

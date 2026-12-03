@@ -2566,7 +2566,7 @@ test_multipart_models (void)
 		"--b \t\r\n--b\r\nContent-Type: application/octet-stream\n"
 		"Content-Transfer-Encoding: binary\n\nbody\0tail\r\n--b-- \t\r\nepi\0tail\n";
 	static const char expected[] = "Content-Type: multipart/mixed; boundary=b\n\npre\0one\n"
-		"--b \t\r\n--b\r\nContent-Type: application/octet-stream\n"
+		"--b \t\n--b\nContent-Type: application/octet-stream\n"
 		"Content-Transfer-Encoding: binary\n\nbody\0tail\n--b-- \t\nepi\0tail\n";
 	static const char mutations[] = "Content-Type: multipart/mixed; boundary=b\n\n"
 		"--b \t\n\none\n--b\t\n\ntwo\n--b  ";
@@ -3398,7 +3398,7 @@ test_multipart_text_folding (void)
 				g_string_append_printf (expected, "Content-Type: multipart/mixed; boundary=b%s%sbefore%s",
 					newline, newline, newline);
 				if (model)
-					g_string_append_printf (expected, "--b\n%sbody%s", newline, newline);
+					g_string_append_printf (expected, "--b%s%sbody%s", newline, newline, newline);
 				g_string_append_printf (expected, "--b--%safter%s", newline, newline);
 				actual = serialize_writer ((GMimeEntity *) multipart, output_options, FALSE);
 				g_assert_cmpmem (actual->data, actual->len, expected->str, expected->len);
@@ -3479,6 +3479,42 @@ test_multipart_text_folding (void)
 		g_object_unref (multipart);
 	}
 	g_mime_format_options_set_newline_format (options, old_newline);
+	testsuite_check_passed ();
+}
+
+static void
+test_mixed_boundary_newlines (void)
+{
+	static const char prefix[] = "Content-Type: multipart/mixed; boundary=b\n\n"
+		"--b \t\n--b\t\r\nContent-Type: text/plain\n\ntext\n";
+	static const char *markers[] = { "--b-- \t", "--b \t" };
+	GMimeFormatOptions *options = g_mime_format_options_new ();
+	guint i, terminated, format;
+
+	testsuite_check ("Parsed multipart boundaries normalize mixed newlines without changing padding or EOF");
+	for (i = 0; i < G_N_ELEMENTS (markers); i++) {
+		for (terminated = 0; terminated < 2; terminated++) {
+			char *wire = g_strconcat (prefix, markers[i], terminated ? "\r\n" : "", NULL);
+			GMimeMultipart *multipart = parse_multipart (wire);
+
+			for (format = 0; format < 2; format++) {
+				const char *nl = format == GMIME_NEWLINE_FORMAT_DOS ? "\r\n" : "\n";
+				char *expected = g_strjoin (nl, "Content-Type: multipart/mixed; boundary=b", "",
+					"--b \t", "--b\t", "Content-Type: text/plain", "", "text", markers[i],
+					terminated ? "" : NULL, NULL);
+				GByteArray *actual;
+
+				g_mime_format_options_set_newline_format (options, format);
+				actual = serialize_writer ((GMimeEntity *) multipart, options, FALSE);
+				g_assert_cmpmem (actual->data, actual->len, expected, strlen (expected));
+				g_byte_array_unref (actual);
+				g_free (expected);
+			}
+			g_object_unref (multipart);
+			g_free (wire);
+		}
+	}
+	g_mime_format_options_unref (options);
 	testsuite_check_passed ();
 }
 
@@ -7307,16 +7343,14 @@ test_ensure_newline (void)
 				g_mime_format_options_set_newline_format (options, dos ? GMIME_NEWLINE_FORMAT_DOS : GMIME_NEWLINE_FORMAT_UNIX);
 				for (ensure = 0; ensure < 2; ensure++) {
 					GString *expected = g_string_new (NULL);
-					const char *p, *line = cases[i].wire, *newline = dos ? "\r\n" : "\n";
+					const char *p, *newline = dos ? "\r\n" : "\n";
 					GByteArray *bytes, *again;
 					ModelOutput *output = g_object_new (model_output_get_type (), NULL);
 
 					for (p = cases[i].wire; *p; p++) {
-						if (*p == '\n') {
-							/* Raw opening markers retain their original newlines. */
-							g_string_append (expected, strncmp (line, "--b\n", 4) ? newline : "\n");
-							line = p + 1;
-						} else
+						if (*p == '\n')
+							g_string_append (expected, newline);
+						else
 							g_string_append_c (expected, *p);
 					}
 					if (ensure && cases[i].append)
@@ -7459,6 +7493,7 @@ main (int argc, char **argv)
 	test_large_multipart_text ();
 	test_multipart_text_folding ();
 	test_multipart_output ();
+	test_mixed_boundary_newlines ();
 	test_model_errors ();
 	test_public_parser_models ();
 	test_public_parser_warnings ();
