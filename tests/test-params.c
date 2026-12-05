@@ -351,6 +351,10 @@ test_parsed_parameters (void)
 	check (g_mime_param_list_length (list) == 3 &&
 	       !strcmp (g_mime_param_get_value (g_mime_param_list_get_parameter (list, "NAME")), "first"),
 	       "legacy parsing retains duplicate parameters and first-name lookup");
+	check (!g_mime_param_had_conflicting_values (param) &&
+	       g_mime_param_had_conflicting_values (g_mime_param_list_get_parameter_at (list, 1)) &&
+	       g_mime_param_had_conflicting_values (g_mime_param_list_get_parameter_at (list, 2)),
+	       "legacy parsing marks each occurrence of a conflicting name");
 	check_string (g_mime_param_list_to_string (list),
 		      "; filename=\"\346\227\245\346\234\254.txt\"; Name=\"first\"; name=\"second\"",
 		      "parsed list display preserves order, spelling, and Unicode");
@@ -485,6 +489,10 @@ test_checked_parsing (void)
 	check (error == NULL && g_mime_param_get_encoding_method (param) == GMIME_PARAM_ENCODING_METHOD_RFC2047,
 	       "ordinary decoded values retain MimeKit's RFC 2047 formatting preference");
 	g_object_unref (list);
+	list = g_mime_param_list_parse_full (NULL, "hp=clear; HP=\"clear\"", -1, &error);
+	check (list && !error && !g_mime_param_had_conflicting_values (g_mime_param_list_get_parameter (list, "hp")),
+	       "identical decoded values are not a conflict");
+	g_clear_object (&list);
 	list = g_mime_param_list_parse_full (NULL, "Name=fallback; name*=iso-8859-1'fr'%E9", -1, &error);
 	param = g_mime_param_list_get_parameter (list, "name");
 	check (error == NULL && !strcmp (g_mime_param_get_name (param), "Name") &&
@@ -493,6 +501,8 @@ test_checked_parsing (void)
 	       g_mime_param_get_encoding_method (param) == GMIME_PARAM_ENCODING_METHOD_RFC2231,
 	       "RFC 2231 precedence preserves the winning charset, language, and encoding method");
 	g_mime_param_set_value (param, "updated");
+	check (g_mime_param_had_conflicting_values (param),
+	       "editing a coalesced parameter preserves the parse-time conflict");
 	check_string (g_mime_param_list_to_string (list), "; Name=\"updated\"",
 		      "normalized parsed parameters remain mutable after temporary lists are released");
 	check (g_mime_param_list_remove_parameter (list, param) && g_mime_param_list_length (list) == 0,

@@ -40,6 +40,7 @@ normal_tests = [
   'test-stream-block', 'test-substreams', 'test-stream-close',
   'test-received-clauses', 'test-received',
   'test-anonymizer',
+  'test-unobtrusive',
   'test-authentication-results',
   'test-dmarc-record', 'test-dmarc',
   'test-dkim-dns', 'test-dkim-crypto', 'test-dkim-body',
@@ -72,7 +73,7 @@ test_programs = {
 foreach name : normal_tests
   sources = [name + '.c']
   test_dep = name == 'test-parser-model' ? parser_model_test_dep : gmime_dep
-  if name in ['test-rtf-tokenizer', 'test-rtf-interpreter', 'test-dkim-dns', 'test-dkim-crypto', 'test-dkim-body']
+  if name in ['test-rtf-tokenizer', 'test-rtf-interpreter', 'test-dkim-dns', 'test-dkim-crypto', 'test-dkim-body', 'test-unobtrusive']
     test_dep = rtf_test_dep
   endif
   if name == 'test-core'

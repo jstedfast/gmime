@@ -21,6 +21,19 @@
 
 G_BEGIN_DECLS
 
+typedef struct _GMimeUnobtrusiveVerification GMimeUnobtrusiveVerification;
+
+GMimeMessage *g_mime_message_sign_unobtrusive (GMimeMessage *message, const gpgme_ctx_t *contexts,
+					       gsize n_contexts, GMimeFormatOptions *format, GError **error);
+GMimeUnobtrusiveVerification *g_mime_message_verify_unobtrusive (GMimeMessage *message, gpgme_ctx_t pgp,
+								gpgme_ctx_t cms, GError **error);
+void g_mime_unobtrusive_verification_free (GMimeUnobtrusiveVerification *result);
+gboolean g_mime_unobtrusive_verification_is_eligible (GMimeUnobtrusiveVerification *result);
+guint g_mime_unobtrusive_verification_get_count (GMimeUnobtrusiveVerification *result);
+gpgme_verify_result_t g_mime_unobtrusive_verification_get_signature (GMimeUnobtrusiveVerification *result, guint index);
+const GError *g_mime_unobtrusive_verification_get_error (GMimeUnobtrusiveVerification *result, guint index);
+GBytes *g_mime_unobtrusive_verification_get_payload (GMimeUnobtrusiveVerification *result);
+
 gpgme_protocol_t g_mime_gpgme_signature_protocol_from_mime_type (const char *mime_type);
 gboolean g_mime_gpgme_data_new (GMimeStream *stream, gpgme_data_t *data, GError **error);
 

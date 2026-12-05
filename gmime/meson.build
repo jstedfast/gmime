@@ -149,6 +149,8 @@ gmime_sources = files(
   'gmime-utils.c',
   'gmime-visitor.c',
   'gmime-writer.c',
+  'gmime-unobtrusive.c', 'gmime-unobtrusive-envelope.c',
+  'gmime-unobtrusive-sign.c', 'gmime-unobtrusive-verify.c',
   'gmime-internet-address.c',
   'gmime-mailbox-address.c',
   'gmime-group-address.c',

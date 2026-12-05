@@ -65,6 +65,8 @@ void g_mime_param_set_encoding_method (GMimeParam *param, GMimeParamEncodingMeth
 gboolean g_mime_param_get_always_quote (GMimeParam *param);
 void g_mime_param_set_always_quote (GMimeParam *param, gboolean always_quote);
 
+gboolean g_mime_param_had_conflicting_values (GMimeParam *param);
+
 
 /**
  * GMimeParamList:

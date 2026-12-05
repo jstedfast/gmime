@@ -182,6 +182,7 @@ g_mime_param_clone (GMimeParam *param)
 	clone->lang = g_strdup (param->lang);
 	clone->method = param->method;
 	clone->always_quote = param->always_quote;
+	clone->conflicting_value = param->conflicting_value;
 
 	return clone;
 }
@@ -403,6 +404,26 @@ g_mime_param_set_encoding_method (GMimeParam *param, GMimeParamEncodingMethod me
 	param->method = method;
 	
 	g_mime_event_emit (param->changed, NULL);
+}
+
+
+/**
+ * g_mime_param_had_conflicting_values:
+ * @param: a #GMimeParam
+ *
+ * Reports whether parsing found different decoded values for the same
+ * case-insensitive parameter name. Identical repeats do not count.
+ * This records the original input: cloning or editing the parameter does
+ * not change the result. Parameters created programmatically return %FALSE.
+ *
+ * Returns: %TRUE if the parsed values conflicted, otherwise %FALSE.
+ **/
+gboolean
+g_mime_param_had_conflicting_values (GMimeParam *param)
+{
+	g_return_val_if_fail (GMIME_IS_PARAM (param), FALSE);
+
+	return param->conflicting_value;
 }
 
 
@@ -2483,7 +2504,7 @@ decode_param_list (GMimeParserOptions *options, const char *text, const char *in
 		}
 	}
 
-	if (checked && params->array->len > 1) {
+	if (params->array->len > 1) {
 		GHashTable *names = g_hash_table_new (g_mime_strcase_hash, g_mime_strcase_equal);
 		GMimeParam *previous;
 		guint count = 0;
@@ -2492,10 +2513,17 @@ decode_param_list (GMimeParserOptions *options, const char *text, const char *in
 			param = params->array->pdata[i];
 
 			if (!(previous = g_hash_table_lookup (names, param->name))) {
-				params->array->pdata[count++] = param;
+				if (checked)
+					params->array->pdata[count++] = param;
 				g_hash_table_insert (names, param->name, param);
 				continue;
 			}
+
+			if (strcmp (previous->value, param->value))
+				previous->conflicting_value = TRUE;
+
+			if (!checked)
+				continue;
 
 			if (param->method == GMIME_PARAM_ENCODING_METHOD_RFC2231) {
 				/* Prefer the extended value over its ASCII fallback, as recommended
@@ -2510,8 +2538,19 @@ decode_param_list (GMimeParserOptions *options, const char *text, const char *in
 			g_object_unref (param);
 		}
 
+		if (checked) {
+			g_ptr_array_set_size (params->array, count);
+		} else if (g_hash_table_size (names) < params->array->len) {
+			/* The legacy parser retains every occurrence, even identical
+			 * repeats that came before the first conflicting value. */
+			for (i = 0; i < params->array->len; i++) {
+				param = params->array->pdata[i];
+				previous = g_hash_table_lookup (names, param->name);
+				param->conflicting_value = previous->conflicting_value;
+			}
+		}
+
 		g_hash_table_destroy (names);
-		g_ptr_array_set_size (params->array, count);
 	}
 	
 	return params;

@@ -728,6 +728,74 @@ test_context_settings (gpgme_ctx_t ctx)
 	gpgme_key_unref (key);
 }
 
+/* Exercise draft-03 sections 5.2 and 6.6 end to end: omit private Bcc,
+ * retain a valid sibling signature and detect a changed protected header. */
+static void
+test_unobtrusive (gpgme_ctx_t ctx)
+{
+	static const char wire[] = "From: Test <no.user@no.domain>\r\nSubject: Original\r\n"
+		"Bcc: secret@example.org\r\nX-Composer: keep\r\nContent-Type: text/plain\r\n\r\nFrom hello \t";
+	GMimeFormatOptions *format = g_mime_format_options_new ();
+	GError *error = NULL;
+	GMimeStream *stream = g_mime_stream_mem_new_with_buffer (wire, sizeof wire - 1, &error);
+	GMimeMessage *message = g_mime_message_load (NULL, stream, NULL, &error);
+	GMimeMessage *signed_message, *parsed;
+	GMimeUnobtrusiveVerification *result;
+	GMimeEntity *child;
+	GByteArray *bytes;
+	gpgme_verify_result_t native;
+
+	g_assert_no_error (error);
+	g_object_unref (stream);
+
+	g_assert_null (g_mime_message_sign_unobtrusive (message, &ctx, 1, format, &error));
+	g_assert_nonnull (error);
+	g_clear_error (&error);
+
+	g_mime_format_options_add_hidden_header (format, "Bcc");
+	signed_message = g_mime_message_sign_unobtrusive (message, &ctx, 1, format, &error);
+	g_assert_no_error (error);
+	g_assert_nonnull (signed_message);
+	g_assert_nonnull (g_mime_entity_get_header (GMIME_ENTITY (message), "Bcc"));
+	g_assert_false (GMIME_IS_MULTIPART (g_mime_message_get_mime_part (message)));
+
+	stream = g_mime_stream_mem_new ();
+	g_assert_cmpint (g_mime_entity_write_to_stream (GMIME_ENTITY (signed_message), NULL, stream, NULL, &error), >, 0);
+	bytes = g_mime_stream_mem_get_byte_array (GMIME_STREAM_MEM (stream));
+	g_assert_null (g_strstr_len ((const char *) bytes->data, bytes->len, "secret@example.org"));
+	g_assert_cmpint (g_mime_stream_reset (stream, NULL, &error), ==, 0);
+	parsed = g_mime_message_load (NULL, stream, NULL, &error);
+	g_assert_no_error (error);
+	child = g_mime_multipart_get_part (GMIME_MULTIPART (g_mime_message_get_mime_part (parsed)), 0);
+	g_assert_cmpstr (g_mime_entity_get_header (child, "X-Composer"), ==, "keep");
+
+	g_mime_entity_prepend_header (child, "Sig", "broken", NULL);
+	result = g_mime_message_verify_unobtrusive (parsed, ctx, NULL, &error);
+	g_assert_no_error (error);
+	g_assert_true (g_mime_unobtrusive_verification_is_eligible (result));
+	g_assert_cmpuint (g_mime_unobtrusive_verification_get_count (result), ==, 2);
+	g_assert_nonnull (g_mime_unobtrusive_verification_get_error (result, 0));
+	g_assert_null (g_mime_unobtrusive_verification_get_error (result, 1));
+	native = g_mime_unobtrusive_verification_get_signature (result, 1);
+	g_assert_nonnull (native);
+	g_assert_nonnull (native->signatures);
+	g_assert_cmpuint (native->signatures->status, ==, 0);
+	g_mime_unobtrusive_verification_free (result);
+
+	g_mime_entity_set_header (child, "X-Composer", "changed", NULL);
+	result = g_mime_message_verify_unobtrusive (parsed, ctx, NULL, &error);
+	g_assert_no_error (error);
+	native = g_mime_unobtrusive_verification_get_signature (result, 1);
+	g_assert_true (get_sig_status (native) & GPGME_SIGSUM_RED);
+	g_mime_unobtrusive_verification_free (result);
+
+	g_mime_format_options_unref (format);
+	g_object_unref (signed_message);
+	g_object_unref (parsed);
+	g_object_unref (stream);
+	g_object_unref (message);
+}
+
 static void
 test_crypto_errors (gpgme_ctx_t ctx)
 {
@@ -858,6 +926,10 @@ int main (int argc, char *argv[])
 	} finally;
 	
 	test_crypto_signer (ctx, "no.user@no.domain");
+
+	testsuite_check ("Unobtrusive signing, Bcc privacy and independent signature verification");
+	test_unobtrusive (ctx);
+	testsuite_check_passed ();
 
 	testsuite_check ("Native context settings and signer preservation on success and failure");
 	test_context_settings (ctx);

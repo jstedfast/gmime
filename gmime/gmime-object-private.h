@@ -474,7 +474,8 @@ struct _GMimeParam {
 	GObject parent_instance;
 
 	GMimeParamEncodingMethod method;
-	gboolean always_quote;
+	unsigned int conflicting_value : 1;
+	unsigned int always_quote : 1;
 	char *charset, *lang;
 	char *name, *value;
 
