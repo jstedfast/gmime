@@ -1000,6 +1000,45 @@ test_formatting_adoption (void)
 }
 
 static void
+test_nested_anchor_across_retained_noscript (void)
+{
+	HtmlTree *tree = _g_mime_html_tree_new (32);
+
+	tree->track_closed = TRUE;
+	_g_mime_html_tree_set_formatting_capacity (tree, 32);
+	tree_tags (tree, "body a noscript custom-note a");
+	g_assert_false (_g_mime_html_tree_formatting_exceeded (tree));
+	g_assert_cmpuint (tree->closed->len, ==, 1);
+	g_assert_cmpstr (g_array_index (tree->closed, GMimeHtmlClosedElement, 0).name, ==, "custom-note");
+
+	tree_tags (tree, "/noscript");
+	g_assert_cmpuint (tree->closed->len, ==, 1);
+	g_assert_cmpstr (g_array_index (tree->closed, GMimeHtmlClosedElement, 0).name, ==, "a");
+	_g_mime_html_tree_free (tree);
+}
+
+static void
+test_formatting_across_unknown_element (void)
+{
+	const char *const endings[] = { "a", "/a" };
+
+	for (guint i = 0; i < G_N_ELEMENTS (endings); i++) {
+		HtmlTree *tree = _g_mime_html_tree_new (32);
+
+		tree->track_closed = TRUE;
+		_g_mime_html_tree_set_formatting_capacity (tree, 32);
+		tree_tags (tree, "body a div custom-note");
+		tree_tags (tree, endings[i]);
+		g_assert_cmpint (_g_mime_html_tree_formatting_exceeded (tree), ==, i != 0);
+		if (i == 0) {
+			g_assert_cmpuint (tree->closed->len, ==, 1);
+			g_assert_cmpstr (g_array_index (tree->closed, GMimeHtmlClosedElement, 0).name, ==, "custom-note");
+		}
+		_g_mime_html_tree_free (tree);
+	}
+}
+
+static void
 test_formatting_across_blocks (void)
 {
 	HtmlTree *tree = _g_mime_html_tree_new (32);
@@ -1206,6 +1245,8 @@ main (int argc, char **argv)
 	g_test_add_func ("/html/tokenizer/upstream-vectors", test_vectors);
 	g_test_add_func ("/html/formatting/reconstruction", test_formatting_reconstruction);
 	g_test_add_func ("/html/formatting/adoption", test_formatting_adoption);
+	g_test_add_func ("/html/formatting/nested-anchor-across-retained-noscript", test_nested_anchor_across_retained_noscript);
+	g_test_add_func ("/html/formatting/across-unknown-element", test_formatting_across_unknown_element);
 	g_test_add_func ("/html/formatting/across-blocks", test_formatting_across_blocks);
 	g_test_add_func ("/html/formatting/budget", test_formatting_budget);
 	g_test_add_func ("/html/formatting/limits", test_formatting_limits);

@@ -585,6 +585,28 @@ test_unwrap_noscript_moved_anchor (void)
 }
 
 static void
+test_unwrap_noscript_ignored_formatting_moves (void)
+{
+	const char *const foreign[] = { "svg", "math" };
+	GMimeHtmlToHtml *html = g_mime_html_to_html_new ();
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (html);
+
+	for (guint i = 0; i < G_N_ELEMENTS (foreign); i++) {
+		char *input = g_strdup_printf ("<a><div><div><div><div><div><div><div><noscript><%s></a>"
+					      "<div></a><div><div><div><div><div><div><div><p></a><p>", foreign[i]);
+		char *expected = g_strdup_printf ("<a><div><div><div><div><div><div><div><%s></%s>"
+						 "<div></a><div><div><div><div><div><div><div><p></a></a><p>",
+						 foreign[i], foreign[i]);
+
+		check (converter, input, expected);
+		check (converter, expected, expected);
+		g_free (expected);
+		g_free (input);
+	}
+	g_object_unref (html);
+}
+
+static void
 test_unwrap_noscript_between_list_items (void)
 {
 	GMimeHtmlToHtml *converter = g_mime_html_to_html_new ();
@@ -805,8 +827,12 @@ test_fragments (void)
 
 	/* Crossing eight of nine folded blocks requires a real stack split. */
 	const char *expected = "<a><div><div><div><div><div><div><div><div><div><svg>&lt;/a&gt;&lt;br&gt;";
+	const char *ignored = "<a><div><div><div><div><div><div><div><div><div><svg></svg><br/>";
 	g_mime_html_to_html_set_max_element_depth (converter, 4);
-	check (GMIME_TEXT_CONVERTER (converter), "<a><div><div><div><div><div><div><div><div><div><noscript><svg></a><br>", expected);
+	check (GMIME_TEXT_CONVERTER (converter), "<a><div><div><div><div><div><div><div><div><div><noscript><svg></a><br>", ignored);
+	check (GMIME_TEXT_CONVERTER (converter), ignored, ignored);
+	g_mime_html_to_html_set_max_element_depth (converter, 3);
+	check (GMIME_TEXT_CONVERTER (converter), "<a><div><div><div><div><div><div><div><div><div><svg></a><br>", expected);
 	g_mime_html_to_html_set_max_element_depth (converter, 4096);
 	check (GMIME_TEXT_CONVERTER (converter), expected, expected);
 
@@ -1259,6 +1285,7 @@ main (int argc, char **argv)
 	g_test_add_func ("/html-converters/paragraph-closes-anchor-after-blocks", test_paragraph_closes_anchor_after_blocks);
 	g_test_add_func ("/html-converters/anchor-moves-across-folded-blocks-at-depth-limit", test_anchor_moves_across_folded_blocks_at_depth_limit);
 	g_test_add_func ("/html-converters/unwrap-noscript-moved-anchor", test_unwrap_noscript_moved_anchor);
+	g_test_add_func ("/html-converters/unwrap-noscript-ignored-formatting-moves", test_unwrap_noscript_ignored_formatting_moves);
 	g_test_add_func ("/html-converters/unwrap-noscript-closes-anchor", test_unwrap_noscript_closes_anchor);
 	g_test_add_func ("/html-converters/unwrap-noscript-between-list-items", test_unwrap_noscript_between_list_items);
 	g_test_add_func ("/html-converters/unwrap-noscript-between-headings", test_unwrap_noscript_between_headings);

@@ -133,6 +133,9 @@ def regression_inputs():
     mailbox = b"From one\r\nContent-Type: message/rfc822\r\n\r\nFrom two " + b"x" * 165 + b"\nSubject: two\r\n\r\nbody\n"
     # #199: the trailing text selects fragment output, noscript unwrapping and normal depth.
     html = b"<a>" + b"<div>" * 7 + b"<noscript><svg></a><p>x"
+    # #210: an omitted end tag must not move the anchor; "0" selects unwrapping and normal depth.
+    html_ignored = (b"<a>" + b"<div>" * 7 + b"<noscript><svg></a><div></a>" +
+                    b"<div>" * 7 + b"<p></a><p>0")
     lengths = (0, 1, 2, 3, 15, 16, 17, 31, 32, 33, 45, 57, 64, 76, 77, 78,
                127, 128, 129, 255, 256, 257, 4095, 4096, 4097)
     payloads = [bytes((i * 31) & 255 for i in range(length)) for length in lengths]
@@ -189,7 +192,7 @@ def regression_inputs():
                             b"v=DMARC1; p=quarantine; p=reject; np=none; rua=mailto:a@example.org",
                             b"k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="],
             "rtf-compressed": text, "rtf-converters": text, "rtf-tokenizer": text,
-            "html-tokenizer": text + [html], "text-converters": text, "filters": filters, "compliance-validators": mime,
+            "html-tokenizer": text + [html, html_ignored], "text-converters": text, "filters": filters, "compliance-validators": mime,
             "encoders": encoders, "decoders": decoders, "rfc2047": rfc2047,
             "structured-headers": structured_header_inputs(), "smtp-address-validator": smtp_inputs()}
 

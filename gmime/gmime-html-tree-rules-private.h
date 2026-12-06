@@ -1282,7 +1282,7 @@ remove_below_tracked_formatting (HtmlTree *tree, int index)
 }
 
 static gboolean
-can_retain_formatting (HtmlTree *tree, int index, guint slot)
+can_retain_formatting (HtmlTree *tree, int index, guint slot, gboolean nested_anchor)
 {
 	int next = index + 1, nodes = 0, blocks = 0;
 	int special = stack_top (tree)->PrevSpecial;
@@ -1315,9 +1315,12 @@ can_retain_formatting (HtmlTree *tree, int index, guint slot)
 	/* Reserve the eighth outer iteration for closing the formatting element. */
 	for (; next <= special; next++) {
 		const Entry *entry = stack_entry (tree, next);
+		/* A retained noscript wrapper is a real block; an omitted one is not. */
+		gboolean retained_noscript = entry->Id == GMIME_HTML_TAG_NO_SCRIPT && (entry->Flags & F_ListItemStop);
 
 		if (entry->Namespace != GMIME_HTML_NAMESPACE_HTML || entry->Count > 7 - blocks ||
-		    !(entry->Id == GMIME_HTML_TAG_DIV || entry->Id == GMIME_HTML_TAG_P || (entry->Flags & F_Heading)))
+		    !(entry->Id == GMIME_HTML_TAG_DIV || entry->Id == GMIME_HTML_TAG_P ||
+		      retained_noscript || (entry->Flags & F_Heading)))
 			return FALSE;
 
 		blocks += entry->Count;
@@ -1325,6 +1328,10 @@ can_retain_formatting (HtmlTree *tree, int index, guint slot)
 
 	for (; next < stack_count (tree); next++) {
 		const Entry *entry = stack_entry (tree, next);
+
+		if (nested_anchor && entry->Namespace == GMIME_HTML_NAMESPACE_HTML &&
+		    entry->Id == GMIME_HTML_TAG_UNKNOWN && entry->Flags == 0)
+			continue;
 
 		if (entry->Namespace == GMIME_HTML_NAMESPACE_HTML ? entry->Id != GMIME_HTML_TAG_SPAN : entry->Flags != 0)
 			return FALSE;
@@ -1375,7 +1382,7 @@ close_tracked_formatting (HtmlTree *tree, GMimeHtmlTagId id, gboolean nested_anc
 					pop_above (tree, top - 1);
 
 				stack_remove (tree, index);
-			} else if (can_retain_formatting (tree, index, i)) {
+			} else if (can_retain_formatting (tree, index, i, nested_anchor)) {
 				g_array_remove_index (tree->formatting, i);
 
 				if (top > entry->PrevSpecial)
@@ -1418,6 +1425,24 @@ process_formatting_end_tag (HtmlTree *tree, GMimeHtmlTagId id)
 
 	Entry replacement[7];
 	gboolean unwrap = tree->unwrap_noscript && !_g_mime_html_tree_foreign (tree);
+
+	/* In foreign content, an ignored end tag inside an unwrapped noscript
+	 * is omitted from the output. Its formatting moves must be omitted too. */
+	if (tree->unwrap_noscript && !unwrap && _g_mime_html_tree_noscript (tree)) {
+		int blocks = 0;
+
+		for (int i = index + 1; i < stack_count (tree); i++) {
+			const Entry *entry = stack_entry (tree, i);
+
+			if (!(entry->Flags & F_Special))
+				continue;
+
+			if (entry->Count >= GMIME_HTML_ADOPTION_LIMIT - blocks)
+				return;
+
+			blocks += entry->Count;
+		}
+	}
 
 	// Model the stack effects, not the DOM reparenting. As elsewhere in this controller, formatting
 	// elements are looked up on the stack rather than reconstructed from an active formatting list.
