@@ -44,6 +44,7 @@ fuzz_check_mime_roundtrip (GMimeMessage *message)
 {
 	GMimeParserOptions *options = fuzz_parser_options ();
 	GByteArray *first = serialize (message), *second;
+	guint64 work = 0;
 	guint round = 0;
 
 	/* Generated headers may exceed the original input's header limit. */
@@ -61,12 +62,15 @@ fuzz_check_mime_roundtrip (GMimeMessage *message)
 		g_object_unref (reparsed);
 		g_object_unref (parser);
 		g_object_unref (stream);
+		work += (guint64) first->len + second->len;
 		if (first->len == second->len && (!first->len || !memcmp (first->data, second->data, first->len)))
 			break;
 		/* Like MimeKit, allow only CR removal to converge on malformed CR runs. */
 		if (!equal_ignoring_cr (first, second))
 			fuzz_equal (first->data, first->len, second->data, second->len, "Parser serialization fixed point");
-		if (++round == 16) {
+		/* Large multipart messages make sixteen CR-only reparses too costly.
+		 * Bound the bytes checked as well as the number of shrinking rounds. */
+		if (++round == 16 || work >= 4 * FUZZ_MAX_LENGTH) {
 			FUZZ_CHECK (second->len < first->len, "CR-only round trips did not converge or shrink");
 			break;
 		}

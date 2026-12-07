@@ -68,6 +68,9 @@ logger APIs for the logged run.
 Checks include mbox markers/progress, repeated writes, retained source-content
 lifetimes and parse/write fixed points. Like MimeKit, the latter permits
 convergence solely by removal of bare CRs in malformed input.
+Extra convergence checks stop after sixteen rounds or once 4 MiB of serialized
+bytes have been compared. At either limit, CR-only output must still strictly
+shrink.
 
 encoders exercises the public Base64, quoted-printable, uuencode, yEnc and
 pass-through codecs. It checks whole/chunked and clone/reset/flush equivalence,

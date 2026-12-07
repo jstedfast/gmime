@@ -129,6 +129,10 @@ def mime_inputs(root):
 def regression_inputs():
     # The first suppressed issue differs with one-byte versus buffered reads.
     mime = [b"F:\r\r\0\n\rq\0", b"X" * 1024 + b"\n", b"X" * 1024 + b"\r\n"]
+    # #211: CR-only convergence must have a byte budget for large MIME trees.
+    mime_roundtrip = (b"Content-Type: multipart/mixed; boundary=b\n\n" +
+                      (b"--b\nContent-Type: text/plain\n\n" + b"x" * 512 + b"\r" * 32 + b"\n") * 1024 +
+                      b"--b--\n")
     # #198: this envelope length selects one-byte reads and uncapped transport diagnostics.
     mailbox = b"From one\r\nContent-Type: message/rfc822\r\n\r\nFrom two " + b"x" * 165 + b"\nSubject: two\r\n\r\nbody\n"
     # #199: the trailing text selects fragment output, noscript unwrapping and normal depth.
@@ -180,7 +184,7 @@ def regression_inputs():
             b" <&> http://example.com/\n", bytes(range(256))]
     filters = [bytes([kind]) + data for kind in range(9) for data in text +
                [b"From a\nFrom b\r\n", b"-----BEGIN PGP MESSAGE-----\n\nabc\n-----END PGP MESSAGE-----\n"]]
-    return {"mime-reader": mime + [mailbox], "mime-parser": mime, "tnef-reader": tnef, "tnef-message": tnef,
+    return {"mime-reader": mime + [mailbox], "mime-parser": mime + [mime_roundtrip], "tnef-reader": tnef, "tnef-message": tnef,
             "dkim-arc-verifier": [b"From: a@example.org\n\n", b"ARC-Seal: i=1; cv=pass\n\n"],
             "dmarc-verifier": [
                 b"_dmarc.example.org v=DMARC1; p=reject\n@spf pass example.org\n%%\nFrom: a@example.org\n\n",
