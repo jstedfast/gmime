@@ -1024,7 +1024,10 @@ encode_rfc2047_param (GMimeParam *param, GMimeFormatOptions *options, gboolean f
 	converted = encode_param_value (param, &charset, &length);
 	g_free (converted);
 
-	charset = mime_charset = _g_mime_charset_get_mime_name (charset);
+	mime_charset = _g_mime_charset_get_mime_name (charset);
+
+	/* Reserve the continuation tab, closing quote and any following semicolon. */
+	charset = _g_mime_utils_rfc2047_wire_charset (mime_charset, fold ? maxline - 2 - has_next : 75);
 	conversion_charset = charset;
 
 	if (!g_ascii_strcasecmp (charset, "utf-16"))
@@ -1096,8 +1099,8 @@ encode_rfc2047_param (GMimeParam *param, GMimeFormatOptions *options, gboolean f
 			end = next;
 		}
 
-		/* Empty first words match the estimate, but oversized prefixes must still make progress. */
-		if (end == start && (!fold || line + strlen (charset) + 8 > maxline))
+		/* An empty word can move text to a new line, but cannot help on a fresh continuation line. */
+		if (end == start && (!fold || line == 1 || line + strlen (charset) + 8 > maxline))
 			end = g_utf8_next_char (start);
 
 		while (TRUE) {
@@ -1106,7 +1109,7 @@ encode_rfc2047_param (GMimeParam *param, GMimeFormatOptions *options, gboolean f
 			g_string_truncate (word, 0);
 			_g_mime_utils_rfc2047_encode_word (word, start, end - start, charset, FALSE);
 
-			if (fold && line + word->len + suffix > maxline && end == g_utf8_next_char (start) &&
+			if (fold && line > 1 && line + word->len + suffix > maxline && end == g_utf8_next_char (start) &&
 			    line + strlen (charset) + 8 <= maxline) {
 				end = start;
 				continue;

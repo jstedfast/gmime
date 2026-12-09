@@ -69,6 +69,8 @@ def structured_header_inputs():
         b'Name <local@example.com>, "Last, First" <second@example.net>',
         b"User <local@b\xc3\xbccher.example>", b"User <local@example.com.\xe2\x80\x8b>",
         b'text/plain; name="=?iso-8859-1?q?caf=E9?= =?utf-8?q?=E2=82=AC?="',
+        b'uext/plain; name="=o-s1i?374-1?qspf=pass?caf=E8?= =?utf-8' +
+        b'+' * 63 + b'?q?=E3=82=AC?="',
     ]
     # Every token boundary is a permanent regression, not just a random mutation.
     truncated = [data[:end] for data in inputs for end in range(len(data) + 1)]

@@ -2335,6 +2335,69 @@ test_international_continuations (void)
 }
 
 static void
+test_rfc2047_oversized_charset (void)
+{
+	static const guint widths[] = { 60, 78 };
+	const char *value = "prefix \343\202\254\343\202\254";
+	GMimeFormatOptions *options = g_mime_format_options_new ();
+	GMimeParamList *list = g_mime_param_list_new (), *parsed;
+	GString *charset = g_string_new (NULL), *str = g_string_new (NULL);
+	GMimeParam *param, *restored, *after;
+	const char *p, *end;
+	guint width, length, fold;
+
+	g_mime_format_options_set_newline_format (options, GMIME_NEWLINE_FORMAT_UNIX);
+	g_mime_param_list_set_parameter (list, "name", value);
+	g_mime_param_list_set_parameter (list, "after", "end");
+	param = g_mime_param_list_get_parameter (list, "name");
+	g_mime_param_set_encoding_method (param, GMIME_PARAM_ENCODING_METHOD_RFC2047);
+	for (length = 45; length <= 70; length++) {
+		g_string_assign (charset, "utf-8");
+		while (charset->len < length)
+			g_string_append_c (charset, '+');
+		g_mime_param_set_charset (param, charset->str);
+		for (width = 0; width < G_N_ELEMENTS (widths); width++) {
+			g_mime_format_options_set_max_line_length (options, widths[width]);
+			for (fold = 0; fold < 2; fold++) {
+				g_string_assign (str, "Content-Type: text/plain");
+				g_mime_param_list_encode (list, options, fold, str);
+				for (p = str->str; (p = strstr (p, "=?")); p = end + 2) {
+					end = strstr (p + 2, "?=");
+					check (end && end + 2 - p <= 75, "RFC 2047 parameter words fit in 75 bytes");
+					if (!end)
+						break;
+				}
+				if (fold) {
+					for (p = str->str; *p; p = end + 1) {
+						end = strchr (p, '\n');
+						check ((end ? (gsize) (end - p) : strlen (p)) <= widths[width],
+						       "folded RFC 2047 parameter lines fit the requested width");
+						if (!end)
+							break;
+					}
+				}
+				if (length == 68)
+					check (strstr (str->str, "=?utf-8?") && !strstr (str->str, charset->str),
+					       "an oversized charset is replaced by UTF-8 throughout the parameter");
+				parsed = g_mime_param_list_parse_full (NULL, strchr (str->str, ';'), -1, NULL);
+				restored = parsed ? g_mime_param_list_get_parameter (parsed, "name") : NULL;
+				after = parsed ? g_mime_param_list_get_parameter (parsed, "after") : NULL;
+				check (restored && !strcmp (g_mime_param_get_value (restored), value) &&
+				       after && !strcmp (g_mime_param_get_value (after), "end"),
+				       "oversized RFC 2047 charset labels make progress and preserve parameter values");
+				check (!strcmp (g_mime_param_get_charset (param), charset->str),
+				       "formatting an oversized charset does not change parameter metadata");
+				g_clear_object (&parsed);
+			}
+		}
+	}
+	g_object_unref (list);
+	g_string_free (charset, TRUE);
+	g_string_free (str, TRUE);
+	g_mime_format_options_unref (options);
+}
+
+static void
 test_international_headers (void)
 {
 	const char *value = "\346\265\213\350\257\225\346\226\207\346\234\254.doc";
@@ -2443,6 +2506,7 @@ main (int argc, char **argv)
 	test_content_boundary_policy ();
 	test_international_values ();
 	test_international_continuations ();
+	test_rfc2047_oversized_charset ();
 	test_international_headers ();
 	test_international_oversized_name ();
 	testsuite_end ();

@@ -889,6 +889,12 @@ test_international_formatting (void)
 	address = g_mime_mailbox_address_new ("Jos\303\251", "a@example.com", NULL);
 	check_string (g_mime_internet_address_to_string (GMIME_INTERNET_ADDRESS (address), NULL, TRUE),
 		      "=?utf-8?b?Sm9zw6k=?= <a@example.com>", "default address name charset is UTF-8");
+	g_object_unref (address);
+	address = g_mime_mailbox_address_parse (NULL,
+		"=?utf-8+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++?b?44Ks?= <a@example.com>", -1, NULL);
+	g_assert_nonnull (address);
+	check_string (g_mime_internet_address_to_string (GMIME_INTERNET_ADDRESS (address), NULL, TRUE),
+		      "=?utf-8?b?44Ks?= <a@example.com>", "a parsed display name uses UTF-8 instead of an oversized wire label");
 	g_mime_header_list_append (headers, "From", "", NULL);
 	header = g_mime_header_list_get_header_at (headers, 0);
 	g_mime_header_set_value (header, options,
