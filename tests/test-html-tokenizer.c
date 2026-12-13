@@ -940,6 +940,36 @@ tree_tags (HtmlTree *tree, const char *names)
 }
 
 static void
+test_depth_limit_during_formatting_end_tag (void)
+{
+	static const char *end_tags[] = { "</b>", "</B a='x'>", "</b/>" };
+	static const gsize chunks[] = { 1, 2, 7, 4096 };
+	const char *prefix = "<b><b><div><svg><x>";
+
+	for (guint i = 0; i < G_N_ELEMENTS (end_tags); i++) {
+		char *input = g_strconcat (prefix, end_tags[i], "<img src=x>", NULL);
+		char *expected = g_strconcat ("Tag(b) Tag(b) Tag(div) Tag(svg) Tag(x) Data(",
+					     end_tags[i], "<img src=x>)", NULL);
+
+		for (guint j = 0; j < G_N_ELEMENTS (chunks); j++) {
+			ChunkStream *stream = chunk_new (input, strlen (input), chunks[j]);
+			GMimeHtmlTokenizer *tokenizer = g_mime_html_tokenizer_new (GMIME_STREAM (stream));
+			char *actual;
+
+			g_mime_html_tokenizer_set_max_element_depth (tokenizer, 4);
+			actual = describe (tokenizer);
+			g_assert_cmpstr (actual, ==, expected);
+			g_free (actual);
+			g_object_unref (tokenizer);
+			g_object_unref (stream);
+		}
+
+		g_free (expected);
+		g_free (input);
+	}
+}
+
+static void
 test_formatting_reconstruction (void)
 {
 	const char *const openings[] = { "math mtext p i /p", "math mtext p i /i /p", "math mtext table td i /table" };
@@ -1243,6 +1273,7 @@ main (int argc, char **argv)
 		fixture_root = argc > 1 ? argv[1] : "tests/data/html-tokenizer";
 
 	g_test_add_func ("/html/tokenizer/upstream-vectors", test_vectors);
+	g_test_add_func ("/html/tokenizer/depth-limit-formatting-end-tag", test_depth_limit_during_formatting_end_tag);
 	g_test_add_func ("/html/formatting/reconstruction", test_formatting_reconstruction);
 	g_test_add_func ("/html/formatting/adoption", test_formatting_adoption);
 	g_test_add_func ("/html/formatting/nested-anchor-across-retained-noscript", test_nested_anchor_across_retained_noscript);

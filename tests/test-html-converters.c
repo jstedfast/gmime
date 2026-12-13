@@ -827,6 +827,51 @@ test_depth_limit_behavior (void)
 }
 
 static void
+test_depth_limit_during_formatting_end_tag (void)
+{
+	static const char *end_tags[] = { "</b>", "</B a='x'>", "</b/>" };
+	const char *prefix = "<b><b><div><svg><x>";
+
+	for (guint i = 0; i < G_N_ELEMENTS (end_tags); i++) {
+		char *tail = g_strconcat (end_tags[i], "<img src=x>", NULL);
+		char *input = g_strconcat (prefix, tail, NULL);
+		char *encoded = g_mime_html_encode (tail);
+		char *expected = g_strconcat (prefix, encoded, NULL);
+
+		for (guint callback = 0; callback < 2; callback++) {
+			GMimeHtmlToHtml *html = g_mime_html_to_html_new ();
+			GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (html);
+			GString *tags = g_string_new (NULL);
+			GError *error = NULL;
+			char *actual;
+
+			g_mime_html_to_html_set_max_element_depth (html, 4);
+			if (callback)
+				g_mime_html_to_html_set_html_tag_callback (html, record_callback, tags, NULL);
+			check (converter, input, expected);
+			if (callback)
+				g_assert_cmpstr (tags->str, ==, "b b div svg x b b div svg x ");
+
+			g_mime_html_to_html_set_max_element_depth (html, 4096);
+			check (converter, expected, expected);
+			g_mime_html_to_html_set_max_element_depth (html, 4);
+			g_mime_html_to_html_set_limit_exceeded_behavior (html, GMIME_HTML_LIMIT_EXCEEDED_BEHAVIOR_FAIL);
+			actual = g_mime_text_converter_convert_to_string (converter, input, -1, &error);
+			g_assert_null (actual);
+			g_assert_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR);
+			g_clear_error (&error);
+			g_string_free (tags, TRUE);
+			g_object_unref (html);
+		}
+
+		g_free (expected);
+		g_free (encoded);
+		g_free (input);
+		g_free (tail);
+	}
+}
+
+static void
 test_fragments (void)
 {
 	static const Case cases[] = {
@@ -1317,6 +1362,7 @@ main (int argc, char **argv)
 	g_test_add_func ("/html-converters/cdata-round-trip", test_cdata_round_trip);
 	g_test_add_func ("/html-converters/limits", test_limits);
 	g_test_add_func ("/html-converters/depth-limit-behavior", test_depth_limit_behavior);
+	g_test_add_func ("/html-converters/depth-limit-formatting-end-tag", test_depth_limit_during_formatting_end_tag);
 	g_test_add_func ("/html-converters/formatting-recovery-fallback", test_formatting_recovery_fallback);
 	g_test_add_func ("/html-converters/paragraph-closes-anchor", test_paragraph_closes_anchor);
 	g_test_add_func ("/html-converters/paragraph-closes-anchor-after-blocks", test_paragraph_closes_anchor_after_blocks);

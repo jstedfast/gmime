@@ -519,6 +519,19 @@ emit_tag_token (GMimeHtmlTokenizer *tokenizer)
 	else if (_g_mime_html_tree_formatting_exceeded (tokenizer->tree))
 		on_limit_exceeded (tokenizer, GMIME_HTML_COMPLIANCE_VIOLATION_FORMATTING_RECOVERY_LIMIT_EXCEEDED, TRUE);
 
+	/* A failed stack update cannot describe an end tag's implicit closes.
+	 * Preserve its spelling as literal text so reparse cannot add those closes. */
+	if (token->is_end_tag && tokenizer->tree->depth_exceeded) {
+		if (!tokenizer->data->len || tokenizer->data->str[tokenizer->data->len - 1] != '>')
+			g_string_append_c (tokenizer->data, '>');
+
+		g_mime_html_token_unref (token);
+		tokenizer->tag = NULL;
+		tokenizer->attribute = NULL;
+
+		return emit_data_token (tokenizer, TRUE, FALSE);
+	}
+
 	g_string_truncate (tokenizer->data, 0);
 	tokenizer->tag = NULL;
 	tokenizer->attribute = NULL;

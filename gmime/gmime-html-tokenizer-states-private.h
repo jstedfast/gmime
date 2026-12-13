@@ -718,7 +718,6 @@ read_tag_name (GMimeHtmlTokenizer *tokenizer)
 			break;
 		case '>':
 			tokenizer->tag = create_tag_token (tokenizer, tokenizer->name->str, tokenizer->isEndTag);
-			g_string_truncate (tokenizer->data, 0);
 			g_string_truncate (tokenizer->name, 0);
 
 			return emit_tag_token (tokenizer);
