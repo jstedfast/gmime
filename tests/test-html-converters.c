@@ -566,6 +566,43 @@ test_unwrap_noscript_closes_anchor (void)
 }
 
 static void
+test_unwrap_noscript_closes_formatting (void)
+{
+	static const char *formatting[] = {
+		"a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u"
+	};
+	static const char *foreign[] = { "svg", "math" };
+	GMimeHtmlToHtml *html = g_mime_html_to_html_new ();
+	GMimeTextConverter *converter = GMIME_TEXT_CONVERTER (html);
+
+	for (guint i = 0; i < G_N_ELEMENTS (formatting); i++) {
+		for (guint j = 0; j < G_N_ELEMENTS (foreign); j++) {
+			char *input = g_strdup_printf ("><noscript><%s>:</noscript><%s></%s>",
+						      formatting[i], foreign[j], formatting[i]);
+			char *expected = g_strdup_printf ("><%s>:</%s><%s></%s>",
+							 formatting[i], formatting[i], foreign[j], formatting[i]);
+
+			g_mime_html_to_html_set_no_script_handling (html, GMIME_HTML_NO_SCRIPT_HANDLING_UNWRAP);
+			check (converter, input, expected);
+			check (converter, expected, expected);
+			g_mime_html_to_html_set_no_script_handling (html, GMIME_HTML_NO_SCRIPT_HANDLING_SCRIPTING_DISABLED);
+			check (converter, input, input);
+			g_free (expected);
+			g_free (input);
+		}
+	}
+
+	g_mime_html_to_html_set_no_script_handling (html, GMIME_HTML_NO_SCRIPT_HANDLING_UNWRAP);
+	check (converter, "><noscript><b><i>x</noscript><svg></b>",
+	       "><b><i>x</i></b><svg></b>");
+	check (converter, "><b><i>x</i></b><svg></b>", "><b><i>x</i></b><svg></b>");
+	check (converter, "><noscript><i><i>x</noscript><svg></i>",
+	       "><i><i>x</i></i><svg></i>");
+	check (converter, "><i><i>x</i></i><svg></i>", "><i><i>x</i></i><svg></i>");
+	g_object_unref (html);
+}
+
+static void
 test_unwrap_noscript_moved_anchor (void)
 {
 	const char *prefix = "<a><div><div><div><ul><ul><noscript><ul><div><p>";
@@ -1287,6 +1324,7 @@ main (int argc, char **argv)
 	g_test_add_func ("/html-converters/unwrap-noscript-moved-anchor", test_unwrap_noscript_moved_anchor);
 	g_test_add_func ("/html-converters/unwrap-noscript-ignored-formatting-moves", test_unwrap_noscript_ignored_formatting_moves);
 	g_test_add_func ("/html-converters/unwrap-noscript-closes-anchor", test_unwrap_noscript_closes_anchor);
+	g_test_add_func ("/html-converters/unwrap-noscript-closes-formatting", test_unwrap_noscript_closes_formatting);
 	g_test_add_func ("/html-converters/unwrap-noscript-between-list-items", test_unwrap_noscript_between_list_items);
 	g_test_add_func ("/html-converters/unwrap-noscript-between-headings", test_unwrap_noscript_between_headings);
 	g_test_add_func ("/html-converters/paragraph-deleted-anchor", test_paragraph_deleted_anchor);

@@ -290,8 +290,9 @@ process_tag (HtmlState *state, GMimeHtmlToken *token)
 	gboolean end = g_mime_html_token_is_end_tag (token);
 	gboolean empty = g_mime_html_token_is_empty_element (token);
 	gboolean fragment = state->options->fragment;
-	gboolean close_anchors = (!end && id == GMIME_HTML_TAG_P) ||
-		(end && id == GMIME_HTML_TAG_NO_SCRIPT && state->options->noscript == GMIME_HTML_NO_SCRIPT_HANDLING_UNWRAP);
+	gboolean close_anchors = !end && id == GMIME_HTML_TAG_P;
+	gboolean close_formatting = end && id == GMIME_HTML_TAG_NO_SCRIPT &&
+		state->options->noscript == GMIME_HTML_NO_SCRIPT_HANDLING_UNWRAP;
 	gssize last_foreign = (gssize) count - 1;
 	GMimeHtmlTagContext *context;
 	guint special = 0;
@@ -324,27 +325,29 @@ process_tag (HtmlState *state, GMimeHtmlToken *token)
 		guint moves = 0;
 
 		if (i > last_foreign) {
-			OpenTag *anchor;
+			OpenTag *formatting;
 
-			/* An omitted </noscript> cannot close its nested anchor on
+			/* An omitted </noscript> cannot close its nested formatting on
 			 * reparse. Emit that close just as for a paragraph-popped anchor. */
-			if (!close_anchors || state->suppressed ||
+			if ((!close_anchors && !close_formatting) || state->suppressed ||
 			    g_mime_html_tokenizer_get_formatting_recovery_enabled (state->tokenizer))
 				break;
 
-			if (g_ascii_strcasecmp (closed[i].name, "a")) {
+			if (close_formatting ?
+			    !g_mime_html_tag_id_is_formatting_element (g_mime_html_tag_id_from_name (closed[i].name)) :
+			    g_ascii_strcasecmp (closed[i].name, "a") != 0) {
 				if (closed[i].is_special && !(state->options->noscript == GMIME_HTML_NO_SCRIPT_HANDLING_UNWRAP &&
 							      !g_ascii_strcasecmp (closed[i].name, "noscript")))
 					special += closed[i].count;
 				continue;
 			}
 
-			anchor = peek (state, "a");
-			if (anchor && g_mime_html_tag_context_get_delete_end_tag (anchor->context))
+			formatting = peek (state, closed[i].name);
+			if (formatting && g_mime_html_tag_context_get_delete_end_tag (formatting->context))
 				continue;
 
 			/* On reparse, each full group of special blocks takes an
-			 * end tag just to move the anchor. Only the last one closes it. */
+			 * end tag just to move the formatting. Only the last one closes it. */
 			moves = special / GMIME_HTML_ADOPTION_LIMIT;
 		}
 
