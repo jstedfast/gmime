@@ -112,7 +112,7 @@ allocations, with no added terminator (even empty slices end at the allocation
 boundary). Results are compared with the same bounded bytes followed by an
 out-of-range suffix, and checked NUL-free inputs also with C-string parsing.
 Comparisons include display text, parameter values and formatting metadata,
-errors, warning payloads and identifier cursor positions. Round-trip checks
+errors and identifier cursor positions. Round-trip checks
 adapt MimeKit's AddressParserTarget and HeaderValuesTarget (e607255b): encoded
 addresses must converge with only display-name whitespace/IDNA normalization,
 and content fields may take one extra round to settle encoded-word charsets

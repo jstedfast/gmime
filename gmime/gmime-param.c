@@ -1821,7 +1821,7 @@ decode_param_text (GMimeParserOptions *options, char *value, gsize length, const
 	}
 
 	if (end - p > 1) {
-		decoded = _g_mime_utils_header_decode_text (options, value, length, charset, offset);
+		decoded = _g_mime_utils_header_decode_text (options, value, length, charset);
 		g_free (value);
 
 		value = decoded;
@@ -1874,7 +1874,6 @@ decode_param (GMimeParserOptions *options, const char **in, const char *inend, c
 		return TRUE;
 	}
 	
-	_g_mime_parser_options_warn (options, offset, GMIME_WARN_INVALID_PARAMETER, name);
 	g_free (value);
 	g_free (name);
 	
@@ -2277,7 +2276,6 @@ static GMimeParamList *
 decode_param_list (GMimeParserOptions *options, const char *text, const char *in, const char *inend,
 		   gint64 offset, gboolean checked, GError **error)
 {
-	gboolean can_warn = g_mime_parser_options_get_warning_callback (options) != NULL;
 	struct _rfc2184_param *rfc2184, *list, *t;
 	gboolean have_charset, failed = FALSE;
 	char *name, *value, *charset, *lang;
@@ -2461,29 +2459,6 @@ decode_param_list (GMimeParserOptions *options, const char *text, const char *in
 		
 		rfc2184_param_free (rfc2184);
 		rfc2184 = t;
-	}
-
-	if (can_warn) {
-		GMimeParam *p;
-		guint j;
-		
-		for (i = 0; i < params->array->len; i++) {
-			param = params->array->pdata[i];
-		
-			for (j = i + 1; j < params->array->len; j++) {
-				p = params->array->pdata[j];
-				
-				if (g_ascii_strcasecmp (param->name, p->name) != 0)
-					continue;
-				
-				if (strcmp (param->value, p->value) != 0)
-					_g_mime_parser_options_warn (options, offset, GMIME_CRIT_CONFLICTING_PARAMETER, param->name);
-				else
-					_g_mime_parser_options_warn (options, offset, GMIME_WARN_DUPLICATED_PARAMETER, param->name);
-				
-				break;
-			}
-		}
 	}
 
 	if (checked && params->array->len > 1) {

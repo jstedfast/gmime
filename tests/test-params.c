@@ -1158,12 +1158,6 @@ snapshot_parameter_model (guint api, GObject *object)
 }
 
 static void
-bounded_parameter_warning (gint64 offset, GMimeParserWarning code, const char *item, gpointer user_data)
-{
-	g_string_append_printf (user_data, "%" G_GINT64_FORMAT ":%d:%s\n", offset, code, item ? item : "");
-}
-
-static void
 test_parameter_slices (void)
 {
 	static const char *inputs[] = {
@@ -1176,17 +1170,15 @@ test_parameter_slices (void)
 		"attachment; name*0=one; name*1=two", "attachment (unterminated"
 	};
 	GMimeParserOptions *options = g_mime_parser_options_new ();
-	GString *warnings = g_string_new (NULL);
 	GObject *expected, *actual;
 	GMimePart *part;
 	GMimeHeader *header;
 	GBytes *raw;
 	GError *error = NULL, *expected_error = NULL;
-	char *allocation, *slice, *terminated, *snapshot, *expected_warnings, *raw_value;
+	char *allocation, *slice, *terminated, *snapshot, *raw_value;
 	gsize length, total;
 	guint mode, i, api;
 
-	g_mime_parser_options_set_warning_callback (options, bounded_parameter_warning, warnings, NULL);
 	for (mode = 0; mode < 3; mode++) {
 		g_mime_parser_options_set_parameter_compliance_mode (options, mode == 0 ?
 			GMIME_RFC_COMPLIANCE_STRICT : mode == 1 ? GMIME_RFC_COMPLIANCE_LOOSE : GMIME_RFC_COMPLIANCE_LOOSER);
@@ -1198,11 +1190,8 @@ test_parameter_slices (void)
 				memcpy (slice, inputs[i], length);
 				terminated = g_strndup (inputs[i], length);
 				for (api = 0; api < 3; api++) {
-					g_string_truncate (warnings, 0);
 					expected = parse_bounded_model (api, options, terminated, -1, &expected_error);
 					snapshot = snapshot_parameter_model (api, expected);
-					expected_warnings = g_strdup (warnings->str);
-					g_string_truncate (warnings, 0);
 					actual = parse_bounded_model (api, options, slice, length, &error);
 					check_string (snapshot_parameter_model (api, actual), snapshot,
 						      "exact-boundary parsing preserves the parameter model and metadata");
@@ -1210,12 +1199,10 @@ test_parameter_slices (void)
 					if (error && expected_error)
 						check (error->domain == expected_error->domain && error->code == expected_error->code &&
 						       !strcmp (error->message, expected_error->message), "bounded parsing preserves error offsets");
-					check (!strcmp (warnings->str, expected_warnings), "bounded parsing preserves warning payloads");
 					g_clear_object (&actual);
 					g_clear_object (&expected);
 					g_clear_error (&error);
 					g_clear_error (&expected_error);
-					g_free (expected_warnings);
 					g_free (snapshot);
 				}
 				if (mode == 1) {
@@ -1239,7 +1226,6 @@ test_parameter_slices (void)
 			}
 		}
 	}
-	g_string_free (warnings, TRUE);
 	g_mime_parser_options_unref (options);
 }
 

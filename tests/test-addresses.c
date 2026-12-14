@@ -668,14 +668,7 @@ test_address_list_lookahead (void)
 }
 
 static void
-collect_parse_warning (gint64 offset, GMimeParserWarning code, const char *item, gpointer user_data)
-{
-	g_string_append_printf (user_data, "%" G_GINT64_FORMAT ":%d:%s\n", offset, code, item ? item : "");
-}
-
-static void
-check_slice_result (char *actual, char *expected, GError **error, GError **expected_error,
-		    GString *warnings, const char *expected_warnings)
+check_slice_result (char *actual, char *expected, GError **error, GError **expected_error)
 {
 	check_string (actual, expected, "bounded parsing matches terminated input");
 	check ((*error != NULL) == (*expected_error != NULL), "bounded parsing preserves error status");
@@ -683,7 +676,6 @@ check_slice_result (char *actual, char *expected, GError **error, GError **expec
 		check ((*error)->domain == (*expected_error)->domain && (*error)->code == (*expected_error)->code &&
 		       !strcmp ((*error)->message, (*expected_error)->message), "bounded parsing preserves error offsets");
 	}
-	check (!strcmp (warnings->str, expected_warnings), "bounded parsing preserves terminated warning text");
 	g_clear_error (expected_error);
 	g_clear_error (error);
 	g_free (expected);
@@ -712,16 +704,14 @@ test_bounded_parsing (void)
 	};
 	const GType types[] = { GMIME_TYPE_INTERNET_ADDRESS, GMIME_TYPE_MAILBOX_ADDRESS, GMIME_TYPE_GROUP_ADDRESS };
 	GMimeParserOptions *options = g_mime_parser_options_new ();
-	GString *warnings = g_string_new (NULL);
 	GError *error = NULL, *expected_error = NULL;
 	GMimeInternetAddressList *list;
 	GMimeInternetAddress *address;
 	GMimeDomainList *domains;
-	char *allocation, *slice, *terminated, *expected, *actual, *expected_warnings;
+	char *allocation, *slice, *terminated, *expected, *actual;
 	gsize length;
 	guint i, mode, parser;
 
-	g_mime_parser_options_set_warning_callback (options, collect_parse_warning, warnings, NULL);
 	for (mode = 0; mode < 3; mode++) {
 		g_mime_parser_options_set_address_compliance_mode (options, mode == 0 ?
 			GMIME_RFC_COMPLIANCE_STRICT : mode == 1 ? GMIME_RFC_COMPLIANCE_LOOSE : GMIME_RFC_COMPLIANCE_LOOSER);
@@ -733,47 +723,37 @@ test_bounded_parsing (void)
 				memcpy (slice, inputs[i], length);
 				terminated = g_strndup (inputs[i], length);
 
-				g_string_truncate (warnings, 0);
 				list = g_mime_internet_address_list_parse_full (options, terminated, -1, &expected_error);
 				expected = list ? g_mime_internet_address_list_to_string (list, NULL, FALSE) : NULL;
 				g_clear_object (&list);
-				expected_warnings = g_strdup (warnings->str);
-				g_string_truncate (warnings, 0);
 				list = g_mime_internet_address_list_parse_full (options, slice, length, &error);
 				actual = list ? g_mime_internet_address_list_to_string (list, NULL, FALSE) : NULL;
 				g_clear_object (&list);
-				check_slice_result (actual, expected, &error, &expected_error, warnings, expected_warnings);
-				g_free (expected_warnings);
+				check_slice_result (actual, expected, &error, &expected_error);
 
 				for (parser = 0; parser < G_N_ELEMENTS (types); parser++) {
-					g_string_truncate (warnings, 0);
 					address = parse_address_kind (types[parser], options, terminated, -1, &expected_error);
 					expected = address ? g_mime_internet_address_to_string (address, NULL, FALSE) : NULL;
 					g_clear_object (&address);
-					expected_warnings = g_strdup (warnings->str);
-					g_string_truncate (warnings, 0);
 					address = parse_address_kind (types[parser], options, slice, length, &error);
 					actual = address ? g_mime_internet_address_to_string (address, NULL, FALSE) : NULL;
 					g_clear_object (&address);
-					check_slice_result (actual, expected, &error, &expected_error, warnings, expected_warnings);
-					g_free (expected_warnings);
+					check_slice_result (actual, expected, &error, &expected_error);
 				}
 
-				g_string_truncate (warnings, 0);
 				domains = g_mime_domain_list_parse (terminated, -1, &expected_error);
 				expected = domains ? g_mime_domain_list_to_string (domains, NULL, FALSE) : NULL;
 				g_clear_object (&domains);
 				domains = g_mime_domain_list_parse (slice, length, &error);
 				actual = domains ? g_mime_domain_list_to_string (domains, NULL, FALSE) : NULL;
 				g_clear_object (&domains);
-				check_slice_result (actual, expected, &error, &expected_error, warnings, "");
+				check_slice_result (actual, expected, &error, &expected_error);
 				g_free (terminated);
 				g_free (allocation);
 			}
 		}
 	}
 	g_mime_parser_options_unref (options);
-	g_string_free (warnings, TRUE);
 }
 
 static void

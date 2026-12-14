@@ -24,15 +24,6 @@ append_text (GString *snapshot, const char *text)
 		g_string_append (snapshot, "-1:\n");
 }
 
-static void
-record_warning (gint64 offset, GMimeParserWarning code, const char *item, gpointer user_data)
-{
-	GString *warnings = user_data;
-
-	g_string_append_printf (warnings, "%" G_GINT64_FORMAT ":%d:", offset, code);
-	append_text (warnings, item);
-}
-
 static GObject *
 parse_model (guint parser, GMimeParserOptions *options, const char *text, gssize length, GError **error)
 {
@@ -240,7 +231,7 @@ check_content_round_trip (guint parser, GMimeParserOptions *options, GMimeFormat
 }
 
 static char *
-snapshot_model (GObject *model, GError *error, const char *warnings)
+snapshot_model (GObject *model, GError *error)
 {
 	GString *snapshot = g_string_new (NULL);
 	GMimeParamList *params = NULL;
@@ -292,7 +283,6 @@ snapshot_model (GObject *model, GError *error, const char *warnings)
 	} else {
 		append_text (snapshot, NULL);
 	}
-	append_text (snapshot, warnings);
 	return g_string_free (snapshot, FALSE);
 }
 
@@ -437,7 +427,6 @@ check_slice (GMimeParserOptions *options, GMimeFormatOptions *format, const guin
 	     gboolean round_trip)
 {
 	static const char suffix[] = "X<outside@slice>; name=outside";
-	GString *warnings = g_string_new (NULL);
 	char *allocation = g_malloc (MAX (length, 1));
 	char *exact = length ? allocation : allocation + 1;
 	char *padded = g_malloc (length + sizeof (suffix));
@@ -451,14 +440,12 @@ check_slice (GMimeParserOptions *options, GMimeFormatOptions *format, const guin
 	memcpy (exact, data, length);
 	memcpy (padded, data, length);
 	memcpy (padded + length, suffix, sizeof (suffix));
-	g_mime_parser_options_set_warning_callback (options, record_warning, warnings, NULL);
 
 	for (parser = 0; parser < PARSER_COUNT; parser++) {
-		g_string_truncate (warnings, 0);
 		model = parse_model (parser, options, exact, length, &error);
 		if (has_nul && parser < RAW_ADDRESS_LIST)
 			FUZZ_CHECK (!model && error, "Checked structured-header parser accepted an embedded NUL");
-		expected = snapshot_model (model, error, warnings->str);
+		expected = snapshot_model (model, error);
 		if (round_trip && model) {
 			if (parser <= GROUP)
 				check_address_round_trip (options, format, model);
@@ -485,9 +472,8 @@ check_slice (GMimeParserOptions *options, GMimeFormatOptions *format, const guin
 			if (variant && (has_nul || parser >= RAW_ADDRESS_LIST))
 				break;
 			padded[length] = variant ? '\0' : suffix[0];
-			g_string_truncate (warnings, 0);
 			model = parse_model (parser, options, padded, variant ? -1 : (gssize) length, &error);
-			actual = snapshot_model (model, error, warnings->str);
+			actual = snapshot_model (model, error);
 			check_equal (expected, actual, parser, variant ? "C-string input" : "out-of-range suffix");
 			g_clear_object (&model);
 			g_clear_error (&error);
@@ -506,8 +492,6 @@ check_slice (GMimeParserOptions *options, GMimeFormatOptions *format, const guin
 	check_autocrypt (exact, length, GMIME_AUTOCRYPT_HEADER_DIRECT);
 	check_autocrypt (exact, length, GMIME_AUTOCRYPT_HEADER_GOSSIP);
 	fuzz_equal (data, length, (const guint8 *) exact, length, "Structured-header input preservation");
-	g_mime_parser_options_set_warning_callback (options, NULL, NULL, NULL);
-	g_string_free (warnings, TRUE);
 	g_free (padded);
 	g_free (allocation);
 }

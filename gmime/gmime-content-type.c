@@ -295,19 +295,6 @@ done:
 	return content_type;
 }
 
-static void
-warn_invalid_content_type (GMimeParserOptions *options, const char *str, gsize length, gint64 offset)
-{
-	char *text;
-
-	if (!g_mime_parser_options_get_warning_callback (options))
-		return;
-
-	text = g_strndup (str, length);
-	_g_mime_parser_options_warn (options, offset, GMIME_WARN_INVALID_CONTENT_TYPE, text);
-	g_free (text);
-}
-
 GMimeContentType *
 _g_mime_content_type_parse (GMimeParserOptions *options, const char *str, gsize length, gint64 offset)
 {
@@ -323,7 +310,6 @@ _g_mime_content_type_parse (GMimeParserOptions *options, const char *str, gsize 
 	inend = str + length;
 	
 	if (!g_mime_parse_content_type (&inptr, inend, &type, &subtype)) {
-		warn_invalid_content_type (options, str, length, offset);
 		return g_mime_content_type_new ("application", "octet-stream");
 	}
 	
@@ -334,7 +320,6 @@ _g_mime_content_type_parse (GMimeParserOptions *options, const char *str, gsize 
 	/* skip past any remaining junk that shouldn't be here... */
 	skip_cfws (&inptr, inend);
 	if (inptr < inend && *inptr != ';') {
-		warn_invalid_content_type (options, str, length, offset);
 		while (inptr < inend && *inptr != ';')
 			inptr++;
 	}

@@ -139,7 +139,6 @@ struct _GMimeReaderPrivate {
 	unsigned int seen_content_disposition : 1;
 	unsigned int seen_content_id : 1;
 	unsigned int header_limit_exceeded : 1;
-	unsigned int incomplete_child_headers : 1;
 	unsigned int stop_at_separator : 1;
 	unsigned int mailbox_boundary : 1;
 	unsigned int seen_encoding : 1;
@@ -285,13 +284,6 @@ report_at (GMimeReader *reader, GMimeComplianceViolation violation, gint64 offse
 	report_issue (&issue, reader);
 }
 
-static void
-report_warning (GMimeReaderPrivate *priv, gint64 offset, GMimeParserWarning code, const char *item)
-{
-	if (can_continue (priv))
-		_g_mime_parser_options_warn (priv->options, offset, code, item);
-}
-
 static gboolean
 headers_begin (GMimeReader *reader, gint64 begin_offset, guint64 begin_line_number, GError **error)
 {
@@ -369,7 +361,6 @@ g_mime_reader_init (GMimeReader *reader)
  *
  * Creates a reader at the current stream position. The reader owns a reference
  * to @stream and a copy of @options, but never resets or closes the stream.
- * As with g_mime_parser_options_clone(), warning callback data stays borrowed.
  *
  * Returns: (transfer full): a new #GMimeReader.
  **/
@@ -762,7 +753,7 @@ callback_result (GMimeReader *reader, gboolean result)
 	return priv->error == NULL;
 }
 
-/* Check before dispatch as well: compliance and warning callbacks can
+/* Check before dispatch as well: compliance callbacks can
  * cancel the operation while we're preparing the next reader event. */
 #define READER_CALLBACK(reader, priv, name, ...) \
 	(can_continue (priv) && (!GMIME_READER_GET_CLASS (reader)->name || \
@@ -1553,9 +1544,6 @@ step_headers (GMimeReader *reader, gboolean message)
 			return FALSE;
 
 		if (left == 0) {
-			if (priv->entity_read && !priv->toplevel && !have_headers)
-				priv->incomplete_child_headers = TRUE;
-
 			/* Empty input has a begin callback but no matching end callback. */
 			if (!have_valid_headers && (!priv->entity_read || priv->toplevel))
 				return TRUE;
@@ -1611,9 +1599,6 @@ step_headers (GMimeReader *reader, gboolean message)
 				invalid = TRUE;
 				invalid_index = -1;
 
-				if (priv->entity_read && !priv->toplevel && priv->input_eos)
-					priv->incomplete_child_headers = TRUE;
-
 				break;
 			}
 		}
@@ -1629,9 +1614,6 @@ step_headers (GMimeReader *reader, gboolean message)
 
 		if (invalid) {
 			if (!field_prefix && boundary_in_headers (reader, FALSE)) {
-				report_warning (priv, offset,
-							    have_headers ? GMIME_WARN_PART_WITHOUT_CONTENT :
-							    GMIME_CRIT_PART_WITHOUT_HEADERS_OR_CONTENT, NULL);
 				report_at (reader, GMIME_COMPLIANCE_MISSING_BODY_SEPARATOR, offset, line_number, 1,
 					   GMIME_COMPLIANCE_POSITION_ELEMENT_START);
 				break;
@@ -1775,7 +1757,6 @@ step_headers (GMimeReader *reader, gboolean message)
 			check_header_semantics (reader, name_length, field_length, TRUE, offset, line_number,
 						column_number, detection.first_eight_bit);
 			name_length = field_length = priv->header->len;
-			report_warning (priv, offset, GMIME_CRIT_INVALID_HEADER_NAME, NULL);
 		} else {
 			have_valid_headers = TRUE;
 			if (field_prefix) {
@@ -2399,7 +2380,6 @@ push_entity (GMimeReader *reader, EntityFrame *parent, gint64 begin, guint64 lin
 	    (g_mime_content_type_is_type (frame->content_type, "multipart", "*") ||
 	     (!encoded && is_message_type (frame->content_type)))) {
 		priv->reported_depth = TRUE;
-		report_warning (priv, priv->header_begin, GMIME_CRIT_NESTING_OVERFLOW, NULL);
 		report_at (reader, GMIME_COMPLIANCE_MIME_DEPTH_LIMIT_EXCEEDED,
 			   priv->type_offset < 0 ? priv->header_begin : priv->type_offset,
 			   priv->type_offset < 0 ? priv->header_line : priv->type_line, 1,
@@ -2475,7 +2455,6 @@ step_entity (GMimeReader *reader, gboolean message)
 
 	priv->entity_read = TRUE;
 	priv->toplevel = TRUE;
-	priv->incomplete_child_headers = FALSE;
 	priv->boundary = NULL;
 	priv->mailbox_boundary = FALSE;
 	priv->boundary_eos = FALSE;
@@ -2611,12 +2590,6 @@ step_entity (GMimeReader *reader, gboolean message)
 					if (!scan_content (reader, GMIME_READER_CONTENT_EPILOGUE))
 						return FALSE;
 				} else {
-					if (priv->boundary || priv->mailbox_boundary)
-						report_warning (priv, frame->type_offset,
-									    GMIME_WARN_MALFORMED_MULTIPART,
-									    frame->content_type->subtype);
-					else if (priv->boundary_eos)
-						report_warning (priv, -1, GMIME_WARN_TRUNCATED_MESSAGE, NULL);
 					report_at (reader, priv->boundary_eos ? GMIME_COMPLIANCE_MESSAGE_TRUNCATED :
 						   GMIME_COMPLIANCE_MISSING_MULTIPART_BOUNDARY,
 						   input_offset (priv), priv->line_number,
@@ -2812,12 +2785,8 @@ read_entity_or_message (GMimeReader *reader, gboolean message, GCancellable *can
 				}
 			}
 
-			if (result) {
+			if (result)
 				priv->complete_eos = !message || (priv->input_eos && priv->input_index == priv->input_end);
-
-				if (message && priv->incomplete_child_headers)
-					report_warning (priv, -1, GMIME_WARN_MALFORMED_MESSAGE, NULL);
-			}
 		}
 	}
 

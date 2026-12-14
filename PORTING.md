@@ -695,15 +695,10 @@ settings, and scoped writer options.
 Reference counting is atomic, but concurrent setting changes require external
 synchronization.
 
-GMime 4 has one parser warning callback setter. When porting from 3.2.16:
-
-* For `g_mime_parser_options_set_warning_callback(options, callback, data)`,
-  pass `NULL` as the fourth argument.
-* For `g_mime_parser_options_set_warning_callback_full(options, callback, data, notify)`,
-  drop the `_full` suffix and keep all four arguments, including `notify`.
-
-Cloned parser options still borrow the callback data and do not copy the
-destroy notifier. Keep the data alive for as long as any clone can use it.
+`GMimeParserWarning`, `GMimeParserWarningFunc`, and the parser-option warning
+callback getter and setters (including the GMime 3 `_full` setter) are removed.
+Parser options no longer retain callback data or a destroy notifier. Remove
+warning callback setup and manage any former callback data explicitly.
 
 `get_default()` returns a borrowed reference owned by GMime. Do not unref
 that borrowed reference; acquire your own reference to retain it. Shutdown
@@ -786,8 +781,28 @@ These settings and the logger survive input replacement and may be assigned
 before input. Callback changes take effect at the next construction operation;
 old logger data stays alive until its active operation finishes.
 Passing NULL for the callback, data and destroy notifier disables reporting.
-Compliance reporting neither changes parsing policy nor replaces legacy
-warning callbacks or `GError` handling.
+Compliance reporting does not change parsing policy or replace `GError`
+handling. Use it instead of the removed warning callback when reading MIME
+input; `g_mime_reader_set_compliance_logger()` provides the same facility for
+streaming readers. Convenience loaders and standalone address, parameter,
+Content-Type and RFC 2047 parsers/decoders do not expose this logger. Use an
+explicit reader/parser to collect input findings and checked APIs with
+`GError **` where standalone rejection is required.
+
+Compliance violations are not one-for-one warning replacements. Structural
+findings include invalid headers, missing body separators, missing multipart
+boundaries or boundary parameters, truncation and MIME depth limits. Enable
+the address, parameter and encoded-word validators for the corresponding
+field diagnostics. Repeated-header findings are field-specific and do not
+distinguish equal from conflicting duplicates; decoded duplicate-parameter
+conflict warnings are also removed. Valid UTF-8 in headers no longer produces
+an unencoded-8-bit warning: `Unexpected8BitBytesInHeader` detects malformed
+UTF-8, not an ASCII-only transport requirement. Incomplete-header and
+EOF-before-body-separator findings describe input rather than the former
+construction-specific malformed-message summary. Issues carry positions and
+metadata, not the old warning's item string. Successful standalone recovery
+no longer emits legacy diagnostics; recovery behavior and `GError` failures
+remain unchanged.
 
 The MIME root has depth zero; multipart children and embedded message bodies
 each add a level. At the configured depth limit, containers become leaf parts
@@ -914,7 +929,7 @@ Choose header-list operations deliberately:
 Instance lookup/removal uses identity; field-name lookup ignores ASCII case.
 Shared header edits affect every containing list. Clone before insertion for
 independent edits; clones preserve raw bytes but reset the source offset to -1.
-Parser-option snapshots still borrow warning callback data.
+Parser-option snapshots retain independent settings and no callback data.
 
 `g_mime_header_to_string()` is an unfolded display string without a final
 newline, not transport serialization. Parameter display strings are likewise

@@ -762,8 +762,7 @@ g_mime_header_new_with_id_full (GMimeHeaderId id, const char *value, const char 
  *
  * The clone shares immutable raw bytes and owns copies of its decoded strings
  * and parser options. It can outlive the original header and its containing
- * list. As with
- * g_mime_parser_options_clone(), warning callback user data remains borrowed.
+ * list.
  *
  * Returns: (transfer full): an independent copy of @header.
  **/
@@ -851,7 +850,7 @@ g_mime_header_get_value (GMimeHeader *header)
 	
 	if (!header->value && header->raw_value) {
 		raw = g_bytes_get_data (header->raw_value, &length);
-		buf = _g_mime_utils_header_decode_text (header->options, raw, length, NULL, header->offset);
+		buf = _g_mime_utils_header_decode_text (header->options, raw, length, NULL);
 		header->value = g_mime_header_unfold (buf);
 		g_free (buf);
 	}
@@ -912,7 +911,7 @@ g_mime_header_get_value_with_charset (GMimeHeader *header, const char *charset, 
 	if (header->raw_value)
 		bytes = g_bytes_get_data (header->raw_value, &length);
 
-	decoded = _g_mime_utils_header_decode_text_full (options, bytes, length, header->offset);
+	decoded = _g_mime_utils_header_decode_text_full (options, bytes, length);
 	g_mime_parser_options_unref (options);
 
 	if (!decoded)

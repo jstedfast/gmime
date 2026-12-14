@@ -58,62 +58,6 @@ typedef enum {
 } GMimeRfcComplianceMode;
 
 /**
- * GMimeParserWarning:
- * @GMIME_WARN_DUPLICATED_HEADER: Repeated exactly the same header which should exist only once.
- * @GMIME_WARN_DUPLICATED_PARAMETER: Repeated exactly the same header parameter.
- * @GMIME_WARN_UNENCODED_8BIT_HEADER: A header contains unencoded 8-bit characters.
- * @GMIME_WARN_INVALID_CONTENT_TYPE: Invalid content type, assuming `application/octet-stream`.
- * @GMIME_WARN_INVALID_RFC2047_HEADER_VALUE: Invalid RFC 2047 encoded header value.
- * @GMIME_WARN_INVALID_PARAMETER: Invalid header parameter.
- * @GMIME_WARN_MALFORMED_MULTIPART: No child parts detected within a multipart.
- * @GMIME_WARN_TRUNCATED_MESSAGE: The message is truncated.
- * @GMIME_WARN_MALFORMED_MESSAGE: A message was returned after EOF was encountered
- *   where a nested entity's headers should start or before its field name was complete.
- * @GMIME_WARN_INVALID_ADDRESS_LIST: Invalid address list.
- * @GMIME_CRIT_INVALID_HEADER_NAME: Invalid header name, the parser may skip the message or parts of it.
- * @GMIME_CRIT_CONFLICTING_HEADER: Conflicting header.
- * @GMIME_CRIT_CONFLICTING_PARAMETER: Conflicting header parameter.
- * @GMIME_CRIT_MULTIPART_WITHOUT_BOUNDARY: A multipart lacks the required boundary parameter.
- * @GMIME_CRIT_NESTING_OVERFLOW: The maximum MIME nesting level has been exceeded. This is very likely to be an attempt to exploit the MIME parser.
- * @GMIME_WARN_PART_WITHOUT_CONTENT: A MIME part's headers were terminated by a boundary marker.
- * @GMIME_CRIT_PART_WITHOUT_HEADERS_OR_CONTENT: A MIME part was encountered without any headers -or- content. This is very likely to be an attempt to exploit the MIME parser.
- *
- * Issues the #GMimeParser detects. Note that the `GMIME_CRIT_*` issues indicate that some parts of the #GMimeParser input may
- * be ignored or will be interpreted differently by other software products.
- *
- * New applications should prefer the #GMimeComplianceViolation reporting APIs.
- * Register a logger with g_mime_parser_set_compliance_logger() or
- * g_mime_reader_set_compliance_logger() to receive structured
- * #GMimeComplianceIssue diagnostics with more detailed input positions.
- *
- * The two reporting mechanisms have different coverage. Parser warning
- * callbacks remain supported for diagnostics not currently provided by the
- * compliance APIs, including value-conflict distinctions and decoder warnings
- * outside the selected encoded-word validator headers. They are not deprecated
- * and may be used alongside compliance reporting; installing a compliance
- * logger does not replace or disable a parser warning callback.
- **/
-typedef enum {
-	GMIME_WARN_DUPLICATED_HEADER = 1U,
-	GMIME_WARN_DUPLICATED_PARAMETER,
-	GMIME_WARN_UNENCODED_8BIT_HEADER,
-	GMIME_WARN_INVALID_CONTENT_TYPE,
-	GMIME_WARN_INVALID_RFC2047_HEADER_VALUE,
-	GMIME_WARN_MALFORMED_MULTIPART,
-	GMIME_WARN_TRUNCATED_MESSAGE,
-	GMIME_WARN_MALFORMED_MESSAGE,
-	GMIME_CRIT_INVALID_HEADER_NAME,
-	GMIME_CRIT_CONFLICTING_HEADER,
-	GMIME_CRIT_CONFLICTING_PARAMETER,
-	GMIME_CRIT_MULTIPART_WITHOUT_BOUNDARY,
-	GMIME_WARN_INVALID_PARAMETER,
-	GMIME_WARN_INVALID_ADDRESS_LIST,
-	GMIME_CRIT_NESTING_OVERFLOW,
-	GMIME_WARN_PART_WITHOUT_CONTENT,
-	GMIME_CRIT_PART_WITHOUT_HEADERS_OR_CONTENT,
-} GMimeParserWarning;
-
-/**
  * GMimeParserOptions:
  *
  * A reference-counted set of parser options used by #GMimeParser and various
@@ -121,21 +65,6 @@ typedef enum {
  * g_mime_parser_options_clone() for an independent copy.
  **/
 typedef struct _GMimeParserOptions GMimeParserOptions;
-
-/**
- * GMimeParserWarningFunc:
- * @offset: parser offset where the issue has been detected, or -1 if it is unknown
- * @errcode: a #GMimeParserWarning
- * @item: a NUL-terminated string containing the value causing the issue, may be %NULL
- * @user_data: User-supplied callback data.
- *
- * The function signature for a callback to g_mime_parser_options_set_warning_callback().
- *
- * Prefer #GMimeComplianceIssueFunc for new compliance reporting code. See
- * #GMimeParserWarning for guidance on when this callback is still useful.
- **/
-typedef void (*GMimeParserWarningFunc) (gint64 offset, GMimeParserWarning errcode, const gchar *item, gpointer user_data);
-
 
 GType g_mime_parser_options_get_type (void);
 
@@ -181,9 +110,6 @@ void g_mime_parser_options_set_rfc2047_compliance_mode (GMimeParserOptions *opti
 
 const char *g_mime_parser_options_get_charset_encoding (GMimeParserOptions *options);
 gboolean g_mime_parser_options_set_charset_encoding (GMimeParserOptions *options, const char *charset, GError **error);
-
-GMimeParserWarningFunc g_mime_parser_options_get_warning_callback (GMimeParserOptions *options);
-void g_mime_parser_options_set_warning_callback (GMimeParserOptions *options, GMimeParserWarningFunc warning_cb, gpointer user_data, GDestroyNotify notify);
 
 G_END_DECLS
 

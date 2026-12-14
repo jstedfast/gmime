@@ -2206,8 +2206,6 @@ GMIME_TYPE_FORMAT_OPTIONS
 <FILE>gmime-parser-options</FILE>
 GMimeParserOptions
 GMimeRfcComplianceMode
-GMimeParserWarning
-GMimeParserWarningFunc
 g_mime_parser_options_new
 g_mime_parser_options_ref
 g_mime_parser_options_unref
@@ -2235,8 +2233,6 @@ g_mime_parser_options_get_rfc2047_compliance_mode
 g_mime_parser_options_set_rfc2047_compliance_mode
 g_mime_parser_options_get_charset_encoding
 g_mime_parser_options_set_charset_encoding
-g_mime_parser_options_get_warning_callback
-g_mime_parser_options_set_warning_callback
 
 <SUBSECTION Private>
 g_mime_parser_options_get_type

@@ -1438,23 +1438,12 @@ rfc2047_is_encoded_word_start (const char *inptr, const char *inend)
 		inptr[1] != '\0' && strchr ("BbQq", inptr[1]) != NULL && inptr[2] == '?';
 }
 
-static void
-rfc2047_warn_invalid_value (GMimeParserOptions *options, const char *text, size_t length, gint64 offset)
-{
-	char *item = g_strndup (text, length);
-
-	_g_mime_parser_options_warn (options, offset, GMIME_WARN_INVALID_RFC2047_HEADER_VALUE, item);
-	g_free (item);
-}
-
 static rfc2047_token *
-tokenize_rfc2047_phrase (GMimeParserOptions *options, const char *in, size_t length, gint64 offset, gboolean preserve_lwsp)
+tokenize_rfc2047_phrase (GMimeParserOptions *options, const char *in, size_t length, gboolean preserve_lwsp)
 {
-	gboolean can_warn = g_mime_parser_options_get_warning_callback (options) != NULL;
 	rfc2047_token list, *lwsp, *token, *tail;
 	register const char *inptr = in;
 	const char *inend = in + length;
-	gboolean has_specials = FALSE;
 	GMimeRfcComplianceMode mode;
 	gboolean encoded = FALSE;
 	const char *text, *word;
@@ -1490,8 +1479,6 @@ tokenize_rfc2047_phrase (GMimeParserOptions *options, const char *in, size_t len
 				 * separate encoded-word tokens that
 				 * have been merged with other
 				 * words. */
-				has_specials = FALSE;
-				
 				if (inend - inptr >= 2 && !memcmp (inptr, "=?", 2)) {
 					inptr += 2;
 					
@@ -1499,16 +1486,12 @@ tokenize_rfc2047_phrase (GMimeParserOptions *options, const char *in, size_t len
 					while (inptr < inend && *inptr != '?' && !is_lwsp (*inptr)) {
 						ascii = ascii && is_ascii (*inptr);
 
-						if (!is_atom (*inptr))
-							has_specials = TRUE;
-
 						inptr++;
 					}
 					
 					/* sanity check encoding type */
 					if (inend - inptr < 4 || inptr[0] != '?' || !inptr[1] ||
 					    !strchr ("BbQq", inptr[1]) || inptr[2] != '?') {
-						has_specials = FALSE;
 						inptr = word + 2;
 						ascii = TRUE;
 						goto non_rfc2047;
@@ -1524,15 +1507,11 @@ tokenize_rfc2047_phrase (GMimeParserOptions *options, const char *in, size_t len
 
 						ascii = ascii && is_ascii (*inptr);
 
-						if (!is_atom (*inptr))
-							has_specials = TRUE;
-
 						inptr++;
 					}
 					
 					if (inend - inptr < 2 || memcmp (inptr, "?=", 2)) {
 						/* didn't find an end marker... */
-						has_specials = FALSE;
 						inptr = word + 2;
 						ascii = TRUE;
 						
@@ -1558,9 +1537,6 @@ tokenize_rfc2047_phrase (GMimeParserOptions *options, const char *in, size_t len
 			
 			n = (size_t) (inptr - word);
 			if ((token = rfc2047_token_new_encoded_word (word, n))) {
-				if (can_warn && has_specials)
-					rfc2047_warn_invalid_value (options, in, length, offset);
-				
 				/* Decoding ignores whitespace between encoded words; folding preserves it. */
 				if ((!encoded || preserve_lwsp) && lwsp != NULL) {
 					tail->next = lwsp;
@@ -1617,13 +1593,11 @@ tokenize_rfc2047_phrase (GMimeParserOptions *options, const char *in, size_t len
 }
 
 static rfc2047_token *
-tokenize_rfc2047_text (GMimeParserOptions *options, const char *in, size_t length, gint64 offset, gboolean preserve_lwsp)
+tokenize_rfc2047_text (GMimeParserOptions *options, const char *in, size_t length, gboolean preserve_lwsp)
 {
-	gboolean can_warn = g_mime_parser_options_get_warning_callback (options) != NULL;
 	rfc2047_token list, *lwsp, *token, *tail;
 	register const char *inptr = in;
 	const char *inend = in + length;
-	gboolean has_specials = FALSE;
 	GMimeRfcComplianceMode mode;
 	gboolean encoded = FALSE;
 	const char *text, *word;
@@ -1650,8 +1624,6 @@ tokenize_rfc2047_text (GMimeParserOptions *options, const char *in, size_t lengt
 			ascii = TRUE;
 			
 			if (G_LIKELY (mode == GMIME_RFC_COMPLIANCE_LOOSE)) {
-				has_specials = FALSE;
-				
 				/* Make an extra effort to detect and separate encoded-word
 				 * tokens that have been merged with other words. */
 				if (inend - inptr >= 2 && !memcmp (inptr, "=?", 2)) {
@@ -1666,7 +1638,6 @@ tokenize_rfc2047_text (GMimeParserOptions *options, const char *in, size_t lengt
 					/* sanity check encoding type */
 					if (inend - inptr < 4 || inptr[0] != '?' || !inptr[1] ||
 					    !strchr ("BbQq", inptr[1]) || inptr[2] != '?') {
-						has_specials = FALSE;
 						inptr = word + 2;
 						ascii = TRUE;
 						goto non_rfc2047;
@@ -1682,15 +1653,11 @@ tokenize_rfc2047_text (GMimeParserOptions *options, const char *in, size_t lengt
 
 						ascii = ascii && is_ascii (*inptr);
 
-						if (is_lwsp (*inptr))
-							has_specials = TRUE;
-
 						inptr++;
 					}
 					
 					if (inend - inptr < 2 || memcmp (inptr, "?=", 2)) {
 						/* didn't find an end marker... */
-						has_specials = FALSE;
 						inptr = word + 2;
 						ascii = TRUE;
 						
@@ -1718,9 +1685,6 @@ tokenize_rfc2047_text (GMimeParserOptions *options, const char *in, size_t lengt
 			
 			n = (size_t) (inptr - word);
 			if ((token = rfc2047_token_new_encoded_word (word, n))) {
-				if (can_warn && has_specials)
-					rfc2047_warn_invalid_value (options, in, length, offset);
-				
 				/* Decoding ignores whitespace between encoded words; folding preserves it. */
 				if ((!encoded || preserve_lwsp) && lwsp != NULL) {
 					tail->next = lwsp;
@@ -1956,7 +1920,7 @@ rfc2047_decode_tokens (GMimeParserOptions *options, rfc2047_token *tokens, size_
 
 
 static char *
-header_decode_text (GMimeParserOptions *options, const char *text, size_t length, const char **charset, gint64 offset,
+header_decode_text (GMimeParserOptions *options, const char *text, size_t length, const char **charset,
 		    gboolean checked)
 {
 	rfc2047_token *tokens;
@@ -1969,7 +1933,7 @@ header_decode_text (GMimeParserOptions *options, const char *text, size_t length
 		return g_strdup ("");
 	}
 
-	tokens = tokenize_rfc2047_text (options, text, length, offset, FALSE);
+	tokens = tokenize_rfc2047_text (options, text, length, FALSE);
 	decoded = rfc2047_decode_tokens (options, tokens, length, charset, checked);
 	rfc2047_token_list_free (tokens);
 
@@ -1983,7 +1947,6 @@ header_decode_text (GMimeParserOptions *options, const char *text, size_t length
  * @options: (nullable): a #GMimeParserOptions or %NULL
  * @length: the number of input bytes, excluding any terminating NUL
  * @charset: (optional): if non-%NULL, receives the most frequent encoded-word charset, or %NULL if none
- * @offset: header offset, only used for reporting a #GMimeParserWarning
  *
  * Decodes an rfc2047 encoded 'text' header, replacing literal and decoded
  * NUL characters with the Unicode replacement character U+FFFD.
@@ -1993,16 +1956,15 @@ header_decode_text (GMimeParserOptions *options, const char *text, size_t length
  **/
 char *
 _g_mime_utils_header_decode_text (GMimeParserOptions *options, const char *text, size_t length,
-				  const char **charset, gint64 offset)
+				  const char **charset)
 {
-	return header_decode_text (options, text, length, charset, offset, FALSE);
+	return header_decode_text (options, text, length, charset, FALSE);
 }
 
 char *
-_g_mime_utils_header_decode_text_full (GMimeParserOptions *options, const char *text, size_t length,
-				     gint64 offset)
+_g_mime_utils_header_decode_text_full (GMimeParserOptions *options, const char *text, size_t length)
 {
-	return header_decode_text (options, text, length, NULL, offset, TRUE);
+	return header_decode_text (options, text, length, NULL, TRUE);
 }
 
 
@@ -2020,7 +1982,7 @@ _g_mime_utils_header_decode_text_full (GMimeParserOptions *options, const char *
 char *
 g_mime_utils_header_decode_text (GMimeParserOptions *options, const char *text)
 {
-	return _g_mime_utils_header_decode_text (options, text, text ? strlen (text) : 0, NULL, -1);
+	return _g_mime_utils_header_decode_text (options, text, text ? strlen (text) : 0, NULL);
 }
 
 
@@ -2030,7 +1992,6 @@ g_mime_utils_header_decode_text (GMimeParserOptions *options, const char *text)
  * @options: (nullable): a #GMimeParserOptions or %NULL
  * @length: the number of input bytes, excluding any terminating NUL
  * @charset: (optional): if non-%NULL, receives the most frequent encoded-word charset, or %NULL if none
- * @offset: header offset, only used for reporting a #GMimeParserWarning
  *
  * Decodes an rfc2047 encoded 'phrase' header, replacing literal and decoded
  * NUL characters with the Unicode replacement character U+FFFD.
@@ -2040,7 +2001,7 @@ g_mime_utils_header_decode_text (GMimeParserOptions *options, const char *text)
  **/
 char *
 _g_mime_utils_header_decode_phrase (GMimeParserOptions *options, const char *phrase, size_t length,
-				    const char **charset, gint64 offset)
+				    const char **charset)
 {
 	rfc2047_token *tokens;
 	char *decoded;
@@ -2052,7 +2013,7 @@ _g_mime_utils_header_decode_phrase (GMimeParserOptions *options, const char *phr
 		return g_strdup ("");
 	}
 	
-	tokens = tokenize_rfc2047_phrase (options, phrase, length, offset, FALSE);
+	tokens = tokenize_rfc2047_phrase (options, phrase, length, FALSE);
 	decoded = rfc2047_decode_tokens (options, tokens, length, charset, FALSE);
 	rfc2047_token_list_free (tokens);
 	
@@ -2074,7 +2035,7 @@ _g_mime_utils_header_decode_phrase (GMimeParserOptions *options, const char *phr
 char *
 g_mime_utils_header_decode_phrase (GMimeParserOptions *options, const char *phrase)
 {
-	return _g_mime_utils_header_decode_phrase (options, phrase, phrase ? strlen (phrase) : 0, NULL, -1);
+	return _g_mime_utils_header_decode_phrase (options, phrase, phrase ? strlen (phrase) : 0, NULL);
 }
 
 
@@ -2952,7 +2913,7 @@ g_mime_utils_structured_header_fold (GMimeParserOptions *options, GMimeFormatOpt
 		value++;
 	
 	len = strlen (value);
-	tokens = tokenize_rfc2047_phrase (options, value, len, -1, TRUE);
+	tokens = tokenize_rfc2047_phrase (options, value, len, TRUE);
 
 	return header_fold_tokens (format, header, field_length, value, len, tokens, TRUE, TRUE);
 }
@@ -2980,7 +2941,7 @@ _g_mime_utils_structured_header_fold (GMimeParserOptions *options, GMimeFormatOp
 		return g_strdup (g_mime_format_options_get_newline (format));
 	
 	len = strlen (value);
-	tokens = tokenize_rfc2047_phrase (options, value, len, -1, TRUE);
+	tokens = tokenize_rfc2047_phrase (options, value, len, TRUE);
 	
 	return header_fold_tokens (format, NULL, field_length, value, len, tokens, TRUE, FALSE);
 }
@@ -3023,7 +2984,7 @@ g_mime_utils_unstructured_header_fold (GMimeParserOptions *options, GMimeFormatO
 		value++;
 	
 	len = strlen (value);
-	tokens = tokenize_rfc2047_text (options, value, len, -1, TRUE);
+	tokens = tokenize_rfc2047_text (options, value, len, TRUE);
 
 	return header_fold_tokens (format, header, field_length, value, len, tokens, FALSE, TRUE);
 }
@@ -3051,7 +3012,7 @@ _g_mime_utils_unstructured_header_fold (GMimeParserOptions *options, GMimeFormat
 		return g_strdup (g_mime_format_options_get_newline (format));
 	
 	len = strlen (value);
-	tokens = tokenize_rfc2047_text (options, value, len, -1, TRUE);
+	tokens = tokenize_rfc2047_text (options, value, len, TRUE);
 	
 	return header_fold_tokens (format, NULL, field_length, value, len, tokens, FALSE, FALSE);
 }

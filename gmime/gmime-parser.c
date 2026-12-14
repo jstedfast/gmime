@@ -41,8 +41,8 @@
  * A #GMimeParser builds headers, MIME entities and messages using a single
  * buffered #GMimeReader. Mbox and MMDF streams support successive messages.
  * Optional compliance reporting is enabled with
- * g_mime_parser_set_compliance_logger(), independently of legacy parser
- * warnings. Diagnostic settings never change how input is parsed.
+ * g_mime_parser_set_compliance_logger(). Diagnostic settings never change
+ * how input is parsed.
  *
  * A construction operation can be cancelled even while consuming buffered
  * input. Cancellation discards partial models and reports %G_IO_ERROR_CANCELLED.
@@ -384,7 +384,7 @@ g_mime_parser_set_compliance_options (GMimeParser *parser, GMimeComplianceOption
  * Enables structured MIME compliance reporting during header, entity and
  * message construction, or disables it when @report is %NULL. When disabling,
  * @user_data and @destroy must also be %NULL. Without a logger, compliance
- * validation is skipped; legacy parser warning callbacks are unaffected.
+ * validation is skipped.
  *
  * The logger may be configured before assigning input and survives stream
  * replacement. Replacing or disabling it from a parsing callback takes effect

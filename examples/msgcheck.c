@@ -26,68 +26,16 @@
 #include <stdlib.h>
 #include <gmime/gmime.h>
 
-static const gchar *
-errcode2str(GMimeParserWarning errcode)
-{
-	switch (errcode) {
-	case GMIME_WARN_DUPLICATED_HEADER:
-		return "duplicated header";
-	case GMIME_WARN_DUPLICATED_PARAMETER:
-		return "duplicated header parameter";
-	case GMIME_WARN_UNENCODED_8BIT_HEADER:
-		return "unencoded 8-bit characters in header";
-	case GMIME_WARN_INVALID_CONTENT_TYPE:
-		return "invalid Content-Type";
-	case GMIME_WARN_INVALID_RFC2047_HEADER_VALUE:
-		return "invalid RFC 2047 encoded header value";
-	case GMIME_WARN_INVALID_PARAMETER:
-		return "invalid header parameter";
-	case GMIME_WARN_MALFORMED_MULTIPART:
-		return "malformed multipart";
-	case GMIME_WARN_TRUNCATED_MESSAGE:
-		return "truncated message";
-	case GMIME_WARN_MALFORMED_MESSAGE:
-		return "malformed message";
-	case GMIME_WARN_INVALID_ADDRESS_LIST:
-		return "invalid address list";
-	case GMIME_CRIT_INVALID_HEADER_NAME:
-		return "invalid header name, parser may skip the message or parts of it";
-	case GMIME_CRIT_CONFLICTING_HEADER:
-		return "conflicting duplicated header";
-	case GMIME_CRIT_CONFLICTING_PARAMETER:
-		return "conflicting header parameter";
-	case GMIME_CRIT_MULTIPART_WITHOUT_BOUNDARY:
-		return "multipart without boundary";
-	case GMIME_WARN_PART_WITHOUT_CONTENT:
-		return "MIME part without content encountered";
-	case GMIME_CRIT_PART_WITHOUT_HEADERS_OR_CONTENT:
-		return "MIME part without headers or content encountered";
-	default:
-		return "unknown";
-	}
-}
-
-static int issues = 0;
-
 static void
-parser_issue (gint64 offset, GMimeParserWarning errcode, const gchar *item, gpointer user_data)
+parser_issue (const GMimeComplianceIssue *issue, gpointer user_data)
 {
-	char *message;
+	guint *issues = user_data;
 
-	if (item == NULL) {
-		message = g_strdup (errcode2str (errcode));
-	} else {
-		gchar *buf;
-
-		buf = g_strdup (item);
-		g_strstrip (buf);
-		message = g_strdup_printf ("%s: '%s'", errcode2str (errcode), buf);
-		g_free (buf);
-	}
-
-	g_printf ("offset %" G_GINT64_FORMAT ": [%u] %s\n", offset, errcode, message);
-	g_free (message);
-	issues++;
+	g_printf ("offset %" G_GINT64_FORMAT ", line %" G_GUINT64_FORMAT ", column %" G_GUINT64_FORMAT
+		  ": [%s] %s\n", issue->stream_offset, issue->line_number, issue->column_number,
+		  g_mime_compliance_violation_get_name (issue->violation),
+		  g_mime_compliance_violation_get_description (issue->violation));
+	(*issues)++;
 }
 
 
@@ -104,15 +52,15 @@ check_msg_file (const gchar *filename)
 		g_error_free (error);
 	} else {
 		GMimeParser *parser;
-		GMimeParserOptions *options;
 		GMimeMessage *message;
+		guint issues = 0;
 
 		parser = g_mime_parser_new ();
 		g_mime_parser_init_with_stream (parser, stream);
-		options = g_mime_parser_options_new ();
-		g_mime_parser_options_set_warning_callback (options, parser_issue, NULL, NULL);
-		message = g_mime_parser_construct_message (parser, options, NULL, &error);
-		g_mime_parser_options_unref (options);
+		g_mime_compliance_options_set_enabled_validators (g_mime_parser_get_compliance_options (parser),
+							GMIME_COMPLIANCE_VALIDATOR_ALL);
+		g_mime_parser_set_compliance_logger (parser, parser_issue, &issues, NULL);
+		message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
 		g_object_unref (parser);
 		g_object_unref (stream);
 		if (error != NULL) {
@@ -127,7 +75,7 @@ check_msg_file (const gchar *filename)
 		if (issues == 0) {
 			g_printf ("%s: message looks benign\n", filename);
 		} else {
-			g_printf ("%s: message contained %d RFC violations.\n", filename, issues);
+			g_printf ("%s: message contained %u RFC violations.\n", filename, issues);
 		}
 	}
 }

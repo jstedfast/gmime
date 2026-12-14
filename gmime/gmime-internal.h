@@ -93,8 +93,6 @@ G_GNUC_INTERNAL void g_mime_parser_options_init (void);
 G_GNUC_INTERNAL void g_mime_parser_options_shutdown (void);
 G_GNUC_INTERNAL GMimeParserOptions *_g_mime_parser_options_snapshot (GMimeParserOptions *options);
 G_GNUC_INTERNAL gboolean _g_mime_parser_options_allow_bare_local_addresses (GMimeParserOptions *options);
-G_GNUC_INTERNAL void _g_mime_parser_options_warn (GMimeParserOptions *options, gint64 offset, GMimeParserWarning errcode,
-						  const gchar *item);
 
 /* GMimeParser */
 G_GNUC_INTERNAL GMimeEntity *_g_mime_entity_new_for_parser (const char *type, const char *subtype);
@@ -212,11 +210,10 @@ G_GNUC_INTERNAL char *_g_mime_utils_unstructured_header_fold (GMimeParserOptions
 G_GNUC_INTERNAL char *_g_mime_utils_structured_header_fold (GMimeParserOptions *options, GMimeFormatOptions *format,
 							    size_t field_length, const char *value);
 G_GNUC_INTERNAL char *_g_mime_utils_header_decode_text (GMimeParserOptions *options, const char *text, size_t length,
-							const char **charset, gint64 offset);
-G_GNUC_INTERNAL char *_g_mime_utils_header_decode_text_full (GMimeParserOptions *options, const char *text, size_t length,
-							     gint64 offset);
+							const char **charset);
+G_GNUC_INTERNAL char *_g_mime_utils_header_decode_text_full (GMimeParserOptions *options, const char *text, size_t length);
 G_GNUC_INTERNAL char *_g_mime_utils_header_decode_phrase (GMimeParserOptions *options, const char *text, size_t length,
-							  const char **charset, gint64 offset);
+							  const char **charset);
 
 /* GMimeInternetAddressList */
 G_GNUC_INTERNAL GMimeInternetAddressList *_g_mime_internet_address_list_parse (GMimeParserOptions *options, const char *str, gsize length, gint64 offset);

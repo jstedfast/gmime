@@ -126,13 +126,6 @@ parser_reader_header_read (GMimeReader *base, const guint8 *buffer, gsize length
 		    (error && *error) || g_cancellable_set_error_if_cancelled (_g_mime_reader_get_cancellable (base), error))
 			return FALSE;
 
-		options = _g_mime_reader_get_options (base);
-	}
-
-	if (!invalid && g_mime_parser_options_get_warning_callback (options)) {
-		if (g_mime_utils_text_is_8bit (buffer, length))
-			_g_mime_parser_options_warn (options, offset,
-						    GMIME_WARN_UNENCODED_8BIT_HEADER, header->name);
 	}
 
 	return TRUE;
@@ -148,36 +141,6 @@ parser_reader_body_separator (GMimeReader *base, gint64 offset, guint64 line, gi
 		reader->headers_end = offset;
 
 	return TRUE;
-}
-
-static void
-parser_reader_check_repeated_header (GMimeParserOptions *options, gboolean message,
-				    GMimeHeader *header, GMimeHeader *existing)
-{
-	static const GMimeHeaderId singletons[] = {
-		GMIME_HEADER_BCC, GMIME_HEADER_CC, GMIME_HEADER_DATE, GMIME_HEADER_FROM,
-		GMIME_HEADER_IN_REPLY_TO, GMIME_HEADER_MESSAGE_ID, GMIME_HEADER_REFERENCES,
-		GMIME_HEADER_REPLY_TO, GMIME_HEADER_SENDER, GMIME_HEADER_SUBJECT, GMIME_HEADER_TO
-	};
-	guint i;
-
-	if (!existing || header->invalid || !g_mime_parser_options_get_warning_callback (options))
-		return;
-
-	if (message) {
-		for (i = 0; i < G_N_ELEMENTS (singletons); i++) {
-			if (header->id == singletons[i])
-				break;
-		}
-
-		if (i == G_N_ELEMENTS (singletons))
-			return;
-	}
-
-	_g_mime_parser_options_warn (options, header->offset,
-				    g_bytes_equal (existing->raw_value, header->raw_value) ?
-				    GMIME_WARN_DUPLICATED_HEADER : GMIME_CRIT_CONFLICTING_HEADER,
-				    header->name);
 }
 
 static gboolean
@@ -219,11 +182,6 @@ parser_reader_copy_headers (GMimeParserReader *reader, GMimeEntity *entity, gboo
 
 		version = priv->headers->version;
 		existing = g_hash_table_lookup (priv->headers->hash, header->name);
-		parser_reader_check_repeated_header (priv->headers->options, message, header, existing);
-
-		if (priv->headers->version != version)
-			existing = g_hash_table_lookup (priv->headers->hash, header->name);
-
 		_g_mime_header_list_append_parsed (priv->headers, header, existing == NULL);
 
 		cache_valid = cache_valid && priv->headers->version == version + 1;
@@ -240,8 +198,7 @@ parser_reader_copy_headers (GMimeParserReader *reader, GMimeEntity *entity, gboo
 		priv->headers->has_body_separator = reader->has_body_separator;
 
 	/* Initialize entity caches and invalidate lazy message metadata once per
-	 * field. Legacy address warning callbacks see the complete list, including
-	 * repeated headers. Invalid fields are wire data only. */
+	 * field. Invalid fields are wire data only. */
 	count = priv->headers->array->len;
 	version = priv->headers->version;
 
@@ -273,7 +230,6 @@ parser_reader_entity_begin (GMimeReader *base, GMimeReaderEntityType type, GMime
 			    gint64 offset, guint64 line, GError **error)
 {
 	GMimeParserReader *reader = (GMimeParserReader *) base;
-	GMimeParserOptions *options = _g_mime_reader_get_options (base);
 	GMimeEntity *parent = parser_reader_peek (reader);
 	const char *media_type, *subtype;
 	gboolean opaque = FALSE;
@@ -358,13 +314,8 @@ parser_reader_entity_begin (GMimeReader *base, GMimeReaderEntityType type, GMime
 	}
 	_g_mime_entity_set_content_type (entity, content_type);
 
-	if (type == GMIME_READER_ENTITY_MULTIPART) {
+	if (type == GMIME_READER_ENTITY_MULTIPART)
 		_g_mime_multipart_initialize_from_reader ((GMimeMultipart *) entity);
-
-		if (!g_mime_content_type_get_boundary (content_type))
-			_g_mime_parser_options_warn (options, offset, GMIME_CRIT_MULTIPART_WITHOUT_BOUNDARY,
-						     content_type->subtype);
-	}
 
 	if (parent && GMIME_IS_MULTIPART (parent)) {
 		GBytes *boundary = reader->boundary ?

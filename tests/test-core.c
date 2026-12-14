@@ -1379,16 +1379,6 @@ test_rfc2047_charset_aliases (void)
 }
 
 static void
-count_rfc2047_warning (gint64 offset, GMimeParserWarning warning, const gchar *item, gpointer user_data)
-{
-	guint *count = user_data;
-
-	check (offset == -1 && warning == GMIME_WARN_INVALID_RFC2047_HEADER_VALUE,
-	       "tolerated encoded-word payload specials retain their warning");
-	(*count)++;
-}
-
-static void
 test_rfc2047_token_recovery (void)
 {
 	static const struct {
@@ -1439,7 +1429,7 @@ test_rfc2047_token_recovery (void)
 	GMimeParserOptions *options = g_mime_parser_options_new ();
 	char *decoded, *input, *charset, *folded;
 	const char *expected;
-	guint mode, phrase, i, n, warnings;
+	guint mode, phrase, i, n;
 
 	for (mode = 0; mode < 2; mode++) {
 		g_mime_parser_options_set_rfc2047_compliance_mode (options,
@@ -1508,14 +1498,11 @@ test_rfc2047_token_recovery (void)
 	g_free (charset);
 
 	for (phrase = 0; phrase < 2; phrase++) {
-		warnings = 0;
-		g_mime_parser_options_set_warning_callback (options, count_rfc2047_warning, &warnings, NULL);
 		decoded = phrase ? g_mime_utils_header_decode_phrase (options, "=?utf-8?Q?a b?=") :
 			g_mime_utils_header_decode_text (options, "=?utf-8?Q?a b?=");
-		check (!strcmp (decoded, "a b") && warnings == 1, "accepted payload whitespace still reports one warning");
+		check (!strcmp (decoded, "a b"), "accepted encoded-word payload whitespace is preserved");
 		g_free (decoded);
 	}
-	g_mime_parser_options_set_warning_callback (options, NULL, NULL, NULL);
 
 	folded = g_mime_utils_unstructured_header_fold (options, NULL, raw);
 	check (!strcmp (folded, raw), "recovery preserves original charset, language, and encoding spelling when folding");
@@ -11057,12 +11044,6 @@ ref_options_thread (gpointer user_data)
 }
 
 static void
-options_destroy_notify (gpointer user_data)
-{
-	(*(guint *) user_data)++;
-}
-
-static void
 test_options_references (void)
 {
 	GMimeParserOptions *parser = g_mime_parser_options_new ();
@@ -11077,14 +11058,13 @@ test_options_references (void)
 	GMimeReader *reader;
 	GValue value = G_VALUE_INIT;
 	GThread *threads[4];
-	guint destroyed = 0, i;
+	guint i;
 
 	for (i = 0; i < G_N_ELEMENTS (threads); i++)
 		threads[i] = g_thread_new ("options-ref", ref_options_thread, &options);
 	for (i = 0; i < G_N_ELEMENTS (threads); i++)
 		g_thread_join (threads[i]);
 
-	g_mime_parser_options_set_warning_callback (parser, NULL, &destroyed, options_destroy_notify);
 	g_mime_parser_options_set_max_mime_depth (parser, 123);
 	check (g_mime_parser_options_set_charset_encoding (parser, "windows-1252", NULL),
 	       "set reference-counted parser charset");
@@ -11106,19 +11086,16 @@ test_options_references (void)
 	g_mime_parser_options_unref (parser);
 	g_mime_parser_options_unref (parser_ref);
 	g_boxed_free (GMIME_TYPE_PARSER_OPTIONS, parser_boxed);
-	check (destroyed == 0, "boxed value retains parser callback ownership");
 	parser_ref = g_value_dup_boxed (&value);
 	g_value_unset (&value);
-	check (destroyed == 0 && g_mime_parser_options_get_max_mime_depth (parser_ref) == 456,
+	check (g_mime_parser_options_get_max_mime_depth (parser_ref) == 456,
 	       "duplicated boxed value retains live parser settings");
 	g_mime_parser_options_unref (parser_ref);
-	check (destroyed == 1, "parser destroy notification runs on final unref");
 	check (!strcmp (g_mime_parser_options_get_charset_encoding (parser_clone), "windows-1252") &&
 	       !strcmp (g_mime_parser_options_get_charset_encoding (headers->options),
 			"windows-1252"), "parser clones retain their own charset storage");
 	g_mime_parser_options_unref (parser_clone);
 	g_object_unref (headers);
-	check (destroyed == 1, "parser clones do not take ownership of callback data");
 
 	g_mime_format_options_set_max_line_length (format, 92);
 	g_mime_format_options_add_hidden_header (format, "X-Secret");
@@ -11199,12 +11176,9 @@ test_options_default_references (void)
 	GMimeComplianceOptions *compliance = g_mime_compliance_options_ref (g_mime_compliance_options_get_default ());
 	char *charset = g_strdup (g_mime_parser_options_get_charset_encoding (parser));
 	guint maxline = g_mime_format_options_get_max_line_length (format);
-	guint destroyed = 0;
-
-	g_mime_parser_options_set_warning_callback (parser, NULL, &destroyed, options_destroy_notify);
 	g_mime_compliance_options_set_max_issues_per_violation (compliance, 17);
 	g_mime_shutdown ();
-	check (destroyed == 0 && !strcmp (g_mime_parser_options_get_charset_encoding (parser), charset) &&
+	check (!strcmp (g_mime_parser_options_get_charset_encoding (parser), charset) &&
 	       g_mime_format_options_get_max_line_length (format) == maxline &&
 	       g_mime_compliance_options_get_max_issues_per_violation (compliance) == 17,
 	       "retained default options survive library shutdown");
@@ -11216,7 +11190,6 @@ test_options_default_references (void)
 	g_mime_parser_options_unref (parser);
 	g_mime_format_options_unref (format);
 	g_mime_compliance_options_unref (compliance);
-	check (destroyed == 1, "retained default parser data is destroyed on final unref");
 	g_free (charset);
 }
 
@@ -11610,12 +11583,12 @@ test_content_length_offset_overflow (void)
 }
 
 static void
-count_warning (gint64 offset, GMimeParserWarning warning, const gchar *item, gpointer user_data)
+count_depth_issue (const GMimeComplianceIssue *issue, gpointer user_data)
 {
-	guint *warnings = user_data;
+	guint *issues = user_data;
 
-	if (warning == GMIME_WARN_INVALID_ADDRESS_LIST || warning == GMIME_CRIT_NESTING_OVERFLOW)
-		(*warnings)++;
+	if (issue->violation == GMIME_COMPLIANCE_MIME_DEPTH_LIMIT_EXCEEDED)
+		(*issues)++;
 }
 
 static void
@@ -11625,15 +11598,11 @@ test_address_depth (void)
 	GMimeParserOptions *options = g_mime_parser_options_new ();
 	GMimeInternetAddressList *list, *members;
 	GMimeInternetAddress *address;
-	guint warnings;
 	int limit;
 
 	for (limit = 0; limit <= 2; limit++) {
 		g_mime_parser_options_set_max_address_group_depth (options, limit);
-		warnings = 0;
-		g_mime_parser_options_set_warning_callback (options, count_warning, &warnings, NULL);
 		list = g_mime_internet_address_list_parse (options, nested);
-		check ((warnings != 0) == (limit < 2), "group depth warning");
 		if (limit == 0) {
 			check (list == NULL, "zero group depth rejects group addresses");
 		} else {
@@ -11664,10 +11633,8 @@ test_address_depth (void)
 	}
 
 	g_mime_parser_options_set_max_address_group_depth (options, 3);
-	warnings = 0;
 	list = g_mime_internet_address_list_parse (options,
 		"First: Second: Third: Fourth: example@example.com;;;;");
-	check (warnings > 0, "default group depth reports overflow");
 	members = list;
 	for (limit = 0; limit < 3 && members != NULL; limit++) {
 		address = g_mime_internet_address_list_get_address (members, 0);
@@ -11703,13 +11670,12 @@ test_mime_depth (gboolean multipart, gboolean onebyte)
 	GMimeEntity *entity, *current;
 	GMimeStream *input, *stream;
 	GMimeParser *parser;
-	guint warnings;
+	guint issues;
 	int limit, depth;
 
 	for (limit = 0; limit <= 4; limit++) {
 		g_mime_parser_options_set_max_mime_depth (options, limit);
-		warnings = 0;
-		g_mime_parser_options_set_warning_callback (options, count_warning, &warnings, NULL);
+		issues = 0;
 		input = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 		if (onebyte) {
 			stream = test_stream_onebyte_new (input);
@@ -11717,6 +11683,7 @@ test_mime_depth (gboolean multipart, gboolean onebyte)
 			input = stream;
 		}
 		parser = g_mime_parser_new_with_stream (input);
+		g_mime_parser_set_compliance_logger (parser, count_depth_issue, &issues, NULL);
 		g_object_unref (input);
 		entity = g_mime_parser_construct_part (parser, options, NULL, NULL);
 		check (entity != NULL, "depth-limited entity parsed");
@@ -11739,7 +11706,7 @@ test_mime_depth (gboolean multipart, gboolean onebyte)
 		}
 
 		check (depth == MIN (limit, 3), "exact MIME depth threshold");
-		check ((warnings != 0) == (limit < 3), "MIME depth warning");
+		check ((issues != 0) == (limit < 3), "MIME depth compliance finding");
 		check (GMIME_IS_PART (current), "depth-limited content is a leaf");
 		if (GMIME_IS_PART (current)) {
 			GMimeContent *content = g_mime_part_get_content (GMIME_PART (current));
@@ -11791,11 +11758,10 @@ test_depth_siblings (gboolean multipart, gboolean onebyte, gboolean persist)
 	GMimeMessage *parsed;
 	GMimeEntity *entity;
 	GMimeParser *parser;
-	guint warnings = 0;
+	guint issues = 0;
 	int i;
 
 	g_mime_parser_options_set_max_mime_depth (options, 1);
-	g_mime_parser_options_set_warning_callback (options, count_warning, &warnings, NULL);
 	input = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
 	if (onebyte) {
 		stream = test_stream_onebyte_new (input);
@@ -11805,6 +11771,7 @@ test_depth_siblings (gboolean multipart, gboolean onebyte, gboolean persist)
 	parser = g_mime_parser_new_with_stream_and_storage (input, GMIME_FORMAT_MESSAGE,
 		persist ? GMIME_CONTENT_STORAGE_SOURCE : GMIME_CONTENT_STORAGE_MEMORY, NULL, NULL);
 	g_assert_nonnull (parser);
+	g_mime_parser_set_compliance_logger (parser, count_depth_issue, &issues, NULL);
 	g_object_unref (input);
 
 	/* A cutoff must not select a container via the fallback type registry. */
@@ -11812,7 +11779,7 @@ test_depth_siblings (gboolean multipart, gboolean onebyte, gboolean persist)
 	parsed = g_mime_parser_construct_message (parser, options, NULL, NULL);
 	g_mime_entity_register_type ("application", "octet-stream", GMIME_TYPE_PART);
 	entity = parsed ? g_mime_message_get_mime_part (parsed) : NULL;
-	check (warnings == 1, "child cutoff emits exactly one nesting warning");
+	check (issues == 1, "child cutoff emits exactly one depth compliance finding");
 	check (GMIME_IS_MULTIPART (entity), "message root has depth zero");
 	if (GMIME_IS_MULTIPART (entity)) {
 		GMimeMultipart *parent = GMIME_MULTIPART (entity);
@@ -12362,7 +12329,7 @@ test_format_line_length (void)
 }
 
 static GMimeEntity *
-parse_core_entity (const char *text, int limit, gboolean onebyte, guint *warnings)
+parse_core_entity (const char *text, int limit, gboolean onebyte, guint *issues)
 {
 	GMimeParserOptions *options = g_mime_parser_options_new ();
 	GMimeStream *input = g_mime_stream_mem_new_with_buffer (text, strlen (text), NULL);
@@ -12376,12 +12343,12 @@ parse_core_entity (const char *text, int limit, gboolean onebyte, guint *warning
 		input = stream;
 	}
 	g_mime_parser_options_set_max_mime_depth (options, limit);
-	if (warnings)
-		g_mime_parser_options_set_warning_callback (options, count_warning, warnings, NULL);
 	parser = g_mime_parser_new_with_stream_and_storage (input, GMIME_FORMAT_MESSAGE,
 		onebyte ? GMIME_CONTENT_STORAGE_MEMORY : GMIME_CONTENT_STORAGE_SOURCE, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (parser);
+	if (issues)
+		g_mime_parser_set_compliance_logger (parser, count_depth_issue, issues, NULL);
 	entity = g_mime_parser_construct_part (parser, options, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (entity);
@@ -12423,7 +12390,7 @@ test_text_rfc822_headers (void)
 	GMimeStream *output;
 	GByteArray *bytes;
 	char *text, *serialized, *decoded;
-	guint i, warnings;
+	guint i, issues;
 	int onebyte, limit;
 
 	check (GMIME_IS_MESSAGE_PART (headers) && !GMIME_IS_PART (headers) &&
@@ -12501,8 +12468,8 @@ test_text_rfc822_headers (void)
 			g_object_unref (entity);
 		}
 		for (limit = 0; limit <= 2; limit++) {
-			warnings = 0;
-			entity = parse_core_entity (nested, limit, onebyte, &warnings);
+			issues = 0;
+			entity = parse_core_entity (nested, limit, onebyte, &issues);
 			body = entity;
 			for (i = 0; i < (guint) limit; i++) {
 				g_assert_true (GMIME_IS_TEXT_RFC822_HEADERS (body));
@@ -12510,7 +12477,7 @@ test_text_rfc822_headers (void)
 				g_assert_nonnull (message);
 				body = g_mime_message_get_mime_part (message);
 			}
-			check (GMIME_IS_TEXT_PART (body) && warnings == (limit < 2 ? 1 : 0),
+			check (GMIME_IS_TEXT_PART (body) && issues == (limit < 2 ? 1 : 0),
 			       "RFC822 headers depth limits use text leaves and report the overflow once");
 			if (limit < 2)
 				check (g_mime_header_list_get_count (g_mime_entity_get_header_list (body)) == 1,
@@ -12569,7 +12536,7 @@ test_multipart_report (void)
 	char buffer[7] = { 0 };
 	char *text, *raw, *serialized;
 	const char *value;
-	guint i, warnings;
+	guint i, issues;
 	int onebyte, limit;
 
 	check (GMIME_IS_MULTIPART (report) && !strcmp (g_mime_multipart_report_get_report_type (report), "Delivery-Status") &&
@@ -12694,11 +12661,11 @@ test_multipart_report (void)
 		g_object_unref (entity);
 
 		for (limit = 0; limit < 2; limit++) {
-			warnings = 0;
-			entity = parse_core_entity (dsn, limit ? 16 : 0, onebyte, &warnings);
+			issues = 0;
+			entity = parse_core_entity (dsn, limit ? 16 : 0, onebyte, &issues);
 			if (!limit) {
 				g_assert_true (GMIME_IS_PART (entity));
-				check (!GMIME_IS_MULTIPART_REPORT (entity) && warnings == 1 &&
+				check (!GMIME_IS_MULTIPART_REPORT (entity) && issues == 1 &&
 				       g_mime_content_type_is_type (g_mime_entity_get_content_type (entity), "multipart", "report"),
 				       "depth-limited reports retain the declared type as opaque MIME parts");
 				output = g_mime_stream_mem_new ();
@@ -14450,7 +14417,7 @@ test_option_snapshots (void)
 	GError *error = NULL;
 	guint i;
 
-	for (i = 0; i < 12; i++) {
+	for (i = 0; i < 11; i++) {
 		before = parse_option_snapshot (reader);
 		again = parse_option_snapshot (reader);
 		g_assert_true (before == again);
@@ -14471,7 +14438,6 @@ test_option_snapshots (void)
 			g_assert_no_error (error);
 			g_assert_cmpstr (g_mime_parser_options_get_charset_encoding (before), ==, "utf-8");
 			break;
-		case 11: g_mime_parser_options_set_warning_callback (options, NULL, NULL, NULL); break;
 		}
 		after = parse_option_snapshot (reader);
 		g_assert_true (before != after);

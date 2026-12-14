@@ -65,9 +65,8 @@
  * the message after editing raw headers. Editing a retained list instead makes
  * its contents authoritative and updates the corresponding headers.
  *
- * The legacy parser warning callback requires eager address parsing to retain
- * its existing warning timing. Compliance logging is independent of lazy
- * metadata and continues to report issues during parsing.
+ * Compliance logging is independent of lazy metadata and reports issues
+ * during parsing.
  **/
 
 static void g_mime_message_class_init (GMimeMessageClass *klass);
@@ -649,10 +648,6 @@ process_header (GMimeEntity *entity, GMimeHeaderListChangedAction action, GMimeH
 			}
 		}
 
-		/* Legacy address warnings originate in model parsing, not the
-		 * compliance reader. Keep their timing when explicitly requested. */
-		if (g_mime_parser_options_get_warning_callback (options))
-			message_get_addresses (message, i);
 		return;
 	}
 

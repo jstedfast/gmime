@@ -720,7 +720,7 @@ decode_name (GMimeParserOptions *options, const char *name, size_t len, gboolean
 
 	/* Normalize literal tabs before decoding so encoded tabs are preserved. */
 	g_strdelimit (buf, "\t", ' ');
-	decoded = _g_mime_utils_header_decode_phrase (options, buf, strlen (buf), charset, offset);
+	decoded = _g_mime_utils_header_decode_phrase (options, buf, strlen (buf), charset);
 	value = g_mime_strdup_trim (decoded);
 	g_free (decoded);
 	g_free (buf);
@@ -1103,15 +1103,6 @@ skip_phrase_atom (const char **in, const char *inend)
 	return inptr > start;
 }
 
-static void
-warn_invalid_address (GMimeParserOptions *options, const char *text, const char *end, gint64 offset)
-{
-	char *item = g_strndup (text, end - text);
-
-	_g_mime_parser_options_warn (options, offset, GMIME_WARN_INVALID_ADDRESS_LIST, item);
-	g_free (item);
-}
-
 typedef struct {
 	const char *next_start;
 	const char *end;
@@ -1463,9 +1454,6 @@ address_parse (GMimeParserOptions *options, AddressParserFlags flags, const char
 	}
 
  error:
-	if (g_mime_parser_options_get_warning_callback (options) != NULL)
-		warn_invalid_address (options, *in, inend, offset);
-
 	*address = NULL;
 	*in = inptr;
 
@@ -1476,7 +1464,6 @@ static gboolean
 address_list_parse (GMimeInternetAddressList *list, GMimeParserOptions *options, AddressParserFlags flags,
 		    const char **in, const char *inend, gboolean is_group, int group_depth, gint64 offset)
 {
-	gboolean can_warn = g_mime_parser_options_get_warning_callback (options) != NULL;
 	GMimeInternetAddress *address;
 	PhraseCache cache = { 0 };
 	const char *charset;
@@ -1541,9 +1528,6 @@ address_list_parse (GMimeInternetAddressList *list, GMimeParserOptions *options,
 			separator_between_addrs = TRUE;
 			inptr++;
 		} while (TRUE);
-
-		if (can_warn && !(separator_between_addrs || inptr == inend || (is_group && *inptr == ';')))
-			warn_invalid_address (options, *in, inend, offset);
 
 		if (g_mime_parser_options_get_address_compliance_mode (options) == GMIME_RFC_COMPLIANCE_STRICT &&
 		    !separator_between_addrs && inptr < inend && !(is_group && *inptr == ';')) {

@@ -420,20 +420,7 @@ test_header_staging (void)
 typedef struct {
 	GMimeReader *reader;
 	GPtrArray *headers;
-	guint warnings;
 } SnapshotCapture;
-
-static void
-snapshot_warning (gint64 offset, GMimeParserWarning code, const char *item, gpointer user_data)
-{
-	SnapshotCapture *capture = user_data;
-
-	if (code != GMIME_WARN_UNENCODED_8BIT_HEADER)
-		return;
-	capture->warnings++;
-	g_assert_cmpstr (item, ==, "X-Second");
-	g_mime_parser_options_set_warning_callback (g_mime_reader_get_options (capture->reader), NULL, NULL, NULL);
-}
 
 static gboolean
 snapshot_header (GMimeHeader *header, gboolean toplevel, gpointer user_data, GError **error)
@@ -445,7 +432,6 @@ snapshot_header (GMimeHeader *header, gboolean toplevel, gpointer user_data, GEr
 	if (capture->headers->len == 2) {
 		if (!g_mime_parser_options_set_charset_encoding (options, "windows-1251", error))
 			return FALSE;
-		g_mime_parser_options_set_warning_callback (options, snapshot_warning, capture, NULL);
 	}
 	return TRUE;
 }
@@ -455,20 +441,19 @@ test_parsed_option_snapshots (void)
 {
 	static const char wire[] = "X-First: \xe9\r\nX-Second: \xe9\r\nX-Third: \xe9\r\nX-Fourth: \xe9\r\n\r\n";
 	ModelInput *input = new_input (wire, sizeof (wire) - 1, 1);
-	SnapshotCapture capture = { NULL, g_ptr_array_new_with_free_func (g_object_unref), 0 };
+	SnapshotCapture capture = { NULL, g_ptr_array_new_with_free_func (g_object_unref) };
 	GMimeHeader *first, *second, *third, *fourth;
 	GMimeParserOptions *options;
 	GMimeHeaderList *headers;
 	GError *error = NULL;
 
-	testsuite_check ("Parsed snapshots survive callback option changes and legacy warning installation");
+	testsuite_check ("Parsed snapshots survive callback option changes and reader destruction");
 	capture.reader = _g_mime_parser_reader_new (NULL, (GMimeStream *) input, FALSE);
 	_g_mime_parser_reader_set_header_callback (capture.reader, snapshot_header, &capture);
 	headers = _g_mime_parser_reader_construct_headers (capture.reader, FALSE, NULL, &error);
 	g_assert_no_error (error);
 	g_assert_nonnull (headers);
 	g_assert_cmpuint (capture.headers->len, ==, 4);
-	g_assert_cmpuint (capture.warnings, ==, 1);
 	first = capture.headers->pdata[0];
 	second = capture.headers->pdata[1];
 	third = capture.headers->pdata[2];
@@ -503,7 +488,6 @@ typedef GMimePartClass ImportPartClass;
 G_DEFINE_TYPE (ImportPart, import_part, GMIME_TYPE_PART)
 
 static guint import_mode;
-static ImportPart *import_part_current;
 
 static void
 import_part_changed (gpointer sender, gpointer args, gpointer user_data)
@@ -516,13 +500,13 @@ import_part_changed (gpointer sender, gpointer args, gpointer user_data)
 
 	if (change->action == GMIME_HEADER_LIST_CHANGED_ACTION_CLEARED) {
 		part->importing = TRUE;
-		if (part->mode == 5 && !part->mutated) {
+		if (part->mode == 4 && !part->mutated) {
 			part->mutated = TRUE;
 			g_mime_header_list_append (headers, "X-Dup", "observer", NULL);
 		}
 	} else if (part->importing && change->action == GMIME_HEADER_LIST_CHANGED_ACTION_ADDED) {
 		part->added++;
-		if (part->mode == 2 && !part->mutated &&
+		if (part->mode == 1 && !part->mutated &&
 		    !strcmp (change->header->name, "X-Dup") &&
 		    !strcmp (g_mime_header_get_value (change->header), "two")) {
 			part->mutated = TRUE;
@@ -544,10 +528,10 @@ import_part_header_added (GMimeEntity *entity, GMimeHeader *header)
 	}
 	if (part->importing && !strcmp (header->name, "X-First")) {
 		g_assert_cmpint (g_mime_header_list_get_count (headers), >=, 4);
-		if (part->mode == 3 && !part->mutated) {
+		if (part->mode == 2 && !part->mutated) {
 			part->mutated = TRUE;
 			g_mime_header_list_remove (headers, "X-Dup");
-		} else if (part->mode == 4 && !part->mutated) {
+		} else if (part->mode == 3 && !part->mutated) {
 			part->mutated = TRUE;
 			g_mime_header_list_clear (headers);
 			return;
@@ -580,22 +564,7 @@ import_part_init (ImportPart *part)
 			 g_mime_parser_options_get_charset_encoding (g_mime_parser_options_get_default ()));
 	part->initial_headers = headers;
 	part->mode = import_mode;
-	import_part_current = part;
 	g_mime_event_add (headers->changed, import_part_changed, part);
-}
-
-static void
-import_warning (gint64 offset, GMimeParserWarning code, const char *item, gpointer user_data)
-{
-	ImportPart *part = import_part_current;
-
-	if (part->mode == 1 && !part->mutated && !strcmp (item, "X-Dup")) {
-		GMimeHeaderList *headers = g_mime_entity_get_header_list ((GMimeEntity *) part);
-
-		g_assert_cmpint (g_mime_header_list_get_count (headers), ==, 3);
-		part->mutated = TRUE;
-		g_mime_header_list_remove (headers, "X-Dup");
-	}
 }
 
 static void
@@ -607,7 +576,7 @@ test_parsed_header_import (void)
 
 	testsuite_check ("Parsed import preserves custom observers and invalidates cached first occurrences after edits");
 	g_mime_entity_register_type ("application", "x-import-observer", import_part_get_type ());
-	for (mode = 0; mode < 6; mode++) {
+	for (mode = 0; mode < 5; mode++) {
 		GMimeParserOptions *options = g_mime_parser_options_new ();
 		ModelInput *input = new_input (wire, sizeof (wire) - 1, 1);
 		GMimeReader *reader;
@@ -615,17 +584,15 @@ test_parsed_header_import (void)
 		GError *error = NULL;
 
 		import_mode = mode;
-		g_mime_parser_options_set_warning_callback (options, import_warning, NULL, NULL);
 		reader = _g_mime_parser_reader_new (options, (GMimeStream *) input, FALSE);
 		part = (ImportPart *) _g_mime_parser_reader_construct_part (reader, NULL, &error);
 		g_assert_no_error (error);
 		g_assert_nonnull (part);
-		g_assert_cmpuint (part->added, ==, mode == 5 ? 6 : 5);
-		g_assert_cmpuint (part->duplicates, ==, mode == 4 ? 0 : mode == 5 ? 2 : 1);
-		g_assert_cmpstr (part->value, ==, mode == 4 ? NULL :
-				 mode == 5 ? "observer" : mode == 0 ? "one" : "two");
+		g_assert_cmpuint (part->added, ==, mode == 4 ? 6 : 5);
+		g_assert_cmpuint (part->duplicates, ==, mode == 3 ? 0 : mode == 4 ? 2 : 1);
+		g_assert_cmpstr (part->value, ==, mode == 3 ? NULL :
+				 mode == 4 ? "observer" : mode == 0 ? "one" : "two");
 		g_object_unref (part);
-		import_part_current = NULL;
 		g_object_unref (reader);
 		g_object_unref (input);
 		g_mime_parser_options_unref (options);
@@ -695,19 +662,17 @@ test_parsed_entity_options (void)
 		g_object_unref (entity);
 		g_free (wire);
 	}
-	import_part_current = NULL;
 	testsuite_check_passed ();
 }
 
 static void
-parsed_multipart_warning (gint64 offset, GMimeParserWarning code, const char *item, gpointer user_data)
+parsed_multipart_issue (const GMimeComplianceIssue *issue, gpointer user_data)
 {
-	guint *warnings = user_data;
+	guint *issues = user_data;
 
-	if (code == GMIME_WARN_MALFORMED_MULTIPART || code == GMIME_CRIT_MULTIPART_WITHOUT_BOUNDARY) {
-		g_assert_cmpstr (item, ==, "digest");
-		(*warnings)++;
-	}
+	if (issue->violation == GMIME_COMPLIANCE_MISSING_MULTIPART_BOUNDARY ||
+	    issue->violation == GMIME_COMPLIANCE_MISSING_MULTIPART_BOUNDARY_PARAMETER)
+		(*issues)++;
 }
 
 static void
@@ -721,7 +686,7 @@ test_parsed_content_type_lifetime (void)
 	const char *cases[] = { nested, missing };
 	guint i, chunk, mode;
 
-	testsuite_check ("Shared Content-Types preserve boundaries, digest defaults, warning text and independent lifetimes");
+	testsuite_check ("Shared Content-Types preserve boundaries, digest defaults, compliance findings and independent lifetimes");
 	for (i = 0; i < G_N_ELEMENTS (cases); i++) {
 		for (chunk = 0; chunk < 2; chunk++) {
 			for (mode = 0; mode < 2; mode++) {
@@ -732,11 +697,9 @@ test_parsed_content_type_lifetime (void)
 				GMimeMultipart *multipart;
 				GMimeMessage *message;
 				GError *error = NULL;
-				guint warnings = 0;
+				guint issues = 0;
 
-				g_mime_parser_options_set_warning_callback (g_mime_reader_get_options (reader),
-									    parsed_multipart_warning, &warnings,
-									    NULL);
+				g_mime_reader_set_compliance_logger (reader, parsed_multipart_issue, &issues, NULL);
 				message = _g_mime_parser_reader_construct_message (reader, NULL, &error);
 				g_assert_no_error (error);
 				g_assert_nonnull (message);
@@ -757,7 +720,7 @@ test_parsed_content_type_lifetime (void)
 				} else {
 					g_assert_cmpint (g_mime_multipart_get_count (multipart), ==, 0);
 				}
-				g_assert_cmpuint (warnings, ==, 1);
+				g_assert_cmpuint (issues, ==, 1);
 				type = g_object_ref (g_mime_entity_get_content_type ((GMimeEntity *) multipart));
 				g_assert_cmpstr (g_mime_content_type_get_media_subtype (type), ==, "digest");
 				g_object_unref (reader);
@@ -3852,16 +3815,12 @@ test_public_parser_models (void)
 }
 
 static void
-count_public_warning (gint64 offset, GMimeParserWarning warning, const char *item, gpointer user_data)
+count_public_issue (const GMimeComplianceIssue *issue, gpointer user_data)
 {
 	guint *counts = user_data;
 
-	g_assert_cmpuint (warning, <=, GMIME_CRIT_PART_WITHOUT_HEADERS_OR_CONTENT);
-	if (warning == GMIME_WARN_MALFORMED_MESSAGE) {
-		g_assert_cmpint (offset, ==, -1);
-		g_assert_null (item);
-	}
-	counts[warning]++;
+	g_assert_cmpuint (issue->violation, <=, GMIME_COMPLIANCE_AMBIGUOUS_MULTIPART_BOUNDARY);
+	counts[issue->violation]++;
 }
 
 static void
@@ -3908,33 +3867,31 @@ test_public_long_header_names (void)
 }
 
 static void
-test_partial_message_warning (void)
+test_partial_message_recovery (void)
 {
 	static const struct {
 		const char *wire;
-		gboolean malformed, fails;
+		gboolean fails;
 	} cases[] = {
-		{ "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Ty", TRUE, FALSE },
-		{ "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n", TRUE, FALSE },
-		{ "Content-Type: message/rfc822\r\n\r\nSubject: ok\r\nContent-Ty", TRUE, FALSE },
-		{ "Content-Type: message/rfc822\r\n\r\nSubject: unfinished", FALSE, FALSE },
-		{ "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nbody", FALSE, FALSE },
-		{ "Subject: ok\r\nContent-Ty", FALSE, TRUE }
+		{ "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Ty", FALSE },
+		{ "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n", FALSE },
+		{ "Content-Type: message/rfc822\r\n\r\nSubject: ok\r\nContent-Ty", FALSE },
+		{ "Content-Type: message/rfc822\r\n\r\nSubject: unfinished", FALSE },
+		{ "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nbody", FALSE },
+		{ "Subject: ok\r\nContent-Ty", TRUE }
 	};
 	static const gsize chunks[] = { 1, 4096 };
 
-	testsuite_check ("Malformed-message warning is specific to returning a message with incomplete child headers");
+	testsuite_check ("Incomplete child headers recover while incomplete top-level headers fail");
 	for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
 		for (guint j = 0; j < G_N_ELEMENTS (chunks); j++) {
 			for (int message = 0; message < 2; message++) {
 				ModelInput *input = new_input (cases[i].wire, strlen (cases[i].wire), chunks[j]);
 				GMimeParser *parser = g_mime_parser_new_with_stream (GMIME_STREAM (input));
 				GMimeParserOptions *options = g_mime_parser_options_new ();
-				guint counts[GMIME_CRIT_PART_WITHOUT_HEADERS_OR_CONTENT + 1] = { 0 };
 				GError *error = NULL;
 				GObject *result;
 
-				g_mime_parser_options_set_warning_callback (options, count_public_warning, counts, NULL);
 				if (message)
 					result = G_OBJECT (g_mime_parser_construct_message (parser, options, NULL, &error));
 				else
@@ -3948,7 +3905,6 @@ test_partial_message_warning (void)
 					g_assert_nonnull (result);
 					g_object_unref (result);
 				}
-				g_assert_cmpuint (counts[GMIME_WARN_MALFORMED_MESSAGE], ==, message && cases[i].malformed);
 				g_mime_parser_options_unref (options);
 				g_object_unref (parser);
 				g_object_unref (input);
@@ -3959,51 +3915,54 @@ test_partial_message_warning (void)
 }
 
 static void
-test_public_parser_warnings (void)
+test_public_parser_findings (void)
 {
 	static const char same[] = "Subject: a\0one\nSubject: a\0one\n\n";
 	static const char different[] = "Subject: a\0one\nSubject: a\0two\n\n";
 	static const struct {
 		const char *wire;
-		GMimeParserWarning warning;
+		GMimeComplianceViolation violation;
+		guint count;
 	} cases[] = {
-		{ "Subject: same\nSubject: same\n\n", GMIME_WARN_DUPLICATED_HEADER },
-		{ "Subject: one\nSubject: two\n\n", GMIME_CRIT_CONFLICTING_HEADER },
-		{ "Subject: \xc3\xa9\n\n", GMIME_WARN_UNENCODED_8BIT_HEADER },
-		{ "To: one@example.com two@example.com\r\n\r\n", GMIME_WARN_INVALID_ADDRESS_LIST },
-		{ "Content-Type: multipart/mixed\n\nbody", GMIME_CRIT_MULTIPART_WITHOUT_BOUNDARY },
-		{ "Content-Type: multipart/mixed; boundary=b\n\nbody", GMIME_WARN_TRUNCATED_MESSAGE },
+		{ "Subject: same\nSubject: same\n\n", GMIME_COMPLIANCE_REPEATED_SUBJECT, 1 },
+		{ "Subject: one\nSubject: two\n\n", GMIME_COMPLIANCE_REPEATED_SUBJECT, 1 },
+		{ "Subject: \xc3\xa9\n\n", GMIME_COMPLIANCE_UNEXPECTED_8BIT_BYTES_IN_HEADER, 0 },
+		{ "To: one@example.com two@example.com\r\n\r\n", GMIME_COMPLIANCE_MISSING_ADDRESS_SEPARATOR, 1 },
+		{ "Content-Type: multipart/mixed\n\nbody", GMIME_COMPLIANCE_MISSING_MULTIPART_BOUNDARY_PARAMETER, 1 },
+		{ "Content-Type: multipart/mixed; boundary=b\n\nbody", GMIME_COMPLIANCE_MESSAGE_TRUNCATED, 1 },
 		{ "Content-Type: multipart/mixed; boundary=b\n\n--b\n"
 		  "Content-Type: multipart/mixed; boundary=c\n\n--c\n\nbody\n--b--\n",
-		  GMIME_WARN_MALFORMED_MULTIPART },
+		  GMIME_COMPLIANCE_MISSING_MULTIPART_BOUNDARY, 1 },
 		{ "Content-Type: multipart/mixed; boundary=b\n\n--b\nX: value\n--b--\n",
-		  GMIME_WARN_PART_WITHOUT_CONTENT },
+		  GMIME_COMPLIANCE_MISSING_BODY_SEPARATOR, 1 },
 		{ "Content-Type: multipart/mixed; boundary=b\n\n--b\n--b--\n",
-		  GMIME_CRIT_PART_WITHOUT_HEADERS_OR_CONTENT }
+		  GMIME_COMPLIANCE_MISSING_BODY_SEPARATOR, 1 }
 	};
 	const gsize chunks[] = { 1, 7, 4096 };
 	guint i, j;
 
-	testsuite_check ("Public parser warnings distinguish malformed ancestors from actual EOF truncation");
+	testsuite_check ("Public parser findings distinguish malformed ancestors from actual EOF truncation");
 	for (i = 0; i < G_N_ELEMENTS (cases); i++) {
 		for (j = 0; j < G_N_ELEMENTS (chunks); j++) {
 			ModelInput *input = new_input (cases[i].wire, strlen (cases[i].wire), chunks[j]);
 			GMimeParser *parser = g_mime_parser_new_with_stream ((GMimeStream *) input);
 			GMimeParserOptions *options = g_mime_parser_options_new ();
-			guint counts[GMIME_CRIT_PART_WITHOUT_HEADERS_OR_CONTENT + 1] = { 0 };
+			guint counts[GMIME_COMPLIANCE_AMBIGUOUS_MULTIPART_BOUNDARY + 1] = { 0 };
 			GMimeMessage *message;
 			GError *error = NULL;
 
-			g_mime_parser_options_set_warning_callback (options, count_public_warning, counts, NULL);
+			g_mime_compliance_options_set_enabled_validators (g_mime_parser_get_compliance_options (parser),
+									GMIME_COMPLIANCE_VALIDATOR_ADDRESS);
+			g_mime_parser_set_compliance_logger (parser, count_public_issue, counts, NULL);
 			message = g_mime_parser_construct_message (parser, options, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (message);
-			g_assert_cmpuint (counts[cases[i].warning], ==, 1);
-			g_assert_cmpuint (counts[GMIME_WARN_TRUNCATED_MESSAGE], ==,
-					  cases[i].warning == GMIME_WARN_TRUNCATED_MESSAGE);
-			if (cases[i].warning == GMIME_WARN_INVALID_ADDRESS_LIST) {
+			g_assert_cmpuint (counts[cases[i].violation], ==, cases[i].count);
+			g_assert_cmpuint (counts[GMIME_COMPLIANCE_MESSAGE_TRUNCATED], ==,
+					  cases[i].violation == GMIME_COMPLIANCE_MESSAGE_TRUNCATED);
+			if (cases[i].violation == GMIME_COMPLIANCE_MISSING_ADDRESS_SEPARATOR) {
 				g_assert_cmpuint (g_mime_internet_address_list_length (g_mime_message_get_to (message)), ==, 2);
-				g_assert_cmpuint (counts[GMIME_WARN_INVALID_ADDRESS_LIST], ==, 1);
+				g_assert_cmpuint (counts[GMIME_COMPLIANCE_MISSING_ADDRESS_SEPARATOR], ==, 1);
 			}
 			g_object_unref (message);
 			g_mime_parser_options_unref (options);
@@ -4013,22 +3972,36 @@ test_public_parser_warnings (void)
 	}
 	testsuite_check_passed ();
 
-	testsuite_check ("Duplicate header warnings compare every byte after embedded NULs");
+	testsuite_check ("Repeated subjects report compliance findings and preserve every byte after embedded NULs");
 	for (i = 0; i < 2; i++) {
 		for (j = 0; j < G_N_ELEMENTS (chunks); j++) {
 			ModelInput *input = new_input (i ? different : same, sizeof (same) - 1, chunks[j]);
 			GMimeParser *parser = g_mime_parser_new_with_stream ((GMimeStream *) input);
 			GMimeParserOptions *options = g_mime_parser_options_new ();
-			guint counts[GMIME_CRIT_PART_WITHOUT_HEADERS_OR_CONTENT + 1] = { 0 };
+			guint counts[GMIME_COMPLIANCE_AMBIGUOUS_MULTIPART_BOUNDARY + 1] = { 0 };
 			GError *error = NULL;
 			GMimeMessage *message;
 
-			g_mime_parser_options_set_warning_callback (options, count_public_warning, counts, NULL);
+			g_mime_parser_set_compliance_logger (parser, count_public_issue, counts, NULL);
 			message = g_mime_parser_construct_message (parser, options, NULL, &error);
 			g_assert_no_error (error);
 			g_assert_nonnull (message);
-			g_assert_cmpuint (counts[GMIME_WARN_DUPLICATED_HEADER], ==, !i);
-			g_assert_cmpuint (counts[GMIME_CRIT_CONFLICTING_HEADER], ==, i);
+			g_assert_cmpuint (counts[GMIME_COMPLIANCE_REPEATED_SUBJECT], ==, 1);
+			g_assert_cmpuint (counts[GMIME_COMPLIANCE_UNEXPECTED_NULL_BYTES_IN_HEADER], ==, 2);
+			{
+				GMimeHeaderList *headers = g_mime_entity_get_header_list ((GMimeEntity *) message);
+				GBytes *raw = g_mime_header_get_raw_value (g_mime_header_list_get_header_at (headers, 0));
+				gsize length;
+				const char *value = g_bytes_get_data (raw, &length);
+
+				g_assert_cmpmem (value, length, " a\0one\n", 7);
+				g_bytes_unref (raw);
+				raw = g_mime_header_get_raw_value (g_mime_header_list_get_header_at (headers, 1));
+				value = g_bytes_get_data (raw, &length);
+				g_assert_cmpmem (value, length, i ? " a\0two\n" : " a\0one\n", 7);
+				g_bytes_unref (raw);
+				g_assert_cmpstr (g_mime_message_get_subject (message), ==, "a\xef\xbf\xbdone");
+			}
 			g_object_unref (message);
 			g_mime_parser_options_unref (options);
 			g_object_unref (parser);
@@ -4191,7 +4164,7 @@ test_parser_compliance_models (void)
 	const gsize chunks[] = { 1, 7, 4096 };
 	guint operation, mode, chunk, logged, i;
 
-	testsuite_check ("Public header, entity and message diagnostics match the reader without changing models or warnings");
+	testsuite_check ("Public header, entity and message diagnostics match the reader without changing models");
 	for (operation = 0; operation < 3; operation++) {
 		for (mode = 0; mode < 3; mode++) {
 			for (chunk = 0; chunk < G_N_ELEMENTS (chunks); chunk++) {
@@ -4219,7 +4192,6 @@ test_parser_compliance_models (void)
 
 				for (logged = 0; logged < 2; logged++) {
 					GMimeParserOptions *options = g_mime_parser_options_new ();
-					guint warnings[GMIME_CRIT_PART_WITHOUT_HEADERS_OR_CONTENT + 1] = { 0 };
 					GMimeParser *parser;
 					GObject *model;
 					GByteArray *bytes;
@@ -4229,14 +4201,12 @@ test_parser_compliance_models (void)
 					parser = g_mime_parser_new_with_stream_and_storage ((GMimeStream *) input, GMIME_FORMAT_MESSAGE,
 						mode == 1 ? GMIME_CONTENT_STORAGE_SOURCE : GMIME_CONTENT_STORAGE_MEMORY, NULL, &error);
 					g_assert_no_error (error);
-					g_mime_parser_options_set_warning_callback (options, count_public_warning, warnings, NULL);
 					g_mime_parser_set_compliance_options (parser, compliance);
 					if (logged)
 						g_mime_parser_set_compliance_logger (parser, collect_parser_issue, issues, NULL);
 					model = construct_compliance_model (parser, options, operation, &error);
 					g_assert_no_error (error);
 					g_assert_nonnull (model);
-					g_assert_cmpuint (warnings[GMIME_WARN_DUPLICATED_HEADER], ==, operation != 0);
 					if (operation == 0) {
 						g_assert_cmpint (g_mime_parser_tell (parser), ==, sizeof (wire) - 6);
 						bytes = serialize_headers (GMIME_HEADER_LIST (model), FALSE);
@@ -6253,11 +6223,6 @@ test_file_writing (void)
 }
 
 #ifdef __linux__
-typedef struct {
-	const char *filename;
-	gboolean closed;
-} LoadFileFailure;
-
 static int
 find_loaded_file_descriptor (const char *filename)
 {
@@ -6281,20 +6246,6 @@ find_loaded_file_descriptor (const char *filename)
 	return fd;
 }
 
-static void
-close_loaded_file_on_warning (gint64 offset, GMimeParserWarning warning, const char *item, gpointer user_data)
-{
-	LoadFileFailure *failure = user_data;
-	int fd;
-
-	if (warning != GMIME_WARN_TRUNCATED_MESSAGE && warning != GMIME_CRIT_INVALID_HEADER_NAME)
-		return;
-	fd = find_loaded_file_descriptor (failure->filename);
-	if (fd >= 0) {
-		g_assert_cmpint (close (fd), ==, 0);
-		failure->closed = TRUE;
-	}
-}
 #endif
 
 static void
@@ -6401,7 +6352,6 @@ test_loading (void)
 				GMimeEntity *entity, *file_entity;
 				GByteArray *expected, *actual;
 				gpointer alive;
-				guint warnings[GMIME_CRIT_PART_WITHOUT_HEADERS_OR_CONTENT + 1] = { 0 };
 
 				g_string_append_len (wire, cases[i], length);
 				input = new_input (wire->str, wire->len, 1);
@@ -6410,7 +6360,6 @@ test_loading (void)
 				input->fail_seek = TRUE;
 				alive = input;
 				g_object_add_weak_pointer (G_OBJECT (input), &alive);
-				g_mime_parser_options_set_warning_callback (options, count_public_warning, warnings, NULL);
 				entity = message ? (GMimeEntity *) g_mime_message_load (options, (GMimeStream *) input, NULL, &error) :
 					g_mime_entity_load (options, (GMimeStream *) input, NULL, &error);
 				g_assert_no_error (error);
@@ -6419,8 +6368,6 @@ test_loading (void)
 				g_assert_cmpuint (input->resets, ==, 0);
 				g_assert_cmpuint (input->views, ==, 0);
 				g_assert_cmpuint (input->bytes_read, ==, length);
-				if (i == G_N_ELEMENTS (cases) - 1)
-					g_assert_cmpuint (warnings[GMIME_WARN_TRUNCATED_MESSAGE], >, 0);
 				expected = serialize_writer (entity, format, FALSE);
 				g_byte_array_set_size (g_mime_stream_mem_get_byte_array (
 					(GMimeStreamMem *) input->parent_instance.source), 0);
@@ -6452,7 +6399,6 @@ test_loading (void)
 			}
 		}
 	}
-	g_mime_parser_options_set_warning_callback (options, NULL, NULL, NULL);
 	testsuite_check_passed ();
 
 	testsuite_check ("Loaders reject empty and malformed input, honor header limits and propagate open/read errors");
@@ -6519,12 +6465,9 @@ test_loading (void)
 	}
 	testsuite_check_passed ();
 
-	testsuite_check ("Loaders validate arguments, support omitted errors and preserve primary failures over close errors");
+	testsuite_check ("Loaders validate arguments and support omitted errors");
 	for (message = 0; message < 2; message++) {
 		GMimeStream *input = g_mime_stream_mem_new ();
-#ifdef __linux__
-		LoadFileFailure failure = { filename, FALSE };
-#endif
 
 		g_test_expect_message ("gmime", G_LOG_LEVEL_CRITICAL, "*GMIME_IS_STREAM (stream)*");
 		g_assert_null (message ? (GMimeEntity *) g_mime_message_load (NULL, NULL, NULL, &error) :
@@ -6552,41 +6495,6 @@ test_loading (void)
 		g_assert_null (message ? (GMimeEntity *) g_mime_message_load_from_file (NULL, missing, NULL, NULL) :
 			g_mime_entity_load_from_file (NULL, missing, NULL, NULL));
 		g_object_unref (input);
-#ifdef __linux__
-		g_mime_parser_options_set_max_header_length (options, g_mime_parser_options_get_max_header_length (NULL));
-		g_mime_parser_options_set_warning_callback (options, close_loaded_file_on_warning, &failure, NULL);
-		g_assert_true (g_file_set_contents (filename, cases[G_N_ELEMENTS (cases) - 1], -1, &error));
-		g_assert_null (message ? (GMimeEntity *) g_mime_message_load_from_file (options, filename, NULL, &error) :
-			g_mime_entity_load_from_file (options, filename, NULL, &error));
-		g_assert_error (error, G_IO_ERROR, g_io_error_from_errno (EBADF));
-		g_assert_cmpint (errno, ==, EBADF);
-		g_assert_true (failure.closed);
-		g_clear_error (&error);
-		g_mime_parser_options_set_warning_callback (options, NULL, NULL, NULL);
-		g_assert_cmpint (find_loaded_file_descriptor (filename), ==, -1);
-		g_assert_cmpint (g_unlink (filename), ==, 0);
-		{
-			GString *wire = g_string_new ("Subject: x\ninvalid\nX-Test: ");
-
-			while (wire->len < 256)
-				g_string_append_c (wire, 'x');
-			g_string_append (wire, "\n\nbody");
-			g_mime_parser_options_set_max_header_length (options, 64);
-			failure.closed = FALSE;
-			g_mime_parser_options_set_warning_callback (options, close_loaded_file_on_warning, &failure, NULL);
-			g_assert_true (g_file_set_contents (filename, wire->str, wire->len, &error));
-			g_assert_null (message ? (GMimeEntity *) g_mime_message_load_from_file (options, filename, NULL, &error) :
-				g_mime_entity_load_from_file (options, filename, NULL, &error));
-			g_assert_error (error, GMIME_ERROR, GMIME_ERROR_HEADER_TOO_LONG);
-			g_assert_null (strstr (error->message, "close"));
-			g_assert_true (failure.closed);
-			g_clear_error (&error);
-			g_mime_parser_options_set_warning_callback (options, NULL, NULL, NULL);
-			g_assert_cmpint (find_loaded_file_descriptor (filename), ==, -1);
-			g_assert_cmpint (g_unlink (filename), ==, 0);
-			g_string_free (wire, TRUE);
-		}
-#endif
 	}
 	testsuite_check_passed ();
 	g_assert_cmpint (g_rmdir (directory), ==, 0);
@@ -6752,9 +6660,6 @@ test_loading_storage (void)
 			GMimeParserOptions *options = g_mime_parser_options_new ();
 			GMimeStream *input = g_mime_stream_mem_new_with_buffer (cases[2], strlen (cases[2]), NULL);
 			GMimeEntity *entity;
-			guint warnings[GMIME_CRIT_PART_WITHOUT_HEADERS_OR_CONTENT + 1] = { 0 };
-
-			g_mime_parser_options_set_warning_callback (options, count_public_warning, warnings, NULL);
 			if (i == 0)
 				g_mime_parser_options_set_max_header_length (options, 1);
 			else
@@ -6771,7 +6676,6 @@ test_loading_storage (void)
 				g_assert_nonnull (entity);
 				g_assert_true (GMIME_IS_PART (message ?
 					g_mime_message_get_mime_part ((GMimeMessage *) entity) : entity));
-				g_assert_cmpuint (warnings[GMIME_CRIT_NESTING_OVERFLOW], >, 0);
 				g_object_unref (entity);
 			}
 			g_assert_cmpint (g_mime_stream_reset (input, NULL, NULL), ==, 0);
@@ -7385,7 +7289,7 @@ test_ensure_newline (void)
 }
 
 static void
-cancel_on_header_warning (gint64 offset, GMimeParserWarning warning, const char *item, gpointer user_data)
+cancel_on_parser_issue (const GMimeComplianceIssue *issue, gpointer user_data)
 {
 	GCancellable *cancellable = user_data;
 
@@ -7433,14 +7337,14 @@ test_parser_cancellation (void)
 	g_cancellable_reset (cancellable);
 	{
 		const char repeated[] = "Subject: a\r\nSubject: b\r\nSubject: c\r\n\r\n";
-		GMimeParserOptions *options = g_mime_parser_options_new ();
 		GMimeStream *stream = g_mime_stream_mem_new_with_buffer (repeated, sizeof (repeated) - 1, NULL);
 
-		g_mime_parser_options_set_warning_callback (options, cancel_on_header_warning, cancellable, NULL);
-		g_assert_null (g_mime_message_load (options, stream, cancellable, &error));
+		parser = g_mime_parser_new_with_stream (stream);
+		g_mime_parser_set_compliance_logger (parser, cancel_on_parser_issue, cancellable, NULL);
+		g_assert_null (g_mime_parser_construct_message (parser, NULL, cancellable, &error));
 		g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
 		g_clear_error (&error);
-		g_mime_parser_options_unref (options);
+		g_object_unref (parser);
 		g_object_unref (stream);
 	}
 	g_object_unref (cancellable);
@@ -7496,8 +7400,8 @@ main (int argc, char **argv)
 	test_mixed_boundary_newlines ();
 	test_model_errors ();
 	test_public_parser_models ();
-	test_public_parser_warnings ();
-	test_partial_message_warning ();
+	test_public_parser_findings ();
+	test_partial_message_recovery ();
 	test_parser_compliance_options ();
 	test_parser_compliance_models ();
 	test_content_type_syntax ();

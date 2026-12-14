@@ -56,9 +56,6 @@ struct _GMimeParserOptions {
 	int max_mime_depth;
 	int max_header_length;
 	char *charset_encoding;
-	GMimeParserWarningFunc warning_cb;
-	gpointer warning_user_data;
-	GDestroyNotify notify;
 };
 
 static GMimeParserOptions *default_options = NULL;
@@ -76,24 +73,6 @@ void
 g_mime_parser_options_shutdown (void)
 {
 	g_clear_pointer (&default_options, g_mime_parser_options_unref);
-}
-
-void
-_g_mime_parser_options_warn (GMimeParserOptions *options, gint64 offset, guint errcode, const gchar *item)
-{
-	GMimeParserWarningFunc warn;
-	gpointer user_data;
-	
-	if (options == NULL) {
-		user_data = default_options->warning_user_data;
-		warn = default_options->warning_cb;
-	} else {
-		user_data = options->warning_user_data;
-		warn = options->warning_cb;
-	}
-	
-	if (warn != NULL)
-		warn (offset, errcode, item, user_data);
 }
 
 /**
@@ -140,10 +119,6 @@ g_mime_parser_options_new (void)
 	options->max_header_length = 32 * 1024;
 	
 	options->charset_encoding = g_strdup ("utf-8");
-	
-	options->warning_cb = NULL;
-	options->warning_user_data = NULL;
-	options->notify = NULL;
 
 	return options;
 }
@@ -155,8 +130,6 @@ g_mime_parser_options_new (void)
  *
  * Creates an independent copy of the settings in @options. Unlike
  * g_mime_parser_options_ref() or g_boxed_copy(), this does not share settings.
- * Warning callback data remains borrowed; the clone does not copy its
- * destroy notification. The data must remain valid while the clone uses it.
  *
  * Returns: (transfer full): a newly allocated #GMimeParserOptions.
  **/
@@ -183,11 +156,6 @@ g_mime_parser_options_clone (GMimeParserOptions *options)
 	clone->rfc2047 = options->rfc2047;
 	
 	clone->charset_encoding = g_strdup (options->charset_encoding);
-	
-	clone->warning_cb = options->warning_cb;
-	clone->warning_user_data = options->warning_user_data;
-	// We transfer the pointer not ownership. So we don't copy the notify
-	clone->notify = NULL;
 
 	return clone;
 }
@@ -238,9 +206,6 @@ g_mime_parser_options_unref (GMimeParserOptions *options)
 	if (g_atomic_ref_count_dec (&options->ref_count)) {
 		g_clear_pointer (&options->cached_snapshot, g_mime_parser_options_unref);
 
-		if (options->notify)
-			options->notify (options->warning_user_data);
-		
 		g_free (options->charset_encoding);
 		g_slice_free (GMimeParserOptions, options);
 	}
@@ -473,7 +438,7 @@ g_mime_parser_options_get_max_address_group_depth (GMimeParserOptions *options)
  * @max_depth: the maximum address group depth, greater than or equal to 0
  *
  * Sets the maximum number of nested address groups. Groups beyond this
- * limit are rejected and reported through the parser warning callback.
+ * limit are rejected.
  **/
 void
 g_mime_parser_options_set_max_address_group_depth (GMimeParserOptions *options, int max_depth)
@@ -509,7 +474,8 @@ g_mime_parser_options_get_max_mime_depth (GMimeParserOptions *options)
  *
  * Sets the maximum MIME nesting depth. Containers at this depth are parsed
  * as #GMimePart objects, preserving their content without parsing it.
- * Exceeding the limit is reported through the parser warning callback.
+ * A cutoff produces a %GMIME_COMPLIANCE_MIME_DEPTH_LIMIT_EXCEEDED finding
+ * when reader or parser compliance logging is enabled.
  *
  * The parser currently uses recursion. Increasing the limit above its
  * default may exhaust the call stack.
@@ -717,47 +683,4 @@ g_mime_parser_options_set_charset_encoding (GMimeParserOptions *options, const c
 	options->charset_encoding = copy;
 
 	return TRUE;
-}
-
-
-/**
- * g_mime_parser_options_get_warning_callback: (skip)
- * @options: (nullable): a #GMimeParserOptions or %NULL
- *
- * Gets callback function which is called if the parser detects any issues.
- *
- * Returns: the currently registered warning callback function
- **/
-GMimeParserWarningFunc
-g_mime_parser_options_get_warning_callback (GMimeParserOptions *options)
-{
-	return options ? options->warning_cb : default_options->warning_cb;
-}
-
-
-/**
- * g_mime_parser_options_set_warning_callback:
- * @options: a #GMimeParserOptions
- * @warning_cb: a #GMimeParserWarningFunc or %NULL to clear the callback
- * @user_data: data passed to the warning callback function
- * @notify: callback function ran on destruction
- *
- * Registers the callback function being called if the parser detects any issues.
- *
- * New applications should prefer g_mime_parser_set_compliance_logger() or
- * g_mime_reader_set_compliance_logger(). Warning callbacks remain supported
- * for diagnostics outside the compliance APIs' coverage; see #GMimeParserWarning.
- **/
-void
-g_mime_parser_options_set_warning_callback (GMimeParserOptions *options, GMimeParserWarningFunc warning_cb, gpointer user_data, GDestroyNotify notify)
-{
-	g_return_if_fail (options != NULL);
-
-	if (options->notify)
-		options->notify (options->warning_user_data);
-
-	g_clear_pointer (&options->cached_snapshot, g_mime_parser_options_unref);
-	options->warning_cb = warning_cb;
-	options->warning_user_data = user_data;
-	options->notify = notify;
 }

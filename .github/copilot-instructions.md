@@ -53,7 +53,7 @@ and run `meson compile -C _build gmime-doc`.
   DKIM/ARC use a separate GnuTLS or OpenSSL provider. Keep MIME parsing and
   backend-independent features usable without either. Compliance reports
   describe what the parser encountered; they are distinct from `GError`
-  failures and from legacy warning callbacks.
+  failures.
 
 ## Repository conventions
 
