@@ -27,7 +27,160 @@
 
 #include "gmime-dkim-backend-private.h"
 
+#if defined (HAVE_DKIM_GNUTLS)
+#include <gnutls/abstract.h>
+#include <gnutls/x509.h>
+#elif defined (HAVE_DKIM_OPENSSL)
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/provider.h>
+#include <openssl/rsa.h>
+#endif
+
+struct _GMimeDkimPublicKey {
+	gatomicrefcount refs;
+	GMutex mutex;
+	GBytes *bytes;
+	gboolean ed25519;
+#if defined (HAVE_DKIM_GNUTLS)
+	gnutls_pubkey_t native;
+#elif defined (HAVE_DKIM_OPENSSL)
+	EVP_PKEY *native;
+	EVP_KEYMGMT *method;
+#endif
+};
+
+void
+_g_mime_dkim_public_key_unref (GMimeDkimPublicKey *key)
+{
+	if (!g_atomic_ref_count_dec (&key->refs))
+		return;
+
+#if defined (HAVE_DKIM_GNUTLS)
+	gnutls_pubkey_deinit (key->native);
+#elif defined (HAVE_DKIM_OPENSSL)
+	EVP_PKEY_free (key->native);
+	EVP_KEYMGMT_free (key->method);
+#endif
+	g_clear_pointer (&key->bytes, g_bytes_unref);
+	g_mutex_clear (&key->mutex);
+	g_free (key);
+}
+
 #if defined (HAVE_DKIM_GNUTLS) || defined (HAVE_DKIM_OPENSSL)
+/* Cache key material, never DNS answers or record policy. Oversized keys
+ * remain usable, but cannot cause unbounded process-wide retention. */
+#define PUBLIC_KEY_CACHE_SIZE 64
+#define PUBLIC_KEY_CACHE_MAX_BYTES 3072
+
+static GMutex public_key_cache_mutex;
+static GMimeDkimPublicKey *public_key_cache[PUBLIC_KEY_CACHE_SIZE];
+
+static GMimeDkimPublicKey *public_key_import (gboolean ed25519, GBytes *bytes,
+					    gboolean *weak_key, GError **error);
+
+#if defined (HAVE_DKIM_OPENSSL)
+static EVP_KEYMGMT *
+cache_method (gboolean ed25519)
+{
+	EVP_KEYMGMT *method;
+
+	/* Do not retain application-owned contexts or bypass FIPS import checks.
+	 * Fetch on every use so changed default properties/providers take effect. */
+	if (OSSL_LIB_CTX_set0_default (NULL) != OSSL_LIB_CTX_get0_global_default () ||
+	    EVP_default_properties_is_fips_enabled (NULL))
+		return NULL;
+
+	method = EVP_KEYMGMT_fetch (NULL, ed25519 ? "ED25519" : "RSA", NULL);
+
+	if (method && strcmp (OSSL_PROVIDER_get0_name (EVP_KEYMGMT_get0_provider (method)), "default")) {
+		EVP_KEYMGMT_free (method);
+		method = NULL;
+	}
+
+	return method;
+}
+#endif
+
+static GMimeDkimPublicKey *
+public_key_new (gboolean ed25519, GBytes *bytes)
+{
+	GMimeDkimPublicKey *key = g_new0 (GMimeDkimPublicKey, 1);
+	gboolean cacheable;
+
+	g_atomic_ref_count_init (&key->refs);
+	g_mutex_init (&key->mutex);
+	key->ed25519 = ed25519;
+
+#if defined (HAVE_DKIM_GNUTLS)
+	cacheable = !gnutls_fips140_mode_enabled ();
+#else
+	key->method = cache_method (ed25519);
+	cacheable = key->method != NULL;
+#endif
+	if (cacheable && g_bytes_get_size (bytes) <= PUBLIC_KEY_CACHE_MAX_BYTES) {
+		/* A small GBytes slice can otherwise retain a much larger allocation. */
+		key->bytes = g_bytes_new (g_bytes_get_data (bytes, NULL), g_bytes_get_size (bytes));
+	}
+
+	return key;
+}
+
+GMimeDkimPublicKey *
+_g_mime_dkim_public_key_get (gboolean ed25519, GBytes *bytes, gboolean *weak_key, GError **error)
+{
+	GMimeDkimPublicKey *key = NULL, *old;
+	guint slot = 0;
+	gboolean cacheable = g_bytes_get_size (bytes) <= PUBLIC_KEY_CACHE_MAX_BYTES;
+#if defined (HAVE_DKIM_OPENSSL)
+	EVP_KEYMGMT *method = cacheable ? cache_method (ed25519) : NULL;
+
+	cacheable = method != NULL;
+#else
+	cacheable = cacheable && !gnutls_fips140_mode_enabled ();
+#endif
+
+	if (cacheable) {
+		slot = (g_bytes_hash (bytes) ^ (ed25519 ? 1 : 0)) % PUBLIC_KEY_CACHE_SIZE;
+		g_mutex_lock (&public_key_cache_mutex);
+		key = public_key_cache[slot];
+
+		if (key && key->ed25519 == ed25519 && g_bytes_equal (key->bytes, bytes)
+#if defined (HAVE_DKIM_OPENSSL)
+		    && key->method == method
+#endif
+		    ) {
+			g_atomic_ref_count_inc (&key->refs);
+		} else {
+			key = NULL;
+		}
+
+		g_mutex_unlock (&public_key_cache_mutex);
+	}
+
+#if defined (HAVE_DKIM_OPENSSL)
+	EVP_KEYMGMT_free (method);
+#endif
+	if (key)
+		return key;
+
+	if (!(key = public_key_import (ed25519, bytes, weak_key, error)))
+		return NULL;
+
+	if (cacheable && key->bytes) {
+		g_mutex_lock (&public_key_cache_mutex);
+		old = public_key_cache[slot];
+		g_atomic_ref_count_inc (&key->refs);
+		public_key_cache[slot] = key;
+		g_mutex_unlock (&public_key_cache_mutex);
+
+		if (old)
+			_g_mime_dkim_public_key_unref (old);
+	}
+
+	return key;
+}
+
 /* Only accept a single unencrypted PKCS#8 or traditional RSA PEM block.
  * In particular, never ask a provider to prompt for a passphrase or try
  * the empty password when presented with encrypted key material. */
@@ -132,10 +285,25 @@ invalid_key (GError **error)
 }
 #endif
 
-#if defined (HAVE_DKIM_GNUTLS)
+void
+_g_mime_dkim_public_key_cache_clear (void)
+{
+#if defined (HAVE_DKIM_GNUTLS) || defined (HAVE_DKIM_OPENSSL)
+	GMimeDkimPublicKey *keys[PUBLIC_KEY_CACHE_SIZE];
 
-#include <gnutls/abstract.h>
-#include <gnutls/x509.h>
+	g_mutex_lock (&public_key_cache_mutex);
+	memcpy (keys, public_key_cache, sizeof keys);
+	memset (public_key_cache, 0, sizeof public_key_cache);
+	g_mutex_unlock (&public_key_cache_mutex);
+
+	for (guint i = 0; i < PUBLIC_KEY_CACHE_SIZE; i++) {
+		if (keys[i])
+			_g_mime_dkim_public_key_unref (keys[i]);
+	}
+#endif
+}
+
+#if defined (HAVE_DKIM_GNUTLS)
 
 static gboolean
 valid_key (gboolean ed25519, int type, unsigned int bits)
@@ -239,24 +407,22 @@ import_public_key (gnutls_pubkey_t key, gboolean ed25519, GBytes *bytes)
 	return gnutls_pubkey_import_rsa_raw (key, &modulus, &exponent) >= 0;
 }
 
-gboolean
-_g_mime_dkim_verify_digest_full (gboolean ed25519, GBytes *bytes, const guint8 digest[32],
-				 GBytes *signature, gboolean *weak_key, GError **error)
+static GMimeDkimPublicKey *
+public_key_import (gboolean ed25519, GBytes *bytes, gboolean *weak_key, GError **error)
 {
-	gnutls_datum_t hash = { (unsigned char *) digest, 32 }, sig;
+	GMimeDkimPublicKey *result;
 	gnutls_pubkey_t key;
 	unsigned int bits = 0;
-	gboolean ok = FALSE;
-	int type, ret;
+	int type;
 
 	if (gnutls_pubkey_init (&key) < 0) {
 		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "Cannot initialize DKIM verifier");
-		return FALSE;
+		return NULL;
 	}
 
 	if (!import_public_key (key, ed25519, bytes)) {
 		invalid_key (error);
-		goto done;
+		goto invalid;
 	}
 
 	type = gnutls_pubkey_get_pk_algorithm (key, &bits);
@@ -265,8 +431,37 @@ _g_mime_dkim_verify_digest_full (gboolean ed25519, GBytes *bytes, const guint8 d
 		if (weak_key)
 			*weak_key = !ed25519 && type == GNUTLS_PK_RSA && bits > 0 && bits < 1024;
 		invalid_key (error);
-		goto done;
+		goto invalid;
 	}
+
+	result = public_key_new (ed25519, bytes);
+	result->native = key;
+
+	return result;
+
+invalid:
+	gnutls_pubkey_deinit (key);
+
+	return NULL;
+}
+
+gboolean
+_g_mime_dkim_verify_digest_full (gboolean ed25519, GBytes *bytes, const guint8 digest[32],
+				 GBytes *signature, gboolean *weak_key, GError **error)
+{
+	gnutls_datum_t hash = { (unsigned char *) digest, 32 }, sig;
+	GMimeDkimPublicKey *key;
+	unsigned int bits = 0;
+	gboolean ok = FALSE;
+	int ret;
+
+	if (!(key = _g_mime_dkim_public_key_get (ed25519, bytes, weak_key, error)))
+		return FALSE;
+
+	/* Native handles can maintain lazy state; never use one concurrently.
+	 * Other keys and cache misses remain independent of this lock. */
+	g_mutex_lock (&key->mutex);
+	gnutls_pubkey_get_pk_algorithm (key->native, &bits);
 
 	if (g_bytes_get_size (signature) != (ed25519 ? 64 : (bits + 7) / 8))
 		goto done;
@@ -275,9 +470,9 @@ _g_mime_dkim_verify_digest_full (gboolean ed25519, GBytes *bytes, const guint8 d
 	sig.size = (unsigned int) g_bytes_get_size (signature);
 
 	if (ed25519)
-		ret = gnutls_pubkey_verify_data2 (key, GNUTLS_SIGN_EDDSA_ED25519, 0, &hash, &sig);
+		ret = gnutls_pubkey_verify_data2 (key->native, GNUTLS_SIGN_EDDSA_ED25519, 0, &hash, &sig);
 	else
-		ret = gnutls_pubkey_verify_hash2 (key, GNUTLS_SIGN_RSA_SHA256, 0, &hash, &sig);
+		ret = gnutls_pubkey_verify_hash2 (key->native, GNUTLS_SIGN_RSA_SHA256, 0, &hash, &sig);
 
 	ok = ret >= 0;
 
@@ -285,16 +480,13 @@ _g_mime_dkim_verify_digest_full (gboolean ed25519, GBytes *bytes, const guint8 d
 		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "DKIM verification failed");
 
 done:
-	gnutls_pubkey_deinit (key);
+	g_mutex_unlock (&key->mutex);
+	_g_mime_dkim_public_key_unref (key);
 
 	return ok;
 }
 
 #elif defined (HAVE_DKIM_OPENSSL)
-
-#include <openssl/evp.h>
-#include <openssl/pem.h>
-#include <openssl/rsa.h>
 
 static int
 no_password (char *buf, int size, int rwflag, void *data)
@@ -312,7 +504,7 @@ valid_key (gboolean ed25519, EVP_PKEY *key)
 static EVP_PKEY_CTX *
 rsa_context (EVP_PKEY *key, gboolean signing)
 {
-	EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new (key, NULL);
+	EVP_PKEY_CTX *ctx = signing ? EVP_PKEY_CTX_new (key, NULL) : EVP_PKEY_CTX_new_from_pkey (NULL, key, NULL);
 
 	if (!ctx || (signing ? EVP_PKEY_sign_init (ctx) : EVP_PKEY_verify_init (ctx)) <= 0 ||
 	    EVP_PKEY_CTX_set_rsa_padding (ctx, RSA_PKCS1_PADDING) <= 0 ||
@@ -377,14 +569,13 @@ _g_mime_dkim_sign_digest (gboolean ed25519, GBytes *pem, const guint8 digest[32]
 	return NULL;
 }
 
-gboolean
-_g_mime_dkim_verify_digest_full (gboolean ed25519, GBytes *bytes, const guint8 digest[32],
-				 GBytes *signature, gboolean *weak_key, GError **error)
+static GMimeDkimPublicKey *
+public_key_import (gboolean ed25519, GBytes *bytes, gboolean *weak_key, GError **error)
 {
-	const guint8 *seq, *data, *sig;
-	gsize len, size, slen;
+	GMimeDkimPublicKey *result;
+	const guint8 *seq, *data;
+	gsize len, size;
 	EVP_PKEY *key = NULL;
-	int ret = -1;
 
 	data = g_bytes_get_data (bytes, &size);
 
@@ -410,22 +601,41 @@ _g_mime_dkim_verify_digest_full (gboolean ed25519, GBytes *bytes, const guint8 d
 				EVP_PKEY_bits (key) > 0 && EVP_PKEY_bits (key) < 1024;
 		EVP_PKEY_free (key);
 		invalid_key (error);
-		return FALSE;
+		return NULL;
 	}
 
+	result = public_key_new (ed25519, bytes);
+	result->native = key;
+
+	return result;
+}
+
+gboolean
+_g_mime_dkim_verify_digest_full (gboolean ed25519, GBytes *bytes, const guint8 digest[32],
+				 GBytes *signature, gboolean *weak_key, GError **error)
+{
+	GMimeDkimPublicKey *key;
+	const guint8 *sig;
+	gsize slen;
+	int ret = -1;
+
+	if (!(key = _g_mime_dkim_public_key_get (ed25519, bytes, weak_key, error)))
+		return FALSE;
+
+	g_mutex_lock (&key->mutex);
 	sig = g_bytes_get_data (signature, &slen);
 
-	if (slen != (gsize) EVP_PKEY_size (key)) {
+	if (slen != (gsize) EVP_PKEY_size (key->native)) {
 		ret = 0;
 	} else if (ed25519) {
 		EVP_MD_CTX *md = EVP_MD_CTX_new ();
 
-		if (md && EVP_DigestVerifyInit (md, NULL, NULL, NULL, key) > 0)
+		if (md && EVP_DigestVerifyInit_ex (md, NULL, NULL, NULL, NULL, key->native, NULL) > 0)
 			ret = EVP_DigestVerify (md, sig, slen, digest, 32);
 
 		EVP_MD_CTX_free (md);
 	} else {
-		EVP_PKEY_CTX *rsa = rsa_context (key, FALSE);
+		EVP_PKEY_CTX *rsa = rsa_context (key->native, FALSE);
 
 		if (rsa)
 			ret = EVP_PKEY_verify (rsa, sig, slen, digest, 32);
@@ -433,7 +643,8 @@ _g_mime_dkim_verify_digest_full (gboolean ed25519, GBytes *bytes, const guint8 d
 		EVP_PKEY_CTX_free (rsa);
 	}
 
-	EVP_PKEY_free (key);
+	g_mutex_unlock (&key->mutex);
+	_g_mime_dkim_public_key_unref (key);
 
 	if (ret < 0)
 		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "DKIM verification failed");
@@ -442,6 +653,13 @@ _g_mime_dkim_verify_digest_full (gboolean ed25519, GBytes *bytes, const guint8 d
 }
 
 #else
+
+GMimeDkimPublicKey *
+_g_mime_dkim_public_key_get (gboolean ed25519, GBytes *bytes, gboolean *weak_key, GError **error)
+{
+	g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "DKIM crypto support is disabled");
+	return NULL;
+}
 
 GBytes *
 _g_mime_dkim_sign_digest (gboolean ed25519, GBytes *pem, const guint8 digest[32], GError **error)

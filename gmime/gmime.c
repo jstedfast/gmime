@@ -32,6 +32,7 @@
 
 #include "gmime.h"
 #include "gmime-internal.h"
+#include "gmime-dkim-backend-private.h"
 
 
 
@@ -235,4 +236,5 @@ g_mime_shutdown (void)
 	g_mime_parser_options_shutdown ();
 	g_mime_compliance_options_shutdown ();
 	g_mime_charset_map_shutdown ();
+	_g_mime_dkim_public_key_cache_clear ();
 }

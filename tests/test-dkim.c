@@ -54,8 +54,9 @@ static const char pem[] =
 
 typedef struct {
 	GResolver parent;
-	gboolean strict, temporary_failure;
+	gboolean strict, temporary_failure, revoked;
 	gboolean invalid_point, include_good_key;
+	const char *key_policy;
 	guint lookups;
 	guint cancel_on_lookup;
 } DkimTestResolver;
@@ -94,6 +95,10 @@ lookup (GResolver *resolver, const char *name, GResolverRecordType type, GCancel
 			"pab87/mnQhFLR/bc9JC9jQTcbxTQzyla1xG5KvQ/MjUCAwEAAQ==";
 	} else if (!strcmp (name, "brisbane._domainkey.football.example.com.")) {
 		GList *records = NULL;
+		if (test->revoked) {
+			txt[0] = "v=DKIM1; k=ed25519; p=";
+			return g_list_prepend (NULL, g_variant_ref_sink (g_variant_new ("(^as)", txt)));
+		}
 		if (test->invalid_point) {
 			txt[0] = "v=DKIM1; k=ed25519; p=11qYAYKxCrfVS/7TyWQHO7PvpcghaiMlrwIaaPcHURo=";
 			records = g_list_prepend (NULL, g_variant_ref_sink (g_variant_new ("(^as)", txt)));
@@ -101,7 +106,7 @@ lookup (GResolver *resolver, const char *name, GResolverRecordType type, GCancel
 				return records;
 		}
 		txt[0] = "v=DKIM1; k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
-		txt[1] = test->strict ? "; t=s" : NULL;
+		txt[1] = test->key_policy ? test->key_policy : test->strict ? "; t=s" : NULL;
 		return g_list_append (records, g_variant_ref_sink (g_variant_new ("(^as)", txt)));
 	} else {
 		g_assert_cmpstr (name, ==, "test._domainkey.football.example.com.");
@@ -376,6 +381,31 @@ test_rfc (void)
 	g_free (body_change);
 	g_free (body_wsp);
 	g_free (fold);
+	g_object_unref (resolver);
+}
+
+static void
+test_key_policy_refresh (void)
+{
+	static const char *const policies[] = { "; h=sha1", "; s=other", "; h=sha256; s=email" };
+	DkimTestResolver *resolver = g_object_new (dkim_test_resolver_get_type (), NULL);
+
+	/* Populate the parsed-key cache, then change DNS without changing p=. */
+	g_assert_true (verify (message, 0, G_RESOLVER (resolver)));
+	for (guint i = 0; i < G_N_ELEMENTS (policies); i++) {
+		resolver->key_policy = policies[i];
+		g_assert_cmpint (verify (message, 0, G_RESOLVER (resolver)), ==, i == 2);
+	}
+
+	resolver->key_policy = NULL;
+	resolver->revoked = TRUE;
+	g_assert_false (verify (message, 0, G_RESOLVER (resolver)));
+	resolver->revoked = FALSE;
+	resolver->invalid_point = TRUE;
+	g_assert_false (verify (message, 0, G_RESOLVER (resolver)));
+	resolver->invalid_point = FALSE;
+	g_assert_true (verify (message, 0, G_RESOLVER (resolver)));
+	g_assert_cmpuint (resolver->lookups, ==, 7);
 	g_object_unref (resolver);
 }
 
@@ -803,6 +833,7 @@ main (int argc, char **argv)
 	g_test_add_func ("/dkim/rfc8463", test_rfc);
 	g_test_add_func ("/dkim/dmarc-identity", test_dmarc_identity);
 	g_test_add_func ("/dkim/prefix", test_prefix);
+	g_test_add_func ("/dkim/key-policy-refresh", test_key_policy_refresh);
 	g_test_add_func ("/dkim/result/outcomes", test_result_outcomes);
 	g_test_add_func ("/dkim/verify-all", test_verify_all);
 	g_test_add_func ("/dkim/result/authentication-results", test_result_authentication_results);

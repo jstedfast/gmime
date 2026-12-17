@@ -18,8 +18,13 @@
  *  02110-1301, USA.
  */
 
+#ifdef HAVE_CONFIG_H
+#include <config.h>
+#endif
+
 #include "benchmark.h"
 #include <gmime/gmime-address-validator-private.h>
+#include <gmime/gmime-dkim-backend-private.h>
 #include <gmime/gmime-reader-simd-private.h>
 #include <string.h>
 
@@ -27,6 +32,74 @@ typedef struct {
 	const char *name, *format;
 	guint count;
 } AddressInput;
+
+#if defined (HAVE_DKIM_GNUTLS) || defined (HAVE_DKIM_OPENSSL)
+typedef struct {
+	gboolean ed25519;
+	GBytes *key, *hash, *signature;
+} DkimBenchmark;
+
+static guint64
+verify_dkim_digest (gpointer data)
+{
+	DkimBenchmark *bench = data;
+	GError *error = NULL;
+	gboolean valid;
+
+	valid = _g_mime_dkim_verify_digest (bench->ed25519, bench->key,
+					  g_bytes_get_data (bench->hash, NULL), bench->signature, &error);
+	benchmark_check (valid, "DKIM verification", &error);
+
+	return valid;
+}
+
+static void
+benchmark_dkim (void)
+{
+	/* RFC 8463 Appendix A: isolate repeated public-key verification
+	 * from message canonicalization and DNS latency. */
+	static const char *const vectors[][3] = {
+		{
+			"MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDkHlOQoBTzWR"
+			"iGs5V6NpP3idY6Wk08a5qhdR6wy5bdOKb2jLQiY/J16JYi0Qvx/byYzCNb3W91y3FutAC"
+			"DfzwQ/BC/e/8uBsCR+yz1Lxj+PL6lHvqMKrM3rG4hstT5QjvHO9PzoxZyVYLzBfO2EeC3"
+			"Ip3G+2kryOTIKT+l/K4w3QIDAQAB",
+			"/tcebXD7Eju1w1OtxCghswS2udVPyGfzBPfGHaqqERE=",
+			"F45dVWDfMbQDGHJFlXUNB2HKfbCeLRyhDXgFpEL8GwpsRe0IeIixNTe3"
+			"DhCVlUrSjV4BwcVcOF6+FF3Zo9Rpo1tFOeS9mPYQTnGdaSGsgeefOsk2Jz"
+			"dA+L10TeYt9BgDfQNZtKdN1WO//KgIqXP7OdEFE4LjFYNcUxZQ4FADY+8="
+		}, {
+			"11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+			"SM6aLHEOzhcQ/xVplrg2p/RUcOQ+/lZDB01uFpDtYuc=",
+			"/gCrinpcQOoIfuHNQIbq4pgh9kyIK3AQUdt9OdqQehSwhEIug4D11Bus"
+			"Fa3bT3FY5OsU7ZbnKELq+eXdp1Q1Dw=="
+		}
+	};
+
+	for (guint i = 0; i < G_N_ELEMENTS (vectors); i++) {
+		const char *name = i ? "DKIM/VerifyEd25519" : "DKIM/VerifyRSA";
+
+		if (benchmark_selected (name)) {
+			DkimBenchmark bench;
+			GBytes *bytes[3];
+
+			for (guint j = 0; j < G_N_ELEMENTS (bytes); j++) {
+				gsize size;
+				guint8 *data = g_base64_decode (vectors[i][j], &size);
+				bytes[j] = g_bytes_new_take (data, size);
+			}
+
+			bench.ed25519 = i != 0;
+			bench.key = bytes[0];
+			bench.hash = bytes[1];
+			bench.signature = bytes[2];
+			benchmark_run (name, 0, verify_dkim_digest, &bench);
+			for (guint j = 0; j < G_N_ELEMENTS (bytes); j++)
+				g_bytes_unref (bytes[j]);
+		}
+	}
+}
+#endif
 
 static const AddressInput parser_inputs[] = {
 	{ "Single", "Joe Sixpack <joe@example.com>", 1 },
@@ -370,6 +443,10 @@ benchmark_headers (void)
 		"ruf=mailto:fail@example.org; fo=0:d:s; psd=n"
 	};
 	guint i;
+
+#if defined (HAVE_DKIM_GNUTLS) || defined (HAVE_DKIM_OPENSSL)
+	benchmark_dkim ();
+#endif
 
 	for (i = 0; i < G_N_ELEMENTS (policies); i++) {
 		const char *name = i ? "DMARC/ReportingPolicy" : "DMARC/MinimalPolicy";
