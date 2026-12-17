@@ -56,5 +56,7 @@ struct _GMimeTnefMessageBody {
 
 G_GNUC_INTERNAL const char *_g_mime_tnef_set_string (GMimeTnefPropertySet *set, GMimeTnefPropertyTag tag);
 G_GNUC_INTERNAL int _g_mime_tnef_set_int (GMimeTnefPropertySet *set, GMimeTnefPropertyTag tag, int fallback);
+G_GNUC_INTERNAL const char *_g_mime_tnef_property_get_string (GMimeTnefProperty *property);
+G_GNUC_INTERNAL int _g_mime_tnef_property_get_int (GMimeTnefProperty *property, int fallback);
 
 #endif

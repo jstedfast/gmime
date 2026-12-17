@@ -34,7 +34,8 @@
 
 typedef struct {
 	GMimeTnefPropertySet *set;
-	GHashTable *legacy;
+	GHashTable *legacy_indexes;
+	GHashTable *mapi_indexes;
 } PropertyBuilder;
 
 typedef struct {
@@ -53,20 +54,83 @@ typedef struct {
 } Loader;
 
 static void
+unref_property (gpointer property)
+{
+	if (property)
+		g_mime_tnef_property_unref (property);
+}
+
+static void
+clear_builder (PropertyBuilder *builder)
+{
+	g_clear_pointer (&builder->legacy_indexes, g_hash_table_unref);
+	g_clear_pointer (&builder->mapi_indexes, g_hash_table_unref);
+	builder->set = NULL;
+}
+
+static void
+init_builder (PropertyBuilder *builder, GMimeTnefPropertySet *set)
+{
+	builder->set = set;
+	builder->mapi_indexes = g_hash_table_new (g_direct_hash, g_direct_equal);
+	g_ptr_array_set_free_func (set->items, unref_property);
+}
+
+static void
+finish_builder (PropertyBuilder *builder)
+{
+	GPtrArray *items = builder->set->items;
+	guint i, count = 0;
+
+	/* Compact once, retaining wire order and every MAPI duplicate. Clear
+	 * the moved tail before shrinking so retained properties are not freed. */
+	for (i = 0; i < items->len; i++) {
+		if (items->pdata[i])
+			items->pdata[count++] = items->pdata[i];
+	}
+
+	for (i = count; i < items->len; i++)
+		items->pdata[i] = NULL;
+
+	g_ptr_array_set_size (items, count);
+	g_ptr_array_set_free_func (items, (GDestroyNotify) g_mime_tnef_property_unref);
+	clear_builder (builder);
+}
+
+static GMimeTnefProperty *
+builder_lookup (PropertyBuilder *builder, GMimeTnefPropertyTag tag)
+{
+	gpointer key = GUINT_TO_POINTER (g_mime_tnef_property_tag_get_id (tag));
+	gpointer slot = builder->legacy_indexes ? g_hash_table_lookup (builder->legacy_indexes, key) : NULL;
+
+	if (!slot)
+		slot = g_hash_table_lookup (builder->mapi_indexes, key);
+
+	return slot ? g_ptr_array_index (builder->set->items, GPOINTER_TO_UINT (slot) - 1) : NULL;
+}
+
+static void
 add_mapi (PropertyBuilder *builder, GMimeTnefProperty *p)
 {
 	gpointer key = GUINT_TO_POINTER (g_mime_tnef_property_tag_get_id (p->tag));
 
 	/* A populated MAPI property supersedes its legacy attribute
 	 * ([MS-OXTNEF] 2.1.3.4). An empty property is not a replacement. */
-	if (builder->legacy && !p->name && p->values->len) {
-		GMimeTnefProperty *old = g_hash_table_lookup (builder->legacy, key);
+	if (builder->legacy_indexes && !p->name && p->values->len) {
+		gpointer slot = g_hash_table_lookup (builder->legacy_indexes, key);
 
-		if (old) {
-			g_hash_table_remove (builder->legacy, key);
-			g_ptr_array_remove (builder->set->items, old);
+		if (slot) {
+			guint index = GPOINTER_TO_UINT (slot) - 1;
+			GMimeTnefProperty *old = g_ptr_array_index (builder->set->items, index);
+
+			g_hash_table_remove (builder->legacy_indexes, key);
+			builder->set->items->pdata[index] = NULL;
+			g_mime_tnef_property_unref (old);
 		}
 	}
+
+	if (!g_hash_table_contains (builder->mapi_indexes, key))
+		g_hash_table_insert (builder->mapi_indexes, key, GUINT_TO_POINTER (builder->set->items->len + 1));
 
 	g_ptr_array_add (builder->set->items, p);
 }
@@ -75,20 +139,22 @@ static void
 add_legacy (PropertyBuilder *builder, GMimeTnefPropertyTag tag, GValue *value)
 {
 	GMimeTnefProperty *prop;
+	gpointer key = GUINT_TO_POINTER (g_mime_tnef_property_tag_get_id (tag));
 
-	if (g_mime_tnef_property_set_lookup (builder->set, tag)) {
+	if (g_hash_table_contains (builder->mapi_indexes, key) ||
+	    (builder->legacy_indexes && g_hash_table_contains (builder->legacy_indexes, key))) {
 		g_value_unset (value);
 		return;
 	}
 
 	prop = _g_mime_tnef_property_new (tag, NULL);
 	g_array_append_val (prop->values, *value);
+
+	if (!builder->legacy_indexes)
+		builder->legacy_indexes = g_hash_table_new (g_direct_hash, g_direct_equal);
+
+	g_hash_table_insert (builder->legacy_indexes, key, GUINT_TO_POINTER (builder->set->items->len + 1));
 	g_ptr_array_add (builder->set->items, prop);
-
-	if (!builder->legacy)
-		builder->legacy = g_hash_table_new (g_direct_hash, g_direct_equal);
-
-	g_hash_table_insert (builder->legacy, GUINT_TO_POINTER (g_mime_tnef_property_tag_get_id (tag)), prop);
 }
 
 static void
@@ -510,6 +576,8 @@ finish_attachment (Loader *loader)
 	if (!attachment)
 		return;
 
+	finish_builder (&loader->attach_props);
+
 	if (loader->mapi_data) {
 		if (g_mime_tnef_attachment_get_method (attachment) == GMIME_TNEF_ATTACH_METHOD_EMBEDDED_MESSAGE)
 			loader->embedded = TRUE;
@@ -528,8 +596,6 @@ finish_attachment (Loader *loader)
 		if (loader->embedded)
 			attachment->embedded = _g_mime_tnef_reader_capture (loader->reader, loader->data_offset + 16);
 	}
-
-	g_clear_pointer (&loader->attach_props.legacy, g_hash_table_unref);
 
 	loader->attachment = NULL;
 	loader->mapi_data = loader->embedded = loader->object = FALSE;
@@ -550,7 +616,7 @@ begin_attachment (Loader *loader)
 	}
 
 	loader->attachment = g_object_new (GMIME_TYPE_TNEF_ATTACHMENT, NULL);
-	loader->attach_props.set = loader->attachment->properties;
+	init_builder (&loader->attach_props, loader->attachment->properties);
 	g_ptr_array_add (loader->message->attachments, loader->attachment);
 
 	return TRUE;
@@ -711,8 +777,8 @@ static void
 complete_message (Loader *loader)
 {
 	GMimeTnefMessage *message = loader->message;
-	int internet_cp = _g_mime_tnef_set_int (message->properties, TAG (INTERNET_CODEPAGE), 0);
-	const char *name = _g_mime_tnef_set_string (message->properties, TAG (MESSAGE_CLASS_W));
+	int internet_cp = _g_mime_tnef_property_get_int (builder_lookup (&loader->message_props, TAG (INTERNET_CODEPAGE)), 0);
+	const char *name = _g_mime_tnef_property_get_string (builder_lookup (&loader->message_props, TAG (MESSAGE_CLASS_W)));
 	guint i;
 
 	finish_attachment (loader);
@@ -740,6 +806,8 @@ complete_message (Loader *loader)
 			apply_address (&loader->message_props, &loader->owner, TAG (SENT_REPRESENTING_NAME_W),
 				       TAG (SENT_REPRESENTING_ADDRTYPE_W), TAG (SENT_REPRESENTING_EMAIL_ADDRESS_W), TAG (SENT_REPRESENTING_ENTRY_ID));
 	}
+
+	finish_builder (&loader->message_props);
 
 	for (i = 0; i < G_N_ELEMENTS (message->bodies); i++) {
 		GMimeTnefMessageBody *body = message->bodies[i];
@@ -786,7 +854,7 @@ g_mime_tnef_message_load_from_reader (GMimeTnefReader *reader, GError **error)
 
 	loader.reader = reader;
 	loader.message = g_object_new (GMIME_TYPE_TNEF_MESSAGE, NULL);
-	loader.message_props.set = loader.message->properties;
+	init_builder (&loader.message_props, loader.message->properties);
 
 	while (!fault && g_mime_tnef_reader_read (reader, &fault))
 		read_attribute (&loader, &fault);
@@ -802,8 +870,8 @@ g_mime_tnef_message_load_from_reader (GMimeTnefReader *reader, GError **error)
 	}
 
 	clear_address (&loader.owner);
-	g_clear_pointer (&loader.attach_props.legacy, g_hash_table_unref);
-	g_clear_pointer (&loader.message_props.legacy, g_hash_table_unref);
+	clear_builder (&loader.attach_props);
+	clear_builder (&loader.message_props);
 
 	return loader.message;
 }

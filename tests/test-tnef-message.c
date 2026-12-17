@@ -158,6 +158,242 @@ test_preference (void)
 }
 
 static void
+test_property_merging (gconstpointer arg)
+{
+	static const guint8 render[14] = { 0 };
+	static const guint8 property_set[16] = { 0 };
+	static const char second[] = "s\0e\0c\0o\0n\0d\0\0";
+	gboolean attachment_case = GPOINTER_TO_INT (arg);
+	guint8 level = attachment_case ? 2 : 1;
+	GMimeTnefAttributeTag legacy = attachment_case ? ATTR (ATTACH_TITLE) : ATTR (SUBJECT);
+	GMimeTnefAttributeTag retained = attachment_case ? ATTR (ATTACH_TRANSPORT_FILENAME) : ATTR (ORIGINAL_MESSAGE_CLASS);
+	GMimeTnefPropertyTag first_tag = attachment_case ? TAG (ATTACH_LONG_FILENAME_A) : TAG (SUBJECT_A);
+	GMimeTnefPropertyTag second_tag = attachment_case ? TAG (ATTACH_LONG_FILENAME_W) : TAG (SUBJECT_W);
+	GMimeTnefPropertyTag int_tag = attachment_case ? TAG (ATTACH_METHOD) : TAG (IMPORTANCE);
+	GByteArray *buf = header (), *props = g_byte_array_new ();
+	GMimeTnefMessage *message;
+	GMimeTnefPropertySet *set;
+	GMimeTnefAttachment *attachment;
+	GMimeTnefProperty *property;
+	GMimeStream *stream;
+	GError *error = NULL;
+
+	attribute (buf, level, legacy, "legacy", 7);
+	attribute (buf, level, legacy, "duplicate", 10);
+	attribute (buf, level, retained, "retained", 9);
+	append32 (props, attachment_case ? 5 : 4);
+	append32 (props, (0x8000u << 16) | GMIME_TNEF_PROPERTY_TYPE_LONG);
+	g_byte_array_append (props, property_set, sizeof property_set);
+	append32 (props, GMIME_TNEF_NAME_ID_KIND_ID);
+	append32 (props, 7);
+	append32 (props, 42);
+	variable (props, first_tag, "first", 6);
+	append32 (props, int_tag);
+	append32 (props, attachment_case ? GMIME_TNEF_ATTACH_METHOD_BY_VALUE : 0);
+	variable (props, second_tag, second, sizeof second);
+	if (attachment_case)
+		variable (props, TAG (ATTACH_DATA_BIN), "data", 4);
+	attribute (buf, level, attachment_case ? ATTR (ATTACHMENT) : ATTR (MAPI_PROPERTIES), props->data, props->len);
+	attribute (buf, level, legacy, "late legacy", 12);
+	if (attachment_case) {
+		attribute (buf, level, ATTR (ATTACH_RENDER_DATA), render, sizeof render);
+		attribute (buf, level, ATTR (ATTACH_TITLE), "next", 5);
+	} else {
+		static const guint8 priority[] = { 1, 0 };
+		attribute (buf, level, ATTR (PRIORITY), priority, sizeof priority);
+	}
+
+	stream = input (buf);
+	message = g_mime_tnef_message_load (stream, NULL, &error);
+	g_assert_no_error (error);
+	g_assert_nonnull (message);
+	if (attachment_case) {
+		g_assert_cmpuint (g_mime_tnef_message_get_attachment_count (message), ==, 2);
+		attachment = g_mime_tnef_message_get_attachment (message, 0);
+		g_assert_cmpstr (g_mime_tnef_attachment_get_file_name (attachment), ==, "first");
+		g_assert_cmpint (g_mime_tnef_attachment_get_length (attachment), ==, 4);
+		set = g_mime_tnef_attachment_get_properties (attachment);
+		attachment = g_mime_tnef_message_get_attachment (message, 1);
+		g_assert_cmpstr (g_mime_tnef_attachment_get_file_name (attachment), ==, "next");
+	} else {
+		g_assert_cmpstr (g_mime_tnef_message_get_subject (message), ==, "first");
+		set = g_mime_tnef_message_get_properties (message);
+	}
+
+	g_assert_cmpuint (g_mime_tnef_property_set_get_count (set), ==, 5);
+	property = g_mime_tnef_property_set_get_property (set, 0);
+	g_assert_cmpstr (g_value_get_string (g_mime_tnef_property_get_value (property, 0)), ==, "retained");
+	property = g_mime_tnef_property_set_get_property (set, 1);
+	g_assert_nonnull (g_mime_tnef_property_get_name (property));
+	g_assert_true (g_mime_tnef_property_set_lookup_name (set, g_mime_tnef_property_get_name (property)) == property);
+	g_assert_cmpint (g_value_get_int (g_mime_tnef_property_get_value (property, 0)), ==, 42);
+	property = g_mime_tnef_property_set_get_property (set, 2);
+	g_assert_cmpuint (g_mime_tnef_property_get_tag (property), ==, first_tag);
+	g_assert_cmpstr (g_value_get_string (g_mime_tnef_property_get_value (property, 0)), ==, "first");
+	property = g_mime_tnef_property_set_get_property (set, 3);
+	g_assert_cmpuint (g_mime_tnef_property_get_tag (property), ==, int_tag);
+	g_assert_cmpint (g_value_get_int (g_mime_tnef_property_get_value (property, 0)), ==, attachment_case ? 1 : 0);
+	property = g_mime_tnef_property_set_get_property (set, 4);
+	g_assert_cmpuint (g_mime_tnef_property_get_tag (property), ==, second_tag);
+	g_assert_cmpstr (g_value_get_string (g_mime_tnef_property_get_value (property, 0)), ==, "second");
+
+	g_object_unref (message);
+	g_object_unref (stream);
+	g_byte_array_unref (props);
+	g_byte_array_unref (buf);
+}
+
+static void
+test_empty_mapi_property (gconstpointer arg)
+{
+	static const char next[] = "n\0e\0x\0t\0\0";
+	gboolean class_case = GPOINTER_TO_INT (arg);
+	GMimeTnefPropertyTag tag = class_case ? TAG (MESSAGE_CLASS_W) : TAG (SUBJECT_W);
+	GByteArray *buf = header (), *props = g_byte_array_new ();
+	GMimeTnefMessage *message;
+	GMimeTnefPropertySet *set;
+	GMimeTnefProperty *property;
+	GMimeStream *stream;
+	GError *error = NULL;
+
+	attribute (buf, 1, class_case ? ATTR (MESSAGE_CLASS) : ATTR (SUBJECT), "legacy", 7);
+	append32 (props, 2);
+	append32 (props, tag);
+	append32 (props, 0);
+	append32 (props, TAG (IMPORTANCE));
+	append32 (props, 0);
+	attribute (buf, 1, ATTR (MAPI_PROPERTIES), props->data, props->len);
+
+	stream = input (buf);
+	message = g_mime_tnef_message_load (stream, NULL, &error);
+	g_assert_no_error (error);
+	g_assert_nonnull (message);
+	g_assert_cmpstr (class_case ? g_mime_tnef_message_get_message_class (message) :
+			g_mime_tnef_message_get_subject (message), ==, "legacy");
+	set = g_mime_tnef_message_get_properties (message);
+	g_assert_cmpuint (g_mime_tnef_property_set_get_count (set), ==, 3);
+	property = g_mime_tnef_property_set_get_property (set, 1);
+	g_assert_cmpuint (g_mime_tnef_property_get_count (property), ==, 0);
+	g_object_unref (message);
+	g_object_unref (stream);
+
+	/* The populated property removes only the legacy slot. The first
+	 * retained MAPI property remains empty, so scalar lookup cannot skip it. */
+	g_byte_array_set_size (props, 0);
+	append32 (props, 1);
+	variable (props, tag, next, sizeof next);
+	attribute (buf, 1, ATTR (MAPI_PROPERTIES), props->data, props->len);
+	stream = input (buf);
+	message = g_mime_tnef_message_load (stream, NULL, &error);
+	g_assert_no_error (error);
+	g_assert_nonnull (message);
+	g_assert_null (class_case ? g_mime_tnef_message_get_message_class (message) :
+		       g_mime_tnef_message_get_subject (message));
+	set = g_mime_tnef_message_get_properties (message);
+	g_assert_cmpuint (g_mime_tnef_property_set_get_count (set), ==, 3);
+	property = g_mime_tnef_property_set_get_property (set, 0);
+	g_assert_cmpuint (g_mime_tnef_property_get_tag (property), ==, tag);
+	g_assert_cmpuint (g_mime_tnef_property_get_count (property), ==, 0);
+	property = g_mime_tnef_property_set_get_property (set, 1);
+	g_assert_cmpuint (g_mime_tnef_property_get_tag (property), ==, TAG (IMPORTANCE));
+	property = g_mime_tnef_property_set_get_property (set, 2);
+	g_assert_cmpstr (g_value_get_string (g_mime_tnef_property_get_value (property, 0)), ==, "next");
+
+	g_object_unref (message);
+	g_object_unref (stream);
+	g_byte_array_unref (props);
+	g_byte_array_unref (buf);
+}
+
+static void
+test_repeated_legacy_attributes (void)
+{
+	GByteArray *buf = header (), *props = g_byte_array_new ();
+	GMimeTnefMessage *message;
+	GMimeTnefPropertySet *set;
+	GMimeStream *stream;
+	GError *error = NULL;
+	guint i;
+
+	append32 (props, 4097);
+	for (i = 0; i < 4096; i++) {
+		append32 (props, ((0x4000 + i) << 16) | GMIME_TNEF_PROPERTY_TYPE_LONG);
+		append32 (props, i);
+	}
+	variable (props, TAG (SUBJECT_A), "mapi", 5);
+	attribute (buf, 1, ATTR (MAPI_PROPERTIES), props->data, props->len);
+	for (i = 0; i < 2048; i++) {
+		attribute (buf, 1, ATTR (SUBJECT), "ignored", 8);
+		attribute (buf, 1, ATTR (ORIGINAL_MESSAGE_CLASS), "IPM.Note", 9);
+	}
+
+	stream = input (buf);
+	message = g_mime_tnef_message_load (stream, NULL, &error);
+	g_assert_no_error (error);
+	g_assert_nonnull (message);
+	g_assert_cmpstr (g_mime_tnef_message_get_subject (message), ==, "mapi");
+	set = g_mime_tnef_message_get_properties (message);
+	g_assert_cmpuint (g_mime_tnef_property_set_get_count (set), ==, 4098);
+	g_assert_cmpstr (g_value_get_string (g_mime_tnef_property_get_value (
+		g_mime_tnef_property_set_get_property (set, 4097), 0)), ==, "IPM.Note");
+	g_object_unref (message);
+	g_object_unref (stream);
+	g_byte_array_unref (props);
+	g_byte_array_unref (buf);
+}
+
+typedef GMimeStreamMem FailingStream;
+typedef GMimeStreamMemClass FailingStreamClass;
+G_DEFINE_TYPE (FailingStream, failing_stream, GMIME_TYPE_STREAM_MEM)
+
+static ssize_t
+failing_stream_read (GMimeStream *stream, char *buf, size_t len, GCancellable *cancellable, GError **error)
+{
+	ssize_t nread = GMIME_STREAM_CLASS (failing_stream_parent_class)->read (stream, buf, len, cancellable, error);
+
+	if (!nread) {
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "Test input failure after TNEF properties");
+		return -1;
+	}
+
+	return nread;
+}
+
+static void
+failing_stream_init (FailingStream *stream)
+{
+}
+
+static void
+failing_stream_class_init (FailingStreamClass *klass)
+{
+	GMIME_STREAM_CLASS (klass)->read = failing_stream_read;
+}
+
+static void
+test_merging_input_failure (gconstpointer arg)
+{
+	gboolean attachment_case = GPOINTER_TO_INT (arg);
+	GByteArray *buf = header (), *props = g_byte_array_new ();
+	GMimeStream *stream = g_object_new (failing_stream_get_type (), NULL);
+	GError *error = NULL;
+
+	attribute (buf, attachment_case ? 2 : 1, attachment_case ? ATTR (ATTACH_TITLE) : ATTR (SUBJECT), "legacy", 7);
+	append32 (props, 1);
+	variable (props, attachment_case ? TAG (ATTACH_LONG_FILENAME_A) : TAG (SUBJECT_A), "mapi", 5);
+	attribute (buf, attachment_case ? 2 : 1, attachment_case ? ATTR (ATTACHMENT) : ATTR (MAPI_PROPERTIES),
+		   props->data, props->len);
+	g_mime_stream_mem_set_byte_array (GMIME_STREAM_MEM (stream), buf);
+	g_mime_stream_mem_set_owner (GMIME_STREAM_MEM (stream), FALSE);
+	g_assert_null (g_mime_tnef_message_load (stream, NULL, &error));
+	g_assert_error (error, G_IO_ERROR, G_IO_ERROR_FAILED);
+	g_clear_error (&error);
+	g_object_unref (stream);
+	g_byte_array_unref (props);
+	g_byte_array_unref (buf);
+}
+
+static void
 test_legacy_owner (void)
 {
 	static const guint8 owner[] = { 4, 0, 'B', 'o', 'b', 0, 8, 0, 'E', 'X', ':', 'u', 's', 'e', 'r', 0 };
@@ -328,6 +564,13 @@ main (int argc, char **argv)
 	g_mime_init ();
 	g_test_add_func ("/tnef-message/preference-and-storage", test_preference);
 	g_test_add_func ("/tnef-message/legacy-owner", test_legacy_owner);
+	g_test_add_data_func ("/tnef-message/merging/message", NULL, test_property_merging);
+	g_test_add_data_func ("/tnef-message/merging/attachment", GINT_TO_POINTER (TRUE), test_property_merging);
+	g_test_add_data_func ("/tnef-message/merging/empty-subject", NULL, test_empty_mapi_property);
+	g_test_add_data_func ("/tnef-message/merging/empty-class", GINT_TO_POINTER (TRUE), test_empty_mapi_property);
+	g_test_add_func ("/tnef-message/merging/repeated-legacy", test_repeated_legacy_attributes);
+	g_test_add_data_func ("/tnef-message/merging/message-error", NULL, test_merging_input_failure);
+	g_test_add_data_func ("/tnef-message/merging/attachment-error", GINT_TO_POINTER (TRUE), test_merging_input_failure);
 	g_test_add_data_func ("/tnef-message/replay-data-budget", NULL, test_replay);
 	g_test_add_data_func ("/tnef-message/replay-depth-budget", GINT_TO_POINTER (1), test_replay);
 	g_test_add_func ("/tnef-message/limits-and-errors", test_limits);

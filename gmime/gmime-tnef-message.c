@@ -142,24 +142,12 @@ g_mime_tnef_message_body_init (GMimeTnefMessageBody *body)
 {
 }
 
-static GMimeTnefProperty *
-lookup_scalar (GMimeTnefPropertySet *set, GMimeTnefPropertyTag tag)
-{
-	GMimeTnefProperty *prop = g_mime_tnef_property_set_lookup (set, tag);
-
-	if (!prop || prop->values->len != 1 || g_mime_tnef_property_tag_is_multi_valued (prop->tag))
-		return NULL;
-
-	return prop;
-}
-
 const char *
-_g_mime_tnef_set_string (GMimeTnefPropertySet *set, GMimeTnefPropertyTag tag)
+_g_mime_tnef_property_get_string (GMimeTnefProperty *prop)
 {
-	GMimeTnefProperty *prop = lookup_scalar (set, tag);
 	const GValue *v;
 
-	if (!prop)
+	if (!prop || prop->values->len != 1 || g_mime_tnef_property_tag_is_multi_valued (prop->tag))
 		return NULL;
 
 	v = &g_array_index (prop->values, GValue, 0);
@@ -188,13 +176,12 @@ _g_mime_tnef_set_string (GMimeTnefPropertySet *set, GMimeTnefPropertyTag tag)
 }
 
 int
-_g_mime_tnef_set_int (GMimeTnefPropertySet *set, GMimeTnefPropertyTag tag, int fallback)
+_g_mime_tnef_property_get_int (GMimeTnefProperty *prop, int fallback)
 {
-	GMimeTnefProperty *prop = lookup_scalar (set, tag);
 	const GValue *v;
 	double d;
 
-	if (!prop)
+	if (!prop || prop->values->len != 1 || g_mime_tnef_property_tag_is_multi_valued (prop->tag))
 		return fallback;
 
 	v = &g_array_index (prop->values, GValue, 0);
@@ -218,6 +205,18 @@ _g_mime_tnef_set_int (GMimeTnefPropertySet *set, GMimeTnefPropertyTag tag, int f
 	}
 
 	return fallback;
+}
+
+const char *
+_g_mime_tnef_set_string (GMimeTnefPropertySet *set, GMimeTnefPropertyTag tag)
+{
+	return _g_mime_tnef_property_get_string (g_mime_tnef_property_set_lookup (set, tag));
+}
+
+int
+_g_mime_tnef_set_int (GMimeTnefPropertySet *set, GMimeTnefPropertyTag tag, int fallback)
+{
+	return _g_mime_tnef_property_get_int (g_mime_tnef_property_set_lookup (set, tag), fallback);
 }
 
 /* A read cursor holds the bytes, not the message. Multiple cursors (including
