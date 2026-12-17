@@ -1054,6 +1054,10 @@ distinguish untouched raw-byte preservation from semantic round trips and
 intentional reformatting. Do not normalize signed bytes before verification.
 Oversized words may require encoded output even with international formatting
 to avoid inserting whitespace into the decoded value.
+RFC 2047 formatting uses UTF-8 for charset labels outside GMime's charset
+mapping, even if native iconv accepts them. This avoids per-word byte-order
+marks and preserves decoded text without changing the model's preferred
+charset.
 
 `ensure_newline` defaults to FALSE and applies at message boundaries, not to
 every standalone entity or multipart child. It does not alter binary content.

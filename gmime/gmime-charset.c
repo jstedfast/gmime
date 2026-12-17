@@ -974,6 +974,25 @@ _g_mime_charset_get_codepage (const char *charset)
 }
 
 
+gboolean
+_g_mime_charset_is_known (const char *charset)
+{
+	char *name = _g_mime_charset_get_mime_name (_g_mime_charset_get_text_converter (charset));
+	gboolean known = FALSE;
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS (known_codepages) && !known; i++)
+		known = !g_ascii_strcasecmp (name, known_codepages[i].name);
+
+	for (i = 0; known_iconv_charsets[i].charset && !known; i++)
+		known = !g_ascii_strcasecmp (name, known_iconv_charsets[i].mime_name);
+
+	g_free (name);
+
+	return known;
+}
+
+
 /**
  * g_mime_charset_name:
  * @charset: charset name

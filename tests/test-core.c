@@ -1379,6 +1379,59 @@ test_rfc2047_charset_aliases (void)
 }
 
 static void
+test_rfc2047_unmapped_charsets (void)
+{
+	static const char *charsets[] = { "ut$f-16", "ut$f-32" };
+	static const guint widths[] = { 60, 78 };
+	GMimeFormatOptions *options = g_mime_format_options_new ();
+	GString *value = g_string_new (NULL);
+	GMimeMailboxAddress *mailbox, *parsed;
+	GError *error = NULL;
+	char *encoded, *decoded;
+	guint i, j, width, phrase;
+
+	for (j = 0; j < 64; j++)
+		g_string_append (value, "\303\251 ");
+	g_string_append (value, "\303\251");
+	g_mime_format_options_set_newline_format (options, GMIME_NEWLINE_FORMAT_UNIX);
+
+	for (i = 0; i < G_N_ELEMENTS (charsets); i++) {
+		mailbox = g_mime_mailbox_address_new (value->str, "probe@example.com", &error);
+		g_assert_no_error (error);
+		g_assert_nonnull (mailbox);
+		g_mime_internet_address_set_charset ((GMimeInternetAddress *) mailbox, charsets[i]);
+		for (width = 0; width < G_N_ELEMENTS (widths); width++) {
+			g_mime_format_options_set_max_line_length (options, widths[width]);
+			for (phrase = 0; phrase < 2; phrase++) {
+				encoded = phrase ? g_mime_utils_header_encode_phrase (options, value->str, charsets[i]) :
+					g_mime_utils_header_encode_text (options, value->str, charsets[i]);
+				check (g_str_has_prefix (encoded, "=?utf-8?"),
+				       "unmapped native charset aliases use UTF-8 encoded words");
+				decoded = g_mime_utils_header_decode_text (NULL, encoded);
+				check (!strcmp (decoded, value->str),
+				       "unmapped charset formatting preserves text across encoded words");
+				g_free (decoded);
+				g_free (encoded);
+			}
+			encoded = g_mime_internet_address_to_string ((GMimeInternetAddress *) mailbox, options, TRUE);
+			parsed = g_mime_mailbox_address_parse (NULL, encoded, -1, &error);
+			g_assert_no_error (error);
+			g_assert_nonnull (parsed);
+			check (!strcmp (g_mime_internet_address_get_name ((GMimeInternetAddress *) parsed), value->str),
+			       "unmapped charset address round trips do not introduce byte-order marks");
+			check (!strcmp (g_mime_internet_address_get_charset ((GMimeInternetAddress *) mailbox), charsets[i]),
+			       "wire charset fallback preserves preferred mailbox charset");
+			g_object_unref (parsed);
+			g_free (encoded);
+		}
+		g_object_unref (mailbox);
+	}
+
+	g_string_free (value, TRUE);
+	g_mime_format_options_unref (options);
+}
+
+static void
 test_rfc2047_token_recovery (void)
 {
 	static const struct {
@@ -14650,6 +14703,7 @@ main (int argc, char **argv)
 
 	testsuite_start ("RFC 2047 charset aliases");
 	test_rfc2047_charset_aliases ();
+	test_rfc2047_unmapped_charsets ();
 	testsuite_end ();
 
 	testsuite_start ("RFC 2047 token recovery");

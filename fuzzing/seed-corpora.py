@@ -71,6 +71,11 @@ def structured_header_inputs():
         b'text/plain; name="=?iso-8859-1?q?caf=E9?= =?utf-8?q?=E2=82=AC?="',
         b'uext/plain; name="=o-s1i?374-1?qspf=pass?caf=E8?= =?utf-8' +
         b'+' * 63 + b'?q?=E3=82=AC?="',
+        # #214: a native UTF-16 alias inserted a BOM into each formatted word.
+        b"ysato@etl.go.jp (Yu" + b"\xff" * 6 + b" <joh" +
+        b"\xab" * 4 + b"\x8a" + b"\xab" * 13 +
+        b"L\xffrefer-encrypt=mutual=?ut$f-16?b??q?caf=E9?=\x1ey\x0cyhK?= )",
+        b"p(Y\xff\xab\xab\xab\x8a=?ut$f16?q?yh?UTF-8m16?q?yh?=?h?=)",
     ]
     # Every token boundary is a permanent regression, not just a random mutation.
     truncated = [data[:end] for data in inputs for end in range(len(data) + 1)]

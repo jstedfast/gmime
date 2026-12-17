@@ -2226,6 +2226,8 @@ test_international_continuations (void)
 		{ "utf-16be", "", "\360\237\230\200", NULL },
 		{ "iso-2022-jp", "", "\346\227\245", NULL },
 		{ "x-gmime-unsupported", "", "\346\227\245", NULL },
+		{ "ut$f-16", "", "\346\227\245 ", NULL },
+		{ "ut$f-32", "", "\346\227\245 ", NULL },
 		{ NULL, "", " \\\"\346\227\245", NULL },
 		{ NULL, "\r\n", "\346\227\245", NULL },
 		{ NULL, "=?utf-8?q?hello?=", "\360\237\230\200", NULL },
@@ -2285,6 +2287,9 @@ test_international_continuations (void)
 								for (line = str->str; *line; line++)
 									if ((unsigned char) *line > 127)
 										throw (exception_new ("non-international output contains raw UTF-8"));
+								if (method && cases[i].charset && strchr (cases[i].charset, '$') &&
+								    (!strstr (str->str, "=?utf-8?") || strstr (str->str, cases[i].charset)))
+									throw (exception_new ("unmapped RFC 2047 charset did not fall back to UTF-8"));
 							}
 							for (parser = 0; parser < 2; parser++) {
 								parsed = parser ? g_mime_param_list_parse_full (NULL, str->str + strlen (prefix),

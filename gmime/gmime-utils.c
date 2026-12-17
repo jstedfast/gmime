@@ -2100,12 +2100,13 @@ rfc2047_charset_name (const char *charset)
 const char *
 _g_mime_utils_rfc2047_wire_charset (const char *charset, size_t max_word_length)
 {
-	/* iconv may accept very long aliases. Use UTF-8 on the wire if the label
-	 * leaves too little room for a Unicode scalar (up to 8 Base64 bytes)
-	 * and the 7 bytes of encoded-word framing. Keep the model's preferred charset. */
+	/* Native aliases may emit a BOM per word. Use mapped labels with room
+	 * for a Unicode scalar (up to 8 Base64 bytes) and the 7 framing bytes.
+	 * Keep the model's preferred charset. */
 	const char *charset_name = rfc2047_charset_name (charset);
 
-	return strlen (charset_name) + 7 + 8 > MIN (max_word_length, 75) ? "utf-8" : charset_name;
+	return strlen (charset_name) + 7 + 8 > MIN (max_word_length, 75) ||
+		!_g_mime_charset_is_known (charset_name) ? "utf-8" : charset_name;
 }
 
 void
