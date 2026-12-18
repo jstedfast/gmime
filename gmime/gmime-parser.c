@@ -94,9 +94,9 @@ parser_header_read (GMimeHeader *header, gboolean toplevel, gpointer user_data, 
 
 	field = g_bytes_get_data (header->raw_name, &length);
 
-	/* Embedded messages can retain an incomplete leading line as raw
-	 * pre-header bytes rather than treating it as a malformed root header. */
-	if (!*header->name || (toplevel && header->invalid && !memchr (field, '\n', length))) {
+	/* Child entities can retain malformed headers that would be rejected
+	 * at the top level, including empty names and incomplete leading lines. */
+	if (toplevel && (!*header->name || (header->invalid && !memchr (field, '\n', length)))) {
 		g_set_error (error, GMIME_ERROR, GMIME_ERROR_PARSE_ERROR,
 			     "Failed to parse header at offset %" G_GINT64_FORMAT ".", header->offset);
 		return FALSE;

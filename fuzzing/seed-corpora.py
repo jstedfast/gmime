@@ -140,6 +140,21 @@ def regression_inputs():
     mime_roundtrip = (b"Content-Type: multipart/mixed; boundary=b\n\n" +
                       (b"--b\nContent-Type: text/plain\n\n" + b"x" * 512 + b"\r" * 32 + b"\n") * 1024 +
                       b"--b--\n")
+    # #215: newline normalization exposes an empty-name header in a child part.
+    mime_empty_child = [
+        (b"Content-Type: multipart/mixed; boundary=b\n\r\r\n--b\n"
+         b"Content-Type: multipart/mixed; boundary=c\n\n--c\n:\n\n--b--\n"),
+        (b"From: a@example.com\r\nTo: b@example.com\r\nSubject: nested\r\n"
+         b'MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="outer"\n\r\r\n'
+         b"preamble\r\n--outer\r\n"
+         b'Content-Type: multipart/alternative; boundary="inner"\r\n\r\n--inner\r\n'
+         b"Content-Typu: text/plain; charset=utf-8\r\n"
+         b"Content-Transfer-Encoding: quoted-printable\r\n\r\n"
+         b'caf=Cype: multipart/alternative; boundary="inner"\r\n\r\n--inner\r\n'
+         b'Content-Typu: text/ry="inner"\r\n: message/rfc822\r\n\r\n--outer\r\n'
+         b"Content-Type: application/octet-stream\r\n"
+         b"Content-Transfer-Encoding: base64\r\n\r\nAAEC\r\n--outer--\r\nepilogue\r\n"),
+    ]
     # #198: this envelope length selects one-byte reads and uncapped transport diagnostics.
     mailbox = b"From one\r\nContent-Type: message/rfc822\r\n\r\nFrom two " + b"x" * 165 + b"\nSubject: two\r\n\r\nbody\n"
     # #199: the trailing text selects fragment output, noscript unwrapping and normal depth.
@@ -191,7 +206,8 @@ def regression_inputs():
             b" <&> http://example.com/\n", bytes(range(256))]
     filters = [bytes([kind]) + data for kind in range(9) for data in text +
                [b"From a\nFrom b\r\n", b"-----BEGIN PGP MESSAGE-----\n\nabc\n-----END PGP MESSAGE-----\n"]]
-    return {"mime-reader": mime + [mailbox], "mime-parser": mime + [mime_roundtrip], "tnef-reader": tnef, "tnef-message": tnef,
+    return {"mime-reader": mime + [mailbox], "mime-parser": mime + [mime_roundtrip] + mime_empty_child,
+            "tnef-reader": tnef, "tnef-message": tnef,
             "dkim-arc-verifier": [b"From: a@example.org\n\n", b"ARC-Seal: i=1; cv=pass\n\n"],
             "dmarc-verifier": [
                 b"_dmarc.example.org v=DMARC1; p=reject\n@spf pass example.org\n%%\nFrom: a@example.org\n\n",

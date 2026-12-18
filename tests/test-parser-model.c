@@ -3878,6 +3878,8 @@ test_partial_message_recovery (void)
 		{ "Content-Type: message/rfc822\r\n\r\nSubject: ok\r\nContent-Ty", FALSE },
 		{ "Content-Type: message/rfc822\r\n\r\nSubject: unfinished", FALSE },
 		{ "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nbody", FALSE },
+		{ ": value\r\n\r\nbody", TRUE },
+		{ "Subject: ok\r\n: value\r\n\r\nbody", TRUE },
 		{ "Subject: ok\r\nContent-Ty", TRUE }
 	};
 	static const gsize chunks[] = { 1, 4096 };
@@ -3909,6 +3911,92 @@ test_partial_message_recovery (void)
 				g_object_unref (parser);
 				g_object_unref (input);
 			}
+		}
+	}
+	testsuite_check_passed ();
+}
+
+static void
+test_empty_child_headers (void)
+{
+	static const struct {
+		const char *wire;
+		const char *value;
+		guint depth;
+		gboolean embedded;
+		gboolean normalize;
+	} cases[] = {
+		{ "Content-Type: multipart/mixed; boundary=b\n\n--b\n: value\n\nbody\n--b--\n",
+		  " value\n", 1, FALSE, FALSE },
+		{ "Content-Type: message/rfc822\n\n: value\nContent-Type: text/plain\n\nbody\n",
+		  " value\n", 0, TRUE, FALSE },
+		{ "Content-Type: multipart/mixed; boundary=b\n\r\r\n--b\n"
+		  "Content-Type: multipart/mixed; boundary=c\n\n--c\n:\n\n--b--\n",
+		  "\n", 2, FALSE, TRUE }
+	};
+
+	testsuite_check ("Empty-name child headers survive parsing, serialization and newline recovery");
+	for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
+		for (guint mode = 0; mode < 4; mode++) {
+			GByteArray *wire = g_byte_array_new ();
+
+			g_byte_array_append (wire, (const guint8 *) cases[i].wire, strlen (cases[i].wire));
+			for (guint round = 0; round < 3; round++) {
+				ModelInput *input = new_input ((const char *) wire->data, wire->len, mode & 1 ? 1 : 4096);
+				GError *error = NULL;
+				GMimeParser *parser = g_mime_parser_new_with_stream_and_storage (GMIME_STREAM (input),
+					GMIME_FORMAT_MESSAGE, mode & 2 ? GMIME_CONTENT_STORAGE_SOURCE :
+					GMIME_CONTENT_STORAGE_MEMORY, NULL, &error);
+				GMimeMessage *message;
+				GByteArray *bytes;
+
+				g_assert_no_error (error);
+				g_assert_nonnull (parser);
+				message = g_mime_parser_construct_message (parser, NULL, NULL, &error);
+				g_assert_no_error (error);
+				g_assert_nonnull (message);
+
+				if (round > 0 || !cases[i].normalize) {
+					GMimeEntity *entity = g_mime_message_get_mime_part (message);
+					GMimeHeaderList *headers;
+					GMimeHeader *header;
+					GBytes *raw;
+					gconstpointer data;
+					gsize length;
+
+					for (guint depth = 0; depth < cases[i].depth; depth++) {
+						g_assert_true (GMIME_IS_MULTIPART (entity));
+						g_assert_cmpint (g_mime_multipart_get_count (GMIME_MULTIPART (entity)), ==, 1);
+						entity = g_mime_multipart_get_part (GMIME_MULTIPART (entity), 0);
+					}
+					if (cases[i].embedded) {
+						g_assert_true (GMIME_IS_MESSAGE_PART (entity));
+						entity = GMIME_ENTITY (g_mime_message_part_get_message (GMIME_MESSAGE_PART (entity)));
+						g_assert_nonnull (entity);
+					}
+					headers = g_mime_entity_get_header_list (entity);
+					header = g_mime_header_list_get_header_at (headers, 0);
+					g_assert_nonnull (header);
+					g_assert_cmpstr (g_mime_header_get_name (header), ==, "");
+					raw = g_mime_header_get_raw_name (header);
+					g_assert_cmpuint (g_bytes_get_size (raw), ==, 0);
+					g_bytes_unref (raw);
+					raw = g_mime_header_get_raw_value (header);
+					data = g_bytes_get_data (raw, &length);
+					g_assert_cmpmem (data, length, cases[i].value, strlen (cases[i].value));
+					g_bytes_unref (raw);
+				}
+
+				bytes = serialize_writer (GMIME_ENTITY (message), NULL, FALSE);
+				if (round == 2 || !cases[i].normalize)
+					g_assert_cmpmem (bytes->data, bytes->len, wire->data, wire->len);
+				g_object_unref (message);
+				g_object_unref (parser);
+				g_object_unref (input);
+				g_byte_array_unref (wire);
+				wire = bytes;
+			}
+			g_byte_array_unref (wire);
 		}
 	}
 	testsuite_check_passed ();
@@ -7402,6 +7490,7 @@ main (int argc, char **argv)
 	test_public_parser_models ();
 	test_public_parser_findings ();
 	test_partial_message_recovery ();
+	test_empty_child_headers ();
 	test_parser_compliance_options ();
 	test_parser_compliance_models ();
 	test_content_type_syntax ();
