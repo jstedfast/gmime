@@ -660,6 +660,34 @@ test_unwrap_noscript_between_list_items (void)
 }
 
 static void
+test_unwrap_noscript_between_anchors (void)
+{
+	static const struct { const char *wrappers, *retained, *anchor_end; } cases[] = {
+		{ "<noscript>", "", "</a>" },
+		{ "<noscript><span><noscript>", "<span>", "</a>" },
+		{ "<noscript><div><noscript>", "<div>", "" }
+	};
+	const char *prefix = "<a><div><div><div><div><div><div><div><a>";
+	GMimeHtmlToHtml *converter = g_mime_html_to_html_new ();
+
+	/* If the nested anchor closes its predecessor, the second </a> moves
+	 * the outer anchor across eight blocks and the final paragraph closes it. */
+	for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
+		char *input = g_strconcat (prefix, cases[i].wrappers, "<a></a><p></a><p>", NULL);
+		char *expected = g_strconcat (prefix, cases[i].retained, "<a></a><p></a>", cases[i].anchor_end, "<p>", NULL);
+
+		g_mime_html_to_html_set_no_script_handling (converter, GMIME_HTML_NO_SCRIPT_HANDLING_UNWRAP);
+		check (GMIME_TEXT_CONVERTER (converter), input, expected);
+		check (GMIME_TEXT_CONVERTER (converter), expected, expected);
+		g_mime_html_to_html_set_no_script_handling (converter, GMIME_HTML_NO_SCRIPT_HANDLING_SCRIPTING_DISABLED);
+		check (GMIME_TEXT_CONVERTER (converter), input, input);
+		g_free (expected);
+		g_free (input);
+	}
+	g_object_unref (converter);
+}
+
+static void
 test_unwrap_noscript_between_headings (void)
 {
 	static const struct { const char *wrappers, *retained, *anchor_end; } cases[] = {
@@ -1372,6 +1400,7 @@ main (int argc, char **argv)
 	g_test_add_func ("/html-converters/unwrap-noscript-closes-anchor", test_unwrap_noscript_closes_anchor);
 	g_test_add_func ("/html-converters/unwrap-noscript-closes-formatting", test_unwrap_noscript_closes_formatting);
 	g_test_add_func ("/html-converters/unwrap-noscript-between-list-items", test_unwrap_noscript_between_list_items);
+	g_test_add_func ("/html-converters/unwrap-noscript-between-anchors", test_unwrap_noscript_between_anchors);
 	g_test_add_func ("/html-converters/unwrap-noscript-between-headings", test_unwrap_noscript_between_headings);
 	g_test_add_func ("/html-converters/paragraph-deleted-anchor", test_paragraph_deleted_anchor);
 	g_test_add_func ("/html-converters/fragments", test_fragments);

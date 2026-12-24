@@ -756,6 +756,24 @@ reconstructs_before_start_tag (HtmlTree *tree, GMimeHtmlToken *tag)
 }
 
 static void
+close_nested_anchor (HtmlTree *tree)
+{
+	int index = tree->html_ids[GMIME_HTML_TAG_A];
+	int special = stack_top (tree)->PrevSpecial;
+
+	if (index < 0)
+		return;
+
+	/* Only special elements that survive unwrapping can separate the anchors
+	 * on reparse. Inline elements may separate multiple noscript wrappers. */
+	while (tree->unwrap_noscript && special > index && stack_entry (tree, special)->Id == GMIME_HTML_TAG_NO_SCRIPT)
+		special = stack_entry (tree, special - 1)->PrevSpecial;
+
+	if (special < index)
+		pop_through (tree, index);
+}
+
+static void
 process_html_start_tag (HtmlTree *tree, GMimeHtmlToken *tag, InsertionMode entryMode, gboolean htmlExisted)
 {
 	gboolean hadBody = tree->bodyCreated;
@@ -912,13 +930,7 @@ process_html_start_tag (HtmlTree *tree, GMimeHtmlToken *tag, InsertionMode entry
 			return;
 		}
 
-		// Approximates the adoption agency algorithm being run for a nested <a>: when there is no
-		// special element above the open <a>, the open <a> gets popped.
-		index = stack_index (tree, GMIME_HTML_NAMESPACE_HTML, GMIME_HTML_TAG_A, "");
-
-		if (index >= 0 && stack_top (tree)->PrevSpecial < index)
-			pop_through (tree, index);
-
+		close_nested_anchor (tree);
 		push_html (tree, tag);
 		return;
 	case GMIME_HTML_TAG_OPTION:
