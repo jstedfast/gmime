@@ -43,6 +43,7 @@
 #include "gmime-multipart-alternative.h"
 #include "gmime-filter-charset.h"
 #include "gmime-internal.h"
+#include "gmime-iterator.h"
 #include "gmime-parser.h"
 #include "gmime-stream-mem.h"
 #include "gmime-stream-filter.h"
@@ -448,10 +449,10 @@ typedef struct {
 	GPtrArray *losses;
 	GMimeStream *rtf;
 	char *charset;
-	gboolean embedded;
+	int mime_depth;
 } Conversion;
 
-static GMimeMessage *convert_message (GMimeTnefMessage *, GMimeTnefConversionOptions *, GPtrArray *, gboolean, GError **);
+static GMimeMessage *convert_message (GMimeTnefMessage *, GMimeTnefConversionOptions *, GPtrArray *, int, GError **);
 
 static void
 loss_free (gpointer data)
@@ -760,7 +761,7 @@ internet_headers (Conversion *ctx, GMimeHeaderList *headers)
 			continue;
 		}
 
-		if (!ctx->embedded) {
+		if (ctx->mime_depth == 0) {
 			for (j = 0; j < G_N_ELEMENTS (prefixes); j++) {
 				if (!g_ascii_strncasecmp (field, prefixes[j], strlen (prefixes[j])))
 					break;
@@ -1130,14 +1131,41 @@ set_body_content (Conversion *ctx, GMimePart *part, GMimeTnefMessageBody *body, 
 	return TRUE;
 }
 
-static GMimeMessage *
-embedded_message (Conversion *ctx, GMimeTnefAttachment *attachment, GError **error)
+static gboolean
+exceeds_mime_depth (GMimeMessage *message, int depth)
 {
+	int remaining = g_mime_parser_options_get_max_mime_depth (NULL) - depth;
+	GMimeIterator *iter = g_mime_iterator_new (message);
+	gboolean exceeded = FALSE;
+
+	/* Like GMimeReader, allow only leaves at the depth limit. */
+	while (g_mime_iterator_move_next (iter)) {
+		GMimeEntity *entity = g_mime_iterator_get_current (iter);
+
+		if (g_mime_iterator_get_depth (iter) >= remaining &&
+		    (GMIME_IS_MULTIPART (entity) || GMIME_IS_MESSAGE_PART (entity))) {
+			exceeded = TRUE;
+			break;
+		}
+	}
+
+	g_object_unref (iter);
+	return exceeded;
+}
+
+static GMimeMessage *
+embedded_message (Conversion *ctx, GMimeTnefAttachment *attachment, int depth, GError **error)
+{
+	int limit = g_mime_parser_options_get_max_mime_depth (NULL);
+	guint checkpoint = ctx->losses->len;
+	GMimeTnefMessage *embedded;
 	GError *fault = NULL;
 	GMimeMessage *message;
-	GMimeTnefMessage *embedded = g_mime_tnef_attachment_load_embedded_message (attachment, &fault);
 
-	if (!embedded) {
+	if (depth > limit)
+		goto too_deep;
+
+	if (!(embedded = g_mime_tnef_attachment_load_embedded_message (attachment, &fault))) {
 		if (propagate_probe_failure (&fault, error))
 			return NULL;
 		add_loss (LOSS (INVALID_EMBEDDED_MESSAGE), fault ? fault->message : "Invalid embedded TNEF message.", ctx);
@@ -1145,10 +1173,19 @@ embedded_message (Conversion *ctx, GMimeTnefAttachment *attachment, GError **err
 		return NULL;
 	}
 
-	message = convert_message (embedded, ctx->options, ctx->losses, TRUE, error);
+	message = convert_message (embedded, ctx->options, ctx->losses, depth, error);
 	g_object_unref (embedded);
 
-	return message;
+	/* Property conversion can add mixed, related and alternative wrappers. */
+	if (!message || depth <= limit - 3 || !exceeds_mime_depth (message, depth))
+		return message;
+
+	g_object_unref (message);
+	g_ptr_array_set_size (ctx->losses, checkpoint);
+
+too_deep:
+	add_loss (LOSS (INVALID_EMBEDDED_MESSAGE), "The embedded message exceeds the MIME nesting depth limit.", ctx);
+	return NULL;
 }
 
 static void
@@ -1274,7 +1311,8 @@ create_attachment (Conversion *ctx, GMimeTnefAttachment *attachment, guint index
 
 	if (g_mime_tnef_attachment_is_embedded_message (attachment)) {
 		if (ctx->options->embedded) {
-			GMimeMessage *message = embedded_message (ctx, attachment, error);
+			/* Embedded messages are direct children of multipart/mixed. */
+			GMimeMessage *message = embedded_message (ctx, attachment, ctx->mime_depth + 2, error);
 
 			if (message) {
 				GMimeMessagePart *nested = g_mime_message_part_new_with_message ("rfc822", message);
@@ -1795,7 +1833,7 @@ take_id (GMimeEntity *entity)
 }
 
 static gboolean
-fill_leaf (Conversion *ctx, Skeleton *sk, GMimeEntity *entity, const char *id, GError **error)
+fill_leaf (Conversion *ctx, Skeleton *sk, GMimeEntity *entity, const char *id, int depth, GError **error)
 {
 	GMimeTnefAttachment *attachment = id ? g_hash_table_lookup (sk->ids, id) : NULL;
 	GMimeTnefMessageBody *body = NULL;
@@ -1817,7 +1855,7 @@ fill_leaf (Conversion *ctx, Skeleton *sk, GMimeEntity *entity, const char *id, G
 			return FALSE;
 		}
 
-		if (!(embedded = embedded_message (ctx, attachment, error))) {
+		if (!(embedded = embedded_message (ctx, attachment, depth + 1, error))) {
 			sk->failure = "The matching embedded message could not be converted.";
 			return FALSE;
 		}
@@ -1878,26 +1916,31 @@ fill_leaf (Conversion *ctx, Skeleton *sk, GMimeEntity *entity, const char *id, G
 }
 
 static gboolean
-fill_skeleton (Conversion *ctx, Skeleton *sk, GMimeEntity *entity, const char *root_id, GError **error)
+fill_skeleton (Conversion *ctx, Skeleton *sk, GMimeMessage *message, const char *root_id, GError **error)
 {
-	char *id = take_id (entity);
+	GMimeIterator *iter = g_mime_iterator_new (message);
 	gboolean ok = TRUE;
 
-	if (GMIME_IS_MULTIPART (entity)) {
-		GMimeMultipart *multi = GMIME_MULTIPART (entity);
-		int i;
+	while (ok && g_mime_iterator_move_next (iter)) {
+		GMimeEntity *entity = g_mime_iterator_get_current (iter);
+		int depth = g_mime_iterator_get_depth (iter);
+		char *id = take_id (entity);
 
-		for (i = 0; i < g_mime_multipart_get_count (multi) && ok; i++)
-			ok = fill_skeleton (ctx, sk, g_mime_multipart_get_part (multi, i), NULL, error);
-	} else {
-		if (!id)
-			id = root_id ? g_strdup (root_id) : normalize_id (g_mime_entity_get_content_id (entity));
+		if (!GMIME_IS_MULTIPART (entity)) {
+			/* An attached message owns its own bodies and attachments. */
+			if (GMIME_IS_MESSAGE_PART (entity))
+				g_mime_iterator_skip_children (iter);
 
-		ok = fill_leaf (ctx, sk, entity, id, error);
+			if (!id)
+				id = depth == 0 && root_id ? g_strdup (root_id) : normalize_id (g_mime_entity_get_content_id (entity));
+
+			ok = fill_leaf (ctx, sk, entity, id, ctx->mime_depth + depth, error);
+		}
+
+		g_free (id);
 	}
 
-	g_free (id);
-
+	g_object_unref (iter);
 	return ok;
 }
 
@@ -1923,7 +1966,10 @@ restore_skeleton (Conversion *ctx, GBytes *bytes, GError **error)
 	if (propagate_probe_failure (&fault, error))
 		return NULL;
 
-	if (message && g_mime_message_get_mime_part (message)) {
+	/* Each skeleton is parsed separately, but the assembled tree shares one limit. */
+	if (message && ctx->mime_depth > 0 && exceeds_mime_depth (message, ctx->mime_depth)) {
+		sk.failure = "The MIME skeleton exceeds the MIME nesting depth limit.";
+	} else if (message && g_mime_message_get_mime_part (message)) {
 		char *root_id = take_id ((GMimeEntity *) message);
 
 		sk.ids = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
@@ -1940,7 +1986,7 @@ restore_skeleton (Conversion *ctx, GBytes *bytes, GError **error)
 				g_free (id);
 		}
 
-		ok = fill_skeleton (ctx, &sk, g_mime_message_get_mime_part (message), root_id, error);
+		ok = fill_skeleton (ctx, &sk, message, root_id, error);
 
 		for (i = 0; i < n && ok; i++) {
 			GMimeTnefAttachment *attachment = g_mime_tnef_message_get_attachment (ctx->tnef, i);
@@ -2141,9 +2187,9 @@ done:
 }
 
 static GMimeMessage *
-convert_message (GMimeTnefMessage *tnef, GMimeTnefConversionOptions *options, GPtrArray *losses, gboolean embedded, GError **error)
+convert_message (GMimeTnefMessage *tnef, GMimeTnefConversionOptions *options, GPtrArray *losses, int mime_depth, GError **error)
 {
-	Conversion ctx = { tnef, g_mime_tnef_message_get_properties (tnef), options, losses, NULL, NULL, embedded };
+	Conversion ctx = { tnef, g_mime_tnef_message_get_properties (tnef), options, losses, NULL, NULL, mime_depth };
 	GMimeMessage *message = NULL;
 	GBytes *skeleton = boxed_prop (ctx.props, TAG (MIME_SKELETON), G_TYPE_BYTES);
 
@@ -2176,7 +2222,9 @@ convert_message (GMimeTnefMessage *tnef, GMimeTnefConversionOptions *options, GP
  * @options: (nullable): conversion options, or %NULL for defaults
  * @error: return location for a fatal conversion error, or %NULL
  *
- * Restores the MIME skeleton when all promoted parts can be matched.
+ * Restores the MIME skeleton when all promoted parts can be matched and
+ * the skeleton fits within the default MIME depth limit, counting enclosing
+ * multiparts and embedded messages.
  * Otherwise reconstructs the headers, bodies and attachments from message
  * properties. Recoverable losses (including those of nested messages) are
  * available in the result. All output payloads outlive the TNEF input.
@@ -2197,7 +2245,7 @@ g_mime_tnef_message_convert_to_mime (GMimeTnefMessage *message, const GMimeTnefC
 	result = g_new0 (GMimeTnefConversionResult, 1);
 	result->refs = 1;
 	result->losses = g_ptr_array_new_with_free_func (loss_free);
-	result->message = convert_message (message, settings, result->losses, FALSE, &fault);
+	result->message = convert_message (message, settings, result->losses, 0, &fault);
 
 	g_mime_tnef_conversion_options_unref (settings);
 

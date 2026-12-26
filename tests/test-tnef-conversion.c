@@ -180,15 +180,27 @@ test_skeleton (gconstpointer data)
 	g_object_unref (message);
 }
 
+static const char embedded_skeleton[] = "Subject: Skeleton\r\nContent-Type: multipart/mixed; boundary=z\r\n\r\n"
+	"--z\r\nContent-Type: text/plain\r\n\r\n\r\n--z\r\nContent-Type: message/rfc822\r\n"
+	"X-Exchange-MIME-Skeleton-Content-Id: <inner@example.org>\r\n\r\n\r\n--z--\r\n";
+
+static void
+write_skeleton (Fixture *f, const char *skeleton)
+{
+	GMimeTnefPropertyWriter *pw = g_mime_tnef_writer_open_property_writer (f->writer, ATTR (MAPI_PROPERTIES), NULL);
+
+	string (pw, TAG (SUBJECT_W), "Properties");
+	string (pw, TAG (BODY_W), "Outer body");
+	binary (pw, TAG (MIME_SKELETON), skeleton, strlen (skeleton));
+	end_props (pw);
+}
+
 static void
 test_embedded_skeleton (gconstpointer data)
 {
 	int kind = GPOINTER_TO_INT (data); /* 0: ordinary attachment, 1: message, 2: corrupt message */
 	gboolean embedded = kind == 1;
 	static const char corrupt[] = "\x07\x03\x02\0\0\0\0\0\xc0\0\0\0\0\0\0\x46" "bad TNEF";
-	static const char skel[] = "Subject: Skeleton\r\nContent-Type: multipart/mixed; boundary=z\r\n\r\n"
-		"--z\r\nContent-Type: text/plain\r\n\r\n\r\n--z\r\nContent-Type: message/rfc822\r\n"
-		"X-Exchange-MIME-Skeleton-Content-Id: <inner@example.org>\r\n\r\n\r\n--z--\r\n";
 	Fixture f;
 	GMimeTnefPropertyWriter *pw;
 	GMimeTnefConversionResult *result;
@@ -197,11 +209,7 @@ test_embedded_skeleton (gconstpointer data)
 	GMimeEntity *file;
 
 	start (&f);
-	pw = g_mime_tnef_writer_open_property_writer (f.writer, ATTR (MAPI_PROPERTIES), NULL);
-	string (pw, TAG (SUBJECT_W), "Properties");
-	string (pw, TAG (BODY_W), "Outer body");
-	binary (pw, TAG (MIME_SKELETON), skel, sizeof skel - 1);
-	end_props (pw);
+	write_skeleton (&f, embedded_skeleton);
 	pw = attachment (&f, kind ? 5 : 1, "attached");
 	string (pw, TAG (ATTACH_CONTENT_ID_W), "inner@example.org");
 	if (embedded) {
@@ -251,6 +259,136 @@ test_embedded_skeleton (gconstpointer data)
 			assert_content (file, "ordinary attachment", 19);
 		}
 	}
+	g_mime_tnef_conversion_result_unref (result);
+}
+
+static void
+write_nested_skeleton (Fixture *f, int depth, const char *leaf)
+{
+	GString *skeleton = g_string_new ("Subject: Inner skeleton\r\n");
+
+	for (int i = 0; i < depth; i++)
+		g_string_append_printf (skeleton, "Content-Type: multipart/mixed; boundary=b%d\r\n\r\n--b%d\r\n", i, i);
+	g_string_append (skeleton, leaf);
+	for (int i = depth - 1; i >= 0; i--)
+		g_string_append_printf (skeleton, "--b%d--\r\n", i);
+
+	write_skeleton (f, skeleton->str);
+	g_string_free (skeleton, TRUE);
+}
+
+static GMimeTnefPropertyWriter *
+open_child (Fixture *parent, Fixture *child)
+{
+	GMimeTnefPropertyWriter *pw = attachment (parent, 5, "attached");
+
+	string (pw, TAG (ATTACH_CONTENT_ID_W), "inner@example.org");
+	g_assert_true (g_mime_tnef_property_writer_write_property_tag (pw, TAG (ATTACH_DATA_OBJ), NULL));
+	child->writer = g_mime_tnef_property_writer_open_embedded_message (pw, 1252, NULL);
+	g_assert_nonnull (child->writer);
+	return pw;
+}
+
+static void
+close_child (Fixture *child, GMimeTnefPropertyWriter *pw)
+{
+	g_assert_true (g_mime_tnef_writer_close (child->writer, NULL));
+	g_object_unref (child->writer);
+	end_props (pw);
+}
+
+static void
+test_embedded_skeleton_depth (void)
+{
+	static const struct { int excess; gboolean outer_skeleton; } cases[] = {
+		{ 0, TRUE }, { 1, TRUE }, { 1, FALSE }
+	};
+
+	for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
+		/* Each enclosing multipart/mixed and message/rfc822 pair uses two levels. */
+		int depth = g_mime_parser_options_get_max_mime_depth (NULL) - 4 + cases[i].excess;
+		GMimeTnefConversionOptions *options = g_mime_tnef_conversion_options_new ();
+		GMimeTnefConversionResult *result;
+		GMimeTnefPropertyWriter *first, *second;
+		Fixture outer, middle, inner;
+		GMimeMessage *message;
+		GMimeEntity *body;
+
+		start (&outer);
+		if (cases[i].outer_skeleton)
+			write_skeleton (&outer, embedded_skeleton);
+		else
+			g_mime_tnef_conversion_options_set_convert_embedded_messages (options, TRUE);
+
+		first = open_child (&outer, &middle);
+		write_skeleton (&middle, embedded_skeleton);
+		second = open_child (&middle, &inner);
+		write_nested_skeleton (&inner, depth, "Content-Type: text/plain\r\n\r\n");
+		close_child (&inner, second);
+		close_child (&middle, first);
+
+		result = finish (&outer, options);
+		g_mime_tnef_conversion_options_unref (options);
+		message = g_mime_tnef_conversion_result_get_message (result);
+		for (int level = 0; level < 2; level++) {
+			gboolean skeleton = level || cases[i].outer_skeleton;
+			GMimeMultipart *mixed = GMIME_MULTIPART (g_mime_message_get_mime_part (message));
+
+			if (skeleton)
+				g_assert_cmpstr (g_mime_message_get_subject (message), ==, "Skeleton");
+			body = g_mime_multipart_get_part (mixed, skeleton ? 1 : 0);
+			message = g_mime_message_part_get_message (GMIME_MESSAGE_PART (body));
+		}
+
+		body = g_mime_message_get_mime_part (message);
+		if (cases[i].excess) {
+			g_assert_cmpuint (g_mime_tnef_conversion_result_get_loss_count (result), ==, 1);
+			g_assert_cmpint (g_mime_tnef_conversion_result_get_loss (result, 0)->kind, ==,
+					 GMIME_TNEF_CONVERSION_LOSS_INVALID_MIME_SKELETON);
+			g_assert_cmpstr (g_mime_message_get_subject (message), ==, "Properties");
+		} else {
+			g_assert_cmpuint (g_mime_tnef_conversion_result_get_loss_count (result), ==, 0);
+			g_assert_cmpstr (g_mime_message_get_subject (message), ==, "Inner skeleton");
+			for (int j = 0; j < depth; j++)
+				body = g_mime_multipart_get_part (GMIME_MULTIPART (body), 0);
+		}
+		assert_text (body, "Outer body");
+		g_mime_tnef_conversion_result_unref (result);
+	}
+}
+
+static void
+test_skeleton_embedded_body_depth (void)
+{
+	Fixture outer, inner;
+	GMimeTnefPropertyWriter *pw, *file;
+	GMimeTnefConversionResult *result;
+	GMimeMessage *message;
+	GMimeMultipart *mixed;
+	GMimeTnefMessage *preserved;
+	GError *error = NULL;
+
+	/* Only a leaf would fit here, but the embedded attachment needs multipart/mixed. */
+	start (&outer);
+	write_nested_skeleton (&outer, g_mime_parser_options_get_max_mime_depth (NULL) - 1,
+			       "Content-Type: message/rfc822\r\nContent-Id: <inner@example.org>\r\n\r\n");
+	pw = open_child (&outer, &inner);
+	file = attachment (&inner, 1, "file.txt");
+	binary (file, TAG (ATTACH_DATA_BIN), "*", 1);
+	end_props (file);
+	close_child (&inner, pw);
+
+	result = finish (&outer, NULL);
+	g_assert_cmpuint (g_mime_tnef_conversion_result_get_loss_count (result), ==, 1);
+	g_assert_cmpint (g_mime_tnef_conversion_result_get_loss (result, 0)->kind, ==,
+			 GMIME_TNEF_CONVERSION_LOSS_INVALID_MIME_SKELETON);
+	message = g_mime_tnef_conversion_result_get_message (result);
+	g_assert_cmpstr (g_mime_message_get_subject (message), ==, "Properties");
+	mixed = GMIME_MULTIPART (g_mime_message_get_mime_part (message));
+	preserved = g_mime_tnef_part_load_tnef_message (GMIME_TNEF_PART (g_mime_multipart_get_part (mixed, 1)), NULL, &error);
+	g_assert_no_error (error);
+	g_assert_cmpuint (g_mime_tnef_message_get_attachment_count (preserved), ==, 1);
+	g_object_unref (preserved);
 	g_mime_tnef_conversion_result_unref (result);
 }
 
@@ -1152,6 +1290,8 @@ main (int argc, char **argv)
 	g_test_add_data_func ("/tnef/conversion/embedded-skeleton", GINT_TO_POINTER (1), test_embedded_skeleton);
 	g_test_add_data_func ("/tnef/conversion/embedded-skeleton-fallback", NULL, test_embedded_skeleton);
 	g_test_add_data_func ("/tnef/conversion/embedded-skeleton-corrupt", GINT_TO_POINTER (2), test_embedded_skeleton);
+	g_test_add_func ("/tnef/conversion/embedded-skeleton-depth", test_embedded_skeleton_depth);
+	g_test_add_func ("/tnef/conversion/skeleton-embedded-body-depth", test_skeleton_embedded_body_depth);
 	g_test_add_data_func ("/tnef/conversion/nul-references-unicode", GINT_TO_POINTER (1), test_nul_references);
 	g_test_add_data_func ("/tnef/conversion/nul-references-string8", NULL, test_nul_references);
 	g_test_add_func ("/tnef/conversion/rtf-skeleton-loss", test_rtf_skeleton_loss);
